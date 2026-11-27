@@ -1022,6 +1022,142 @@ def test_direct_object_grants(env: Environment) -> None:
 
 
 @pytest.mark.integration
+def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = create_app(env.settings)
+    # Use a separate ASGI peer so fixture setup does not consume other tests' login budget.
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.2", 50000)) as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        subject_id = "fixture_discovery_subject"
+        scope = {"app_id": "discovery_fixture", "tenant_key": "discovery_tenant"}
+        token_body = {"name": "Discovery fixture", "expires_in_days": 1, **scope}
+        token = pilot.post("execution-tokens", token_body).json()
+        other_scope = {"tenant_key": "discovery_other_tenant"}
+        other_token = pilot.post("execution-tokens", {**token_body, **other_scope}).json()
+        headers = {"Authorization": f"Bearer {token['token']}"}
+        ctx = {
+            **scope,
+            "chat_type": "group",
+            "chat_id": subject_id,
+            "sender_open_id": subject_id,
+            "message_id": "om_discovery_fixture",
+        }
+        body = {"data_source_id": "department", "feishu_context": ctx}
+        path = "/api/sql-authorized-objects"
+        for subject_type, object_name in (("group", "orders"), ("person", "order_summary")):
+            pilot.post(
+                "feishu-subjects",
+                {"subject_type": subject_type, "subject_id": subject_id, "name": "Discovery"},
+            )
+            pilot.post(
+                f"feishu-subjects/{subject_type}/{subject_id}/object-grants",
+                {**scope, "objects": [{"schema": "pilot", "object_name": object_name}]},
+            )
+
+        pending = pilot.post(
+            "approvals",
+            {
+                **scope,
+                "subject_type": "group",
+                "subject_id": subject_id,
+                "reason": "Discovery fixture",
+                "objects": [{"schema": "pilot", "object_name": "order_summary"}],
+            },
+        ).json()
+        assert pending["status"] == "pending"
+
+        def business_connection_forbidden() -> None:
+            pytest.fail("Object discovery must not check out a business database connection")
+
+        monkeypatch.setattr(
+            app.state.services.execution, "connection", business_connection_forbidden
+        )
+        group = client.post(path, json=body, headers=headers)
+        assert group.status_code == 200, group.text
+        request_id = group.headers["x-request-id"]
+        assert group.json() == {
+            "request_id": request_id,
+            "items": [{"schema": "pilot", "object_name": "orders", "kind": "table"}],
+        }
+        person = client.post(
+            path, json={**body, "feishu_context": {**ctx, "chat_type": "p2p"}}, headers=headers
+        )
+        assert person.status_code == 200, person.text
+        assert person.json()["items"] == [
+            {"schema": "pilot", "object_name": "order_summary", "kind": "view"}
+        ]
+        ungranted = client.post(
+            path,
+            json={**body, "feishu_context": {**ctx, **other_scope}},
+            headers={"Authorization": f"Bearer {other_token['token']}"},
+        )
+        assert ungranted.status_code == 200 and ungranted.json()["items"] == []
+
+        for payload, auth, status, code in (
+            (body, {}, 401, "invalid_execution_token"),
+            ({**body, "data_source_id": "other"}, headers, 403, "data_source_not_allowed"),
+            (
+                {**body, "feishu_context": {**ctx, **other_scope}},
+                headers,
+                403,
+                "source_scope_mismatch",
+            ),
+            (
+                {**body, "feishu_context": {**ctx, "app_id": "other_app"}},
+                headers,
+                403,
+                "source_scope_mismatch",
+            ),
+            ({**body, "subject_id": "override"}, headers, 422, "invalid_request"),
+        ):
+            denied = client.post(path, json=payload, headers=auth)
+            assert denied.status_code == status, denied.text
+            assert denied.json()["error"]["code"] == code
+            assert "items" not in denied.json()
+
+        grants = pilot.get(f"feishu-subjects/group/{subject_id}/object-grants")["items"]
+        pilot.delete(f"object-grants/{grants[0]['id']}")
+        empty = client.post(path, json=body, headers=headers)
+        assert empty.status_code == 200 and empty.json()["items"] == []
+        pilot.delete(f"execution-tokens/{other_token['id']}")
+        revoked = client.post(
+            path,
+            json={**body, "feishu_context": {**ctx, **other_scope}},
+            headers={"Authorization": f"Bearer {other_token['token']}"},
+        )
+        assert revoked.status_code == 401
+
+        with psycopg.connect(env.migration_dsn, autocommit=True) as conn:
+            assert conn.execute(
+                "SELECT actor, action, details FROM gateway.audit_events WHERE request_id=%s",
+                (request_id,),
+            ).fetchone() == (
+                f"agent:{token['id']}",
+                "sql_authorized_objects.listed",
+                {"object_count": 1},
+            )
+            assert (
+                conn.execute(
+                    "SELECT 1 FROM gateway.sql_requests WHERE request_id=%s", (request_id,)
+                ).fetchone()
+                is None
+            )
+            conn.execute(
+                "ALTER TABLE gateway.audit_events ADD CONSTRAINT discovery_test_audit_block "
+                "CHECK (action <> 'sql_authorized_objects.listed') NOT VALID"
+            )
+            try:
+                failed = client.post(path, json=body, headers=headers)
+                assert failed.status_code == 503 and "items" not in failed.json()
+                assert failed.json()["error"]["code"] == "audit_unavailable"
+            finally:
+                conn.execute(
+                    "ALTER TABLE gateway.audit_events DROP CONSTRAINT discovery_test_audit_block"
+                )
+
+
+@pytest.mark.integration
 def test_direct_grant_reviewed_catalog_objects(env: Environment) -> None:
     with (
         psycopg.connect(env.migration_dsn, autocommit=True) as management,
@@ -1400,9 +1536,10 @@ def test_catalog_schema_exclusions_apply_to_snapshot_and_scan(env: Environment) 
 @pytest.mark.integration
 def test_manual_revoke_keeps_registry_removal_audit_when_concurrent(env: Environment) -> None:
     entry_id = "e" * 32
+    # This fixture is not testing the shared peer's login rate limit.
     with (
         psycopg.connect(env.migration_dsn) as conn,
-        TestClient(create_app(env.settings)) as client,
+        TestClient(create_app(env.settings), client=("127.0.0.3", 50000)) as client,
     ):
         pilot = Pilot(client, env)
         owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
