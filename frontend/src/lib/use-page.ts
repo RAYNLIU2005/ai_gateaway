@@ -31,7 +31,7 @@ export type PageSource<T, P extends Page<T> = Page<T>> = {
 export function usePage<K extends Collection>(
   collection: MaybeRefOrGetter<K>,
   options: {
-    limit?: number
+    limit?: MaybeRefOrGetter<number>
     filter?: MaybeRefOrGetter<string>
     catalogSearch?: MaybeRefOrGetter<string>
     catalogSchema?: MaybeRefOrGetter<string>
@@ -50,7 +50,7 @@ export function usePage<K extends Collection>(
   const objectGrants = computed(() => toValue(options.objectGrants))
   const subjectType = computed(() => toValue(options.subjectType))
   const enabled = computed(() => toValue(options.enabled) ?? true)
-  const limit = options.limit ?? 20
+  const limit = computed(() => toValue(options.limit) ?? 20)
   let controller: AbortController | undefined
   let offset = 0
 
@@ -70,7 +70,7 @@ export function usePage<K extends Collection>(
           list(
             source.value,
             {
-              limit,
+              limit: limit.value,
               offset,
               ...filters,
               catalog_search: catalogSearch.value,
@@ -99,6 +99,7 @@ export function usePage<K extends Collection>(
   watch(
     [
       source,
+      limit,
       requestId,
       catalogSearch,
       catalogSchema,

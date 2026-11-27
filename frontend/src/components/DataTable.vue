@@ -33,6 +33,7 @@ const props = defineProps<{
 }>()
 const { page, loading, fault } = props.source
 const slots = defineSlots<{
+  toolbar?: () => unknown
   cell?: (props: { column: Column<T>; item: T }) => unknown
   actions?: (props: { item: T }) => unknown
 }>()
@@ -78,9 +79,17 @@ function endResize(event: PointerEvent) {
           >{{ page.total }} 条</span
         >
       </div>
-      <Button type="button" variant="outline" size="sm" :disabled="loading" @click="source.reload()"
-        ><RefreshCw aria-hidden="true" />刷新</Button
-      >
+      <div class="flex flex-wrap items-center gap-2">
+        <slot name="toolbar" />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          :disabled="loading"
+          @click="source.reload()"
+          ><RefreshCw aria-hidden="true" />刷新</Button
+        >
+      </div>
     </div>
     <div v-if="fault" class="space-y-3 px-4 py-6 sm:px-5">
       <ErrorNotice :error="fault" title="无法加载记录" />
@@ -97,7 +106,7 @@ function endResize(event: PointerEvent) {
     <template v-else>
       <Table
         :class="resizable ? 'table-fixed' : undefined"
-        :table-style="resizable ? { width: `${tableWidth}px` } : undefined"
+        :table-style="resizable ? { width: `max(100%, ${tableWidth}px)` } : undefined"
       >
         <colgroup v-if="resizable">
           <col

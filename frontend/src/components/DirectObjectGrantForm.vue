@@ -32,12 +32,14 @@ const reload = ref(0)
 const selection = shallowRef(new Map<string, CatalogObject>())
 const searchInput = ref('')
 const schemaInput = ref('')
+const pageSizes = [10, 20, 50, 100]
+const pageSize = ref(10)
 const filters = shallowRef({ schema: '', search: '' })
 const confirmed = ref(false)
 const savedResult = shallowRef<DirectGrantResult>()
 const scope = computed(() => scopes.value.find((item) => grantScopeKey(item) === scopeKey.value))
 const catalog = usePage('object-catalog', {
-  limit: 10,
+  limit: pageSize,
   catalogSearch: () => filters.value.search,
   catalogSchema: () => filters.value.schema,
   enabled: computed(() => open.value && !!scope.value),
@@ -47,7 +49,7 @@ const missingGrantState = computed(
 )
 const reviewCount = computed(() => grantReviewCount(selection.value))
 const body = computed(() =>
-  missingGrantState.value
+  !catalog.page.value || missingGrantState.value
     ? undefined
     : buildDirectGrantInput(scope.value, selection.value, confirmed.value),
 )
@@ -235,6 +237,14 @@ function saved() {
         resizable
         empty="没有找到匹配的对象。"
       >
+        <template #toolbar>
+          <label class="flex items-center gap-2 text-sm text-muted-foreground">
+            每页显示数量
+            <select v-model.number="pageSize" class="field-select h-8 w-auto py-0">
+              <option v-for="size in pageSizes" :key="size" :value="size">{{ size }} 条</option>
+            </select>
+          </label>
+        </template>
         <template #actions="{ item }">
           <Checkbox
             :model-value="selection.has(objectKey(item))"
