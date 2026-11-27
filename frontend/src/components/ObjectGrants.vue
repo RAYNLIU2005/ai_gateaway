@@ -18,7 +18,6 @@ const records = usePage('object-catalog/grants', {
 })
 const statusLabels: Record<CatalogGrant['status'], string> = {
   effective: '有效',
-  group_disabled: '群未启用',
   revoked: '已撤销',
   object_unregistered: '对象未登记',
 }
@@ -53,7 +52,7 @@ const columns: Column<CatalogGrant>[] = [
     <template #cell="{ column, item }">
       <template v-if="column.key === 'subject'">
         <div class="whitespace-normal break-all">
-          {{ subjectLabels[item.subject_type] }}{{ item.group_name ? ` · ${item.group_name}` : '' }}
+          {{ subjectLabels[item.subject_type] }} · {{ item.subject_name }}
         </div>
         <div class="font-mono text-xs break-all whitespace-normal text-muted-foreground">
           {{ item.subject_id }}

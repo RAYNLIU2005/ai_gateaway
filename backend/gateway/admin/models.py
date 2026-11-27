@@ -44,14 +44,11 @@ class ExecutionToken(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
 
 
-class ChatGroup(Base):
-    __tablename__ = "chat_groups"
-    id: Mapped[str] = mapped_column(primary_key=True)
-    app_id: Mapped[str]
-    tenant_key: Mapped[str]
-    chat_id: Mapped[str]
+class FeishuSubject(Base):
+    __tablename__ = "feishu_subjects"
+    subject_type: Mapped[str] = mapped_column(primary_key=True)
+    subject_id: Mapped[str] = mapped_column(primary_key=True)
     name: Mapped[str]
-    enabled: Mapped[bool]
 
 
 class ApprovedObject(Base):

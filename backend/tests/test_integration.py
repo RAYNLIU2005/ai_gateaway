@@ -11,13 +11,14 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from psycopg.errors import InsufficientPrivilege
+from psycopg.errors import ForeignKeyViolation, InsufficientPrivilege
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -187,6 +188,59 @@ def test_postgres_roles_cannot_cross_boundary(env: Environment) -> None:
             management.execute(
                 "INSERT INTO gateway.approved_objects VALUES ('bad', 'name', 'table')"
             )
+
+
+@pytest.mark.integration
+def test_feishu_subject_migration_preserves_exact_scope(env: Environment) -> None:
+    migrations = Path(__file__).resolve().parents[1] / "migrations"
+    with psycopg.connect(env.migration_dsn) as conn:
+        conn.execute("CREATE SCHEMA legacy_subject_test")
+        conn.execute("SET LOCAL search_path = legacy_subject_test, pg_catalog")
+        conn.execute((migrations / "001_management.sql").read_text())
+        conn.execute(
+            "INSERT INTO administrators VALUES ('owner', 'directory', 'entry', 'owner', 'owner')"
+        )
+        conn.execute("""
+            INSERT INTO chat_groups VALUES
+            ('a', 'app', 'enabled', 'shared', 'A group', true),
+            ('b', 'app', 'disabled', 'shared', 'B group', false)
+            """)
+        conn.execute("""
+            INSERT INTO approvals (id, subject_type, app_id, tenant_key, subject_id, objects, reason, requested_by)
+            VALUES ('a', 'group', 'app', 'enabled', 'shared', '[]', 'fixture', 'owner'),
+                   ('b', 'group', 'app', 'disabled', 'shared', '[]', 'fixture', 'owner'),
+                   ('c', 'person', 'app', 'enabled', 'shared', '[]', 'fixture', 'owner'),
+                   ('d', 'group', 'app', 'missing', 'shared', '[]', 'fixture', 'owner')
+            """)
+        conn.execute("""
+            INSERT INTO object_grants (id, subject_type, app_id, tenant_key, subject_id, schema, object_name, approval_id)
+            SELECT id, subject_type, app_id, tenant_key, subject_id, 'pilot', 'orders', id FROM approvals
+            """)
+        conn.execute((migrations / "010_feishu_subjects.sql").read_text())
+        assert conn.execute("SELECT * FROM feishu_subjects ORDER BY subject_type").fetchall() == [
+            ("group", "shared", "A group"),
+            ("person", "shared", "shared"),
+        ]
+        assert conn.execute(
+            "SELECT id, revoked_at IS NULL FROM object_grants ORDER BY id"
+        ).fetchall() == [
+            ("a", True),
+            ("b", False),
+            ("c", True),
+            ("d", False),
+        ]
+        assert conn.execute("SELECT resource FROM audit_events ORDER BY resource").fetchall() == [
+            ("b",),
+            ("d",),
+        ]
+        for table in ("approvals", "object_grants"):
+            with pytest.raises(ForeignKeyViolation), conn.transaction():
+                conn.execute(
+                    psycopg.sql.SQL("UPDATE {} SET subject_id = 'unknown' WHERE id = 'a'").format(
+                        psycopg.sql.Identifier(table)
+                    )
+                )
+        conn.rollback()
 
 
 class Pilot:
@@ -372,20 +426,25 @@ def test_department_pilot(env: Environment) -> None:
         token_page = pilot.get("execution-tokens")
         assert token["id"] == token_page["items"][0]["id"]
         assert "token" not in token_page["items"][0] and pilot.agent_token not in str(token_page)
-        group = pilot.post(
-            "groups",
-            {
-                "app_id": "cli_pilot",
-                "tenant_key": "tenant_pilot",
-                "chat_id": "oc_pilot_group",
-                "name": "Pilot group",
-            },
-        ).json()
-        assert group["enabled"] is False
+        group = {"subject_type": "group", "subject_id": "oc_pilot_group", "name": "Pilot group"}
+        assert pilot.post("feishu-subjects", group).json() == group
+        pilot.post("feishu-subjects", group, status=409)
+        assert pilot.get("feishu-subjects?subject_type=person")["items"] == []
+        with pilot.as_role("approver") as headers:
+            assert (
+                client.post("/api/admin/feishu-subjects", headers=headers, json=group).status_code
+                == 403
+            )
+        with pilot.as_role("owner") as headers:
+            renamed = client.patch(
+                "/api/admin/feishu-subjects/group/oc_pilot_group",
+                headers=headers,
+                json={"name": "Pilot group renamed"},
+            )
+            assert renamed.json() == {**group, "name": "Pilot group renamed"}
         pilot.execute(token="not a credential", expected=401, code="invalid_execution_token")
         pilot.execute(context={"tenant_key": "outside"}, expected=403, code="source_scope_mismatch")
-        pilot.execute(expected=403, code="group_disabled")
-        pilot.execute(TABLE_METADATA, expected=403, code="group_disabled")
+        pilot.execute(expected=403, code="object_not_granted")
         pilot.execute(TABLE_METADATA, token="invalid", expected=401, code="invalid_execution_token")
         pilot.execute(
             TABLE_METADATA,
@@ -398,11 +457,6 @@ def test_department_pilot(env: Environment) -> None:
         assert pending["status"] == "pending"
         assert "reason" not in pilot.get("approvals")["items"][0]
         assert pilot.get(f"approvals/{pending['id']}")["reason"] == "department pilot"
-        with pilot.as_role("owner") as headers:
-            enabled = client.patch(
-                f"/api/admin/groups/{group['id']}", headers=headers, json={"enabled": True}
-            )
-            assert enabled.status_code == 200
         pilot.execute(expected=403, code="object_not_granted")
         pilot.post(
             f"approvals/{pending['id']}/decisions",
@@ -526,6 +580,22 @@ def test_department_pilot(env: Environment) -> None:
 
         person = {"chat_type": "p2p", "chat_id": "oc_direct", "sender_open_id": "ou_direct"}
         pilot.execute(context=person, expected=403, code="object_not_granted")
+        pilot.post(
+            "approvals",
+            {
+                "subject_type": "person",
+                "subject_id": "ou_direct",
+                "app_id": "cli_pilot",
+                "tenant_key": "tenant_pilot",
+                "reason": "unregistered person",
+                "objects": [{"schema": "pilot", "object_name": "orders"}],
+            },
+            status=404,
+        )
+        direct = {"subject_type": "person", "subject_id": "ou_direct", "name": "Direct user"}
+        assert pilot.post("feishu-subjects", direct).json() == direct
+        assert pilot.get("feishu-subjects?subject_type=person")["items"] == [direct]
+        assert len(pilot.get("feishu-subjects")["items"]) == 2
         req = pilot.application("person", "ou_direct", ["orders"])
         pilot.post(f"approvals/{req['id']}/decisions", decision, who="approver")
         pilot.execute(context=person)
@@ -541,7 +611,11 @@ def test_department_pilot(env: Environment) -> None:
         pilot.execute(
             context={**person, "chat_type": "group", "chat_id": "oc_unregistered"},
             expected=403,
-            code="group_disabled",
+            code="object_not_granted",
+        )
+        pilot.post(
+            "feishu-subjects",
+            {"subject_type": "person", "subject_id": "ou_declined", "name": "Declined user"},
         )
         denied_scope = pilot.application("person", "ou_declined", ["orders"])
         pilot.post(
@@ -558,16 +632,6 @@ def test_department_pilot(env: Environment) -> None:
             row for row in pilot.get("permissions")["items"] if row["subject_type"] == "person"
         )
         grant_route = "object-catalog/grants?schema=pilot&object_name=orders"
-        scoped = pilot.post(
-            "groups",
-            {
-                "app_id": "cli_pilot",
-                "tenant_key": "second_tenant",
-                "chat_id": "oc_pilot_group",
-                "name": "Disabled group in another tenant",
-            },
-        ).json()
-        assert not scoped["enabled"]
         scoped_app = pilot.post(
             "approvals",
             {
@@ -580,18 +644,32 @@ def test_department_pilot(env: Environment) -> None:
             },
         ).json()
         pilot.post(f"approvals/{scoped_app['id']}/decisions", decision, who="approver")
+        for scope in ({"tenant_key": "third_tenant"}, {"app_id": "other_app"}):
+            other_token = pilot.post(
+                "execution-tokens",
+                {
+                    "name": "scope test",
+                    "app_id": "cli_pilot",
+                    "tenant_key": "tenant_pilot",
+                    "expires_in_days": 1,
+                    **scope,
+                },
+            ).json()["token"]
+            pilot.execute(context=scope, token=other_token, expected=403, code="object_not_granted")
         current = pilot.get(grant_route)
-        assert {(g["subject_type"], g["subject_id"]) for g in current["items"]} == {
-            ("group", "oc_pilot_group"),
-            ("person", "ou_direct"),
+        assert {
+            (g["subject_type"], g["subject_id"], g["subject_name"]) for g in current["items"]
+        } == {
+            ("group", "oc_pilot_group", "Pilot group renamed"),
+            ("person", "ou_direct", "Direct user"),
         }
         assert all(g["status"] == "effective" for g in current["items"])
-        assert pilot.get(f"{grant_route}&limit=1")["total"] == 2
-        assert pilot.get(f"{grant_route}&subject_type=person")["items"][0]["group_name"] is None
+        assert pilot.get(f"{grant_route}&limit=1")["total"] == 3
+        assert pilot.get(f"{grant_route}&subject_type=person")["total"] == 1
         groups = pilot.get(f"{grant_route}&subject_type=group&include_inactive=true")["items"]
-        assert {(g["tenant_key"], g["group_name"], g["status"]) for g in groups} == {
-            ("tenant_pilot", "Pilot group", "effective"),
-            ("second_tenant", "Disabled group in another tenant", "group_disabled"),
+        assert {(g["tenant_key"], g["subject_name"], g["status"]) for g in groups} == {
+            ("tenant_pilot", "Pilot group renamed", "effective"),
+            ("second_tenant", "Pilot group renamed", "effective"),
         }
         assert (
             pilot.get("object-catalog/grants?schema=pilot&object_name=order_summary")["total"] == 1

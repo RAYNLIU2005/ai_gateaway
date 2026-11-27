@@ -140,7 +140,7 @@ def migrate(dsn: str, *, expected_database: str, app_role: str) -> None:
         conn.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA gateway TO {}").format(role))
         conn.execute(
             sql.SQL("""
-                GRANT INSERT, UPDATE ON administrators, execution_tokens, chat_groups,
+                GRANT INSERT, UPDATE ON administrators, execution_tokens, feishu_subjects,
                   approvals, object_grants TO {}
             """).format(role)
         )

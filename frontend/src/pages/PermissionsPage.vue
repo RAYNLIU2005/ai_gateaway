@@ -73,7 +73,7 @@ function revoked() {
   <PageTitle
     eyebrow="权限与审批"
     title="权限记录"
-    description="查看群或私聊用户的对象授权及来源审批。群聊仅使用群授权，私聊仅使用个人授权；群还须独立启用。"
+    description="查看群或私聊用户的对象授权及来源审批。群聊仅使用群授权，私聊仅使用个人授权。"
   >
     <template #actions>
       <Button variant="outline" as-child

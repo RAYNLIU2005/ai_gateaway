@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { list, mutate } from '@/lib/api'
+import { adminApi, list, mutate } from '@/lib/api'
 import { createSession } from '@/lib/session'
 
 const me = {
@@ -28,6 +28,19 @@ describe('管理 API 契约', () => {
       }),
     )
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).has('X-CSRF-Token')).toBe(false)
+  })
+
+  it('按类型筛选主体，并使用联合键改名', async () => {
+    const fetch = vi
+      .fn()
+      .mockImplementation(() => reply({ items: [], total: 0, limit: 20, offset: 0 }))
+    vi.stubGlobal('fetch', fetch)
+    await list('feishu-subjects', { limit: 20, offset: 0, subject_type: 'person' })
+    await adminApi.updateFeishuSubject('person', 'ou:test', { name: '测试人员' }, 'fixture')
+    expect(fetch.mock.calls[0]?.[0]).toBe(
+      '/api/admin/feishu-subjects?limit=20&offset=0&subject_type=person',
+    )
+    expect(fetch.mock.calls[1]?.[0]).toBe('/api/admin/feishu-subjects/person/ou%3Atest')
   })
 
   it('登录不发送 CSRF；变更使用当前 me 的 CSRF；退出清除身份', async () => {
@@ -88,7 +101,7 @@ describe('会话失效与角色切换', () => {
     const session = createSession()
     const action = vi.fn()
     await session.refresh()
-    await expect(session.change(action, undefined, 'manageGroups')).rejects.toMatchObject({
+    await expect(session.change(action, undefined, 'manageFeishuSubjects')).rejects.toMatchObject({
       status: 403,
     })
     expect(action).not.toHaveBeenCalled()

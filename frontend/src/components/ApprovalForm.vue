@@ -6,7 +6,13 @@ import ActionDialog from './ActionDialog.vue'
 import DataTable, { type Column } from './DataTable.vue'
 import FieldControl from './FieldControl.vue'
 import { adminApi } from '@/lib/api'
-import type { Application, Group, ObjectRef, RegistryObject, SubjectType } from '@/lib/contracts'
+import type {
+  Application,
+  FeishuSubject,
+  ObjectRef,
+  RegistryObject,
+  SubjectType,
+} from '@/lib/contracts'
 import { kindLabel, subjectLabels } from '@/lib/display'
 import { session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
@@ -24,24 +30,21 @@ const form = reactive({
   subject_type: 'group' as SubjectType,
   app_id: '',
   tenant_key: '',
-  subject_id: '',
   reason: '',
 })
-const group = shallowRef<Group | null>(null)
-const selectingGroup = ref(false)
+const subject = shallowRef<FeishuSubject | null>(null)
+const selectingSubject = ref(false)
 const objects = ref<ObjectRef[]>([])
 const errors = ref<FieldErrors>({})
-const groupRecords = usePage('groups', {
+const subjectRecords = usePage('feishu-subjects', {
   limit: 10,
-  enabled: computed(() => open.value && form.subject_type === 'group' && selectingGroup.value),
+  enabled: computed(() => open.value && selectingSubject.value),
+  subjectType: () => form.subject_type,
 })
 const registry = usePage('objects', { limit: 10, enabled: open })
-const groupColumns: Column<Group>[] = [
-  { key: 'name', title: '群名称', value: (row) => row.name },
-  { key: 'chat', title: '飞书群 ID', mono: true, value: (row) => row.chat_id },
-  { key: 'app', title: '应用 ID', mono: true, value: (row) => row.app_id },
-  { key: 'tenant', title: '租户标识', mono: true, value: (row) => row.tenant_key },
-  { key: 'enabled', title: '状态', value: (row) => (row.enabled ? '已启用' : '已停用') },
+const subjectColumns: Column<FeishuSubject>[] = [
+  { key: 'name', title: '名称', value: (row) => row.name },
+  { key: 'subject_id', title: '飞书主体 ID', mono: true, value: (row) => row.subject_id },
 ]
 const objectColumns: Column<RegistryObject>[] = [
   { key: 'schema', title: 'Schema', mono: true, value: (row) => row.schema },
@@ -53,26 +56,26 @@ function reset() {
     subject_type: 'group',
     app_id: '',
     tenant_key: '',
-    subject_id: '',
     reason: '',
   })
-  group.value = null
-  selectingGroup.value = false
+  subject.value = null
+  selectingSubject.value = false
   objects.value = []
   errors.value = {}
 }
 watch(open, (value) => {
   if (value) reset()
 })
-function resetSubjectErrors() {
+function changeSubjectType() {
+  subject.value = null
+  selectingSubject.value = false
   delete errors.value.subject_id
-  delete errors.value.app_id
-  delete errors.value.tenant_key
-  selectingGroup.value = false
 }
-function chooseGroup(row: Group) {
-  group.value = row
-  resetSubjectErrors()
+function chooseSubject(row: FeishuSubject) {
+  if (row.subject_type !== form.subject_type) return
+  subject.value = row
+  selectingSubject.value = false
+  delete errors.value.subject_id
 }
 const isSelected = (row: ObjectRef) =>
   objects.value.some((candidate) => objectKey(candidate) === objectKey(row))
@@ -82,17 +85,16 @@ function chooseObject(row: ObjectRef, selected: boolean) {
   delete errors.value.objects
 }
 async function save(signal: AbortSignal) {
-  const fromGroup = form.subject_type === 'group'
   const payload: Application = {
     subject_type: form.subject_type,
-    app_id: fromGroup ? (group.value?.app_id ?? '') : form.app_id.trim(),
-    tenant_key: fromGroup ? (group.value?.tenant_key ?? '') : form.tenant_key.trim(),
-    subject_id: fromGroup ? (group.value?.chat_id ?? '') : form.subject_id.trim(),
+    app_id: form.app_id.trim(),
+    tenant_key: form.tenant_key.trim(),
+    subject_id: subject.value?.subject_type === form.subject_type ? subject.value.subject_id : '',
     objects: objects.value.map(({ schema, object_name }) => ({ schema, object_name })),
     reason: form.reason.trim(),
   }
   errors.value = validateApplication(payload)
-  if (fromGroup && !group.value) errors.value.subject_id = '请从登记列表选择飞书群。'
+  if (!payload.subject_id) errors.value.subject_id = '请从登记列表选择飞书主体。'
   if (Object.keys(errors.value).length) return false
   await session.change((csrf) => adminApi.apply(payload, csrf, signal), signal, 'applyGrant')
 }
@@ -118,7 +120,7 @@ async function save(signal: AbortSignal) {
           :id="id"
           v-model="form.subject_type"
           class="field-select"
-          @change="resetSubjectErrors"
+          @change="changeSubjectType"
         >
           <option v-for="(label, value) in subjectLabels" :key="value" :value="value">
             {{ label }}
@@ -126,59 +128,54 @@ async function save(signal: AbortSignal) {
         </select></template
       >
     </FieldControl>
-    <div v-if="form.subject_type === 'group'" class="grid gap-3">
+    <div class="grid gap-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm font-medium">
-          飞书群 <span class="text-destructive" aria-hidden="true">*</span>
+          飞书主体 <span class="text-destructive" aria-hidden="true">*</span>
         </p>
         <Button
           type="button"
-          size="sm"
           variant="outline"
+          size="sm"
           :aria-invalid="!!errors.subject_id"
-          :aria-describedby="errors.subject_id ? 'approval-group-error' : undefined"
-          :aria-expanded="selectingGroup"
-          @click="selectingGroup = !selectingGroup"
-          >{{ selectingGroup ? '收起群列表' : group ? '更换所选群' : '从已登记群选择' }}</Button
+          :aria-describedby="errors.subject_id ? 'approval-subject-error' : undefined"
+          :aria-expanded="selectingSubject"
+          @click="selectingSubject = !selectingSubject"
+          >{{ selectingSubject ? '收起列表' : subject ? '更换主体' : '选择已登记主体' }}</Button
         >
       </div>
-      <span v-if="group" class="rounded-lg border bg-muted/60 p-3 text-sm break-all"
-        >{{ group.name }} · {{ group.chat_id }}<br /><span class="text-xs text-muted-foreground"
-          >{{ group.app_id }} · {{ group.tenant_key }}{{ group.enabled ? '' : ' · 已停用' }}</span
-        ></span
-      >
-      <p v-else class="text-xs text-muted-foreground">
-        可以为停用群预设权限。群仍需单独启用才能使用权限。
+      <p v-if="subject" class="rounded-lg border bg-muted/60 p-3 text-sm break-all">
+        {{ subject.name }} · {{ subject.subject_id }}
       </p>
       <p
         v-if="errors.subject_id"
-        id="approval-group-error"
+        id="approval-subject-error"
         class="text-xs text-destructive"
         role="alert"
       >
         {{ errors.subject_id }}
       </p>
       <DataTable
-        v-if="selectingGroup"
-        :source="groupRecords"
-        :columns="groupColumns"
-        :item-key="(row) => row.id"
-        label="已登记的群"
-        empty="还没有可选择的群。请先在飞书群管理页面登记。"
+        v-if="selectingSubject"
+        :source="subjectRecords"
+        :columns="subjectColumns"
+        :item-key="(row) => row.subject_id"
+        label="已登记的飞书主体"
+        empty="没有可选主体。请先在飞书主体管理页面登记。"
       >
-        <template #actions="{ item }"
-          ><Button
+        <template #actions="{ item }">
+          <Button
             type="button"
             variant="outline"
             size="sm"
-            :aria-label="`选择飞书群 ${item.name}`"
-            @click="chooseGroup(item)"
+            :aria-label="`选择主体 ${item.name}`"
+            @click="chooseSubject(item)"
             >选择</Button
-          ></template
-        >
+          >
+        </template>
       </DataTable>
     </div>
-    <div v-else class="grid gap-4 sm:grid-cols-2">
+    <div class="grid gap-4 sm:grid-cols-2">
       <FieldControl
         v-model="form.app_id"
         name="approval-app"
@@ -191,13 +188,6 @@ async function save(signal: AbortSignal) {
         name="approval-tenant"
         label="租户标识"
         :error="errors.tenant_key"
-        required
-      />
-      <FieldControl
-        v-model="form.subject_id"
-        name="approval-person"
-        label="用户 Open ID"
-        :error="errors.subject_id"
         required
       />
     </div>

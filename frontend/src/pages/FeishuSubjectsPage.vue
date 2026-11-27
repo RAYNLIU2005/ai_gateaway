@@ -1,0 +1,149 @@
+<script setup lang="ts">
+import { computed, reactive, ref, shallowRef } from 'vue'
+import { Plus } from '@lucide/vue'
+import ActionDialog from '@/components/ActionDialog.vue'
+import DataTable, { type Column } from '@/components/DataTable.vue'
+import FieldControl from '@/components/FieldControl.vue'
+import PageTitle from '@/components/PageTitle.vue'
+import { Button } from '@/components/ui/button'
+import { adminApi } from '@/lib/api'
+import type { FeishuSubject, SubjectType } from '@/lib/contracts'
+import { subjectLabels } from '@/lib/display'
+import { may, session } from '@/lib/session'
+import { usePage } from '@/lib/use-page'
+import { limits, requiredFields, scopeErrors, type FieldErrors } from '@/lib/validation'
+
+const columns: Column<FeishuSubject>[] = [
+  { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
+  { key: 'subject_id', title: '飞书主体 ID', mono: true, value: (row) => row.subject_id },
+  { key: 'name', title: '名称', value: (row) => row.name },
+]
+const filter = ref<SubjectType | ''>('')
+const records = usePage('feishu-subjects', { subjectType: () => filter.value || undefined })
+const writable = computed(() => may('manageFeishuSubjects'))
+const open = ref(false)
+const editing = shallowRef<FeishuSubject | null>(null)
+const initial = (): FeishuSubject => ({ subject_type: 'group', subject_id: '', name: '' })
+const form = reactive(initial())
+const errors = ref<FieldErrors>({})
+const notice = ref('')
+
+function start(row: FeishuSubject | null) {
+  editing.value = row
+  Object.assign(form, row ?? initial())
+  errors.value = {}
+  notice.value = ''
+  open.value = true
+}
+
+async function save(signal: AbortSignal) {
+  const { subject_type, subject_id, name } = form
+  const row = editing.value
+  errors.value = {
+    ...requiredFields({ name: [name, '名称', limits.name] }),
+    ...(!row ? scopeErrors({ subject_id: [subject_id, '飞书主体 ID'] }) : {}),
+  }
+  if (Object.keys(errors.value).length) return false
+  await session.change(
+    (csrf) =>
+      row
+        ? adminApi.updateFeishuSubject(
+            row.subject_type,
+            row.subject_id,
+            { name: name.trim() },
+            csrf,
+            signal,
+          )
+        : adminApi.createFeishuSubject(
+            { subject_type, subject_id: subject_id.trim(), name: name.trim() },
+            csrf,
+            signal,
+          ),
+    signal,
+    'manageFeishuSubjects',
+  )
+}
+function saved() {
+  notice.value = editing.value ? '名称已更新。' : '飞书主体已登记。'
+  void records.reload()
+}
+</script>
+
+<template>
+  <PageTitle
+    eyebrow="权限与审批"
+    title="飞书主体管理"
+    description="统一登记飞书群和个人。登记主体不会授予对象访问权限。"
+  >
+    <template v-if="writable" #actions>
+      <Button @click="start(null)"><Plus aria-hidden="true" />登记飞书主体</Button>
+    </template>
+  </PageTitle>
+  <p
+    v-if="notice"
+    role="status"
+    class="rounded-lg border bg-accent px-4 py-3 text-sm text-accent-foreground"
+  >
+    {{ notice }}
+  </p>
+  <label class="flex w-fit items-center gap-2 text-sm">
+    主体类型
+    <select v-model="filter" class="field-select">
+      <option value="">全部</option>
+      <option v-for="(label, value) in subjectLabels" :key="value" :value="value">
+        {{ label }}
+      </option>
+    </select>
+  </label>
+  <DataTable
+    label="已登记的飞书主体"
+    empty="没有符合条件的飞书主体。"
+    :source="records"
+    :columns="columns"
+    :item-key="(row) => `${row.subject_type}:${row.subject_id}`"
+  >
+    <template v-if="writable" #actions="{ item }">
+      <Button size="sm" variant="ghost" :aria-label="`编辑主体 ${item.name}`" @click="start(item)"
+        >改名</Button
+      >
+    </template>
+  </DataTable>
+  <ActionDialog
+    v-if="writable"
+    v-model:open="open"
+    :title="editing ? '修改主体名称' : '登记飞书主体'"
+    :description="
+      editing
+        ? `${subjectLabels[editing.subject_type]} · ${editing.subject_id}`
+        : '填写可信 Agent 提供的群 ID 或个人 Open ID。'
+    "
+    :submit-label="editing ? '保存名称' : '登记'"
+    :submit="save"
+    @saved="saved"
+  >
+    <FieldControl v-if="!editing" name="subject-type" label="主体类型" required>
+      <template #default="{ id }">
+        <select :id="id" v-model="form.subject_type" class="field-select">
+          <option v-for="(label, value) in subjectLabels" :key="value" :value="value">
+            {{ label }}
+          </option>
+        </select>
+      </template>
+    </FieldControl>
+    <FieldControl
+      v-if="!editing"
+      v-model="form.subject_id"
+      name="subject-id"
+      label="飞书主体 ID"
+      :error="errors.subject_id"
+      required
+    />
+    <FieldControl
+      v-model="form.name"
+      name="subject-name"
+      label="名称"
+      :error="errors.name"
+      required
+    />
+  </ActionDialog>
+</template>

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from .. import schemas as s
 from ..errors import ApiError
 from .common import found
-from .models import Approval, ApprovedObject, ChatGroup, ObjectGrant
+from .models import Approval, ApprovedObject, FeishuSubject, ObjectGrant
 
 
 def ensure_objects(session: Session, refs: list[s.ObjectRef]) -> None:
@@ -25,16 +25,7 @@ def ensure_objects(session: Session, refs: list[s.ObjectRef]) -> None:
 
 def submit(session: Session, payload: s.ApprovalCreate, actor_id: str) -> Approval:
     ensure_objects(session, payload.objects)
-    if payload.subject_type == "group":
-        found(
-            session.scalar(
-                select(ChatGroup.id).where(
-                    ChatGroup.app_id == payload.app_id,
-                    ChatGroup.tenant_key == payload.tenant_key,
-                    ChatGroup.chat_id == payload.subject_id,
-                )
-            )
-        )
+    found(session.get(FeishuSubject, (payload.subject_type, payload.subject_id)))
     row = Approval(id=uuid4().hex, requested_by=actor_id, **payload.model_dump(by_alias=True))
     session.add(row)
     return row

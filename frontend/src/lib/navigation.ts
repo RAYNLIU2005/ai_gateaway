@@ -24,7 +24,7 @@ export const navigation = [
     links: [
       { name: 'permissions', label: '权限记录', icon: ListChecks },
       { name: 'approvals', label: '审批记录', icon: ClipboardCheck },
-      { name: 'groups', label: '飞书群管理', icon: UsersRound },
+      { name: 'feishu-subjects', label: '飞书主体管理', icon: UsersRound },
       { name: 'objects', label: '对象目录', icon: Boxes },
     ],
   },
