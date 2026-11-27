@@ -1395,3 +1395,72 @@ def test_catalog_schema_exclusions_apply_to_snapshot_and_scan(env: Environment) 
             business.execute(
                 "DROP SCHEMA dev_catalog_rule CASCADE; DROP SCHEMA devxcatalog_rule CASCADE; DROP SCHEMA staging CASCADE; DROP TABLE public.catalog_rule_fixture"
             )
+
+
+@pytest.mark.integration
+def test_manual_revoke_keeps_registry_removal_audit_when_concurrent(env: Environment) -> None:
+    entry_id = "e" * 32
+    with (
+        psycopg.connect(env.migration_dsn) as conn,
+        TestClient(create_app(env.settings)) as client,
+    ):
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        conn.execute("SET search_path = gateway, pg_catalog")
+        conn.execute("INSERT INTO feishu_subjects VALUES ('person', 'revoke-race', 'Fixture')")
+        conn.execute("INSERT INTO approved_objects VALUES ('registry_fixture', 'race', 'table')")
+        conn.execute(
+            """
+            INSERT INTO object_grants
+              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name)
+            VALUES (%s, 'person', 'app', 'tenant', 'revoke-race', 'registry_fixture', 'race')
+            """,
+            (entry_id,),
+        )
+        conn.commit()
+        try:
+            conn.execute(
+                "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='race'"
+            )
+            expected = conn.execute(
+                "SELECT revoked_at FROM object_grants WHERE id=%s", (entry_id,)
+            ).fetchone()
+            assert expected is not None and expected[0] is not None
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                request = pool.submit(pilot.delete, f"object-grants/{entry_id}")
+                try:
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline:
+                        waiting = conn.execute("""
+                            SELECT EXISTS (
+                              SELECT FROM pg_locks
+                              WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                            )
+                            """).fetchone()
+                        if waiting == (True,):
+                            break
+                        time.sleep(0.02)
+                    else:
+                        pytest.fail("manual revocation did not wait for the registry removal")
+                finally:
+                    conn.commit()
+                request.result(timeout=5)
+            assert (
+                conn.execute(
+                    "SELECT revoked_at FROM object_grants WHERE id=%s", (entry_id,)
+                ).fetchone()
+                == expected
+            )
+            assert conn.execute(
+                "SELECT details->>'reason' FROM audit_events WHERE action='grant.revoked' AND resource=%s",
+                (entry_id,),
+            ).fetchall() == [("object_unregistered",)]
+        finally:
+            conn.rollback()
+            conn.execute("DELETE FROM audit_events WHERE resource=%s", (entry_id,))
+            conn.execute("DELETE FROM object_grants WHERE id=%s", (entry_id,))
+            conn.execute(
+                "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='race'"
+            )
+            conn.execute("DELETE FROM feishu_subjects WHERE subject_id='revoke-race'")

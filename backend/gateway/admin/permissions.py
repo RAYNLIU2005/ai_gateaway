@@ -252,10 +252,15 @@ def create_direct_grants(
 def revoke_grant(entry_id: ID, request: Request, admin: Editor) -> Response:
     require(admin, "owner", "operator")
     with mutation(request, admin) as session:
-        row = found(session.get(ObjectGrant, entry_id))
-        if row.revoked_at is None:
-            session.execute(
-                update(ObjectGrant).where(ObjectGrant.id == entry_id).values(revoked_at=func.now())
-            )
+        # Registry removal can revoke a grant independently of the admin mutation lock.
+        row = session.execute(
+            update(ObjectGrant)
+            .where(ObjectGrant.id == entry_id, ObjectGrant.revoked_at.is_(None))
+            .values(revoked_at=func.now())
+            .returning(ObjectGrant.approval_id)
+        ).one_or_none()
+        if row is None:
+            found(session.get(ObjectGrant, entry_id))
+        else:
             event(session, request, admin, "grant.revoked", entry_id, approval_id=row.approval_id)
     return Response(status_code=204)
