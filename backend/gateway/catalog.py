@@ -25,10 +25,17 @@ FROM pg_catalog.pg_class AS c
 JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.relpersistence <> 't'
   AND lower(left(n.nspname, 3)) <> 'pg_' AND lower(n.nspname) <> 'information_schema'
+  AND NOT (n.nspname::text = ANY(%s::text[]))
+  AND NOT EXISTS (
+    SELECT 1 FROM unnest(%s::text[]) AS rule(prefix)
+    WHERE starts_with(n.nspname::text, rule.prefix)
+  )
 """
 
 
-def discover(settings: Settings) -> list[dict[str, Any]]:
+def discover(
+    settings: Settings, excluded_schemas: list[str], excluded_prefixes: list[str]
+) -> list[dict[str, Any]]:
     # Isolate background metadata work from the execution pool and never use management credentials.
     with psycopg.connect(
         settings.execution_dsn,
@@ -41,7 +48,7 @@ def discover(settings: Settings) -> list[dict[str, Any]]:
         ),
         row_factory=dict_row,
     ) as business:
-        return business.execute(DISCOVERY_QUERY).fetchall()
+        return business.execute(DISCOVERY_QUERY, (excluded_schemas, excluded_prefixes)).fetchall()
 
 
 def sync_if_due(settings: Settings, management: ManagementPool) -> None:
@@ -49,20 +56,22 @@ def sync_if_due(settings: Settings, management: ManagementPool) -> None:
         lock = conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS held", (SYNC_LOCK,)).fetchone()
         if not lock or not lock["held"]:
             return
-        due = conn.execute(
+        rules = conn.execute(
             """
-            SELECT 1 FROM catalog_sync_state WHERE id=1 AND (
-                last_attempt_at IS NULL OR
+            SELECT excluded_schemas, excluded_prefixes, revision
+            FROM catalog_settings JOIN catalog_sync_state USING (id)
+            WHERE id=1 AND (
+                attempted_rules_revision <> revision OR last_attempt_at IS NULL OR
                 last_attempt_at <= clock_timestamp() - make_interval(secs => %s)
             )
             """,
             (settings.catalog_sync_interval_seconds,),
         ).fetchone()
-        if not due:
+        if not rules:
             return
         try:
             with conn.transaction():
-                snapshot = discover(settings)
+                snapshot = discover(settings, rules["excluded_schemas"], rules["excluded_prefixes"])
                 conn.execute("DELETE FROM catalog_objects")
                 conn.execute(
                     """
@@ -73,16 +82,22 @@ def sync_if_due(settings: Settings, management: ManagementPool) -> None:
                     (Jsonb(snapshot),),
                 )
         except psycopg.Error:
-            conn.execute("""
-                UPDATE catalog_sync_state SET status='failed', last_attempt_at=clock_timestamp()
-                WHERE id=1
-                """)
+            conn.execute(
+                """
+                UPDATE catalog_sync_state SET status='failed', last_attempt_at=clock_timestamp(),
+                    attempted_rules_revision=%s WHERE id=1
+                """,
+                (rules["revision"],),
+            )
             log.warning("Could not refresh the object catalog; retaining the previous snapshot")
         else:
-            conn.execute("""
+            conn.execute(
+                """
                 UPDATE catalog_sync_state SET status='ok', last_attempt_at=statement_timestamp(),
-                    last_success_at=statement_timestamp() WHERE id=1
-                """)
+                    last_success_at=statement_timestamp(), attempted_rules_revision=%s WHERE id=1
+                """,
+                (rules["revision"],),
+            )
 
 
 async def run(settings: Settings, management: ManagementPool, stop: asyncio.Event) -> None:

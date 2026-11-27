@@ -2,9 +2,22 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Request
 from psycopg import sql
+from sqlalchemy import text
 
 from .. import schemas as s
-from .common import RECORD_READ_ROLES, Limit, Offset, User, found, require, services
+from .common import (
+    RECORD_READ_ROLES,
+    Editor,
+    Limit,
+    Offset,
+    User,
+    event,
+    found,
+    management_session,
+    mutation,
+    require,
+    services,
+)
 
 router = APIRouter(prefix="/object-catalog")
 
@@ -84,3 +97,41 @@ def object_grants(
             (*params, limit, offset),
         ).fetchall()
     return {"items": rows, "total": count["total"], "limit": limit, "offset": offset}
+
+
+CATALOG_SETTINGS = text(
+    "SELECT excluded_schemas, excluded_prefixes FROM catalog_settings WHERE id=1"
+)
+
+
+@router.get("/settings", response_model=s.CatalogSettings)
+def catalog_settings(request: Request, admin: User):
+    require(admin, "owner")
+    with management_session(request) as session:
+        return found(session.execute(CATALOG_SETTINGS).mappings().one_or_none())
+
+
+@router.patch("/settings", response_model=s.CatalogSettings)
+def update_catalog_settings(payload: s.CatalogSettingsUpdate, request: Request, admin: Editor):
+    require(admin, "owner")
+    after = payload.model_dump()
+    with mutation(request, admin) as session:
+        before = dict(found(session.execute(CATALOG_SETTINGS).mappings().one_or_none()))
+        if before != after:
+            session.execute(
+                text("""
+                UPDATE catalog_settings SET excluded_schemas=:excluded_schemas,
+                    excluded_prefixes=:excluded_prefixes, revision=revision+1 WHERE id=1
+                """),
+                after,
+            )
+            event(
+                session,
+                request,
+                admin,
+                "catalog.settings_updated",
+                "object-catalog",
+                before=before,
+                after=after,
+            )
+    return after

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Generic, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 Role = Literal["owner", "operator", "approver", "auditor"]
 SubjectType = Literal["group", "person"]
@@ -116,6 +116,28 @@ class CatalogObject(Output):
     kind: Literal["table", "partitioned_table", "view", "materialized_view", "foreign_table"]
     registered: bool
     discovered: bool
+
+
+CatalogSchemaRule = Annotated[
+    str, StringConstraints(min_length=1, max_length=63, pattern=r"^[^\x00\r\n]+$")
+]
+
+
+class CatalogSettingsUpdate(Input):
+    excluded_schemas: Annotated[list[CatalogSchemaRule], Field(max_length=100)]
+    excluded_prefixes: Annotated[list[CatalogSchemaRule], Field(max_length=100)]
+
+    @field_validator("excluded_schemas", "excluded_prefixes")
+    @classmethod
+    def validate_rules(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() or len(value.encode("utf-8")) > 63 for value in values):
+            raise ValueError("Schema rules must not be blank or exceed 63 UTF-8 bytes")
+        return list(dict.fromkeys(values))
+
+
+class CatalogSettings(Output):
+    excluded_schemas: list[str]
+    excluded_prefixes: list[str]
 
 
 class CatalogSync(Output):
