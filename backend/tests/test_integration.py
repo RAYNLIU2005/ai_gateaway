@@ -651,6 +651,18 @@ def test_department_pilot(env: Environment) -> None:
             pilot.execute(expected=504, code="execution_timed_out")
         pilot.execute()
 
+        with pilot.as_role("approver") as headers:
+            settings_path = "/api/admin/object-catalog/settings"
+            assert client.get(settings_path, headers=headers).status_code == 403
+            assert (
+                client.patch(
+                    settings_path,
+                    headers=headers,
+                    json={"excluded_schemas": [], "excluded_prefixes": []},
+                ).status_code
+                == 403
+            )
+
         with pilot.as_role("owner") as headers:
             resp = client.patch(
                 f"/api/admin/administrators/{approver['id']}",
@@ -808,3 +820,108 @@ def test_periodic_catalog_preserves_registration_and_last_good_snapshot(env: Env
                 "DELETE FROM gateway.approved_objects WHERE schema = 'catalog_fixture'"
             )
             business.execute("DROP SCHEMA catalog_fixture CASCADE")
+
+
+@pytest.mark.integration
+def test_catalog_schema_exclusions_apply_to_snapshot_and_scan(env: Environment) -> None:
+    settings_path = "/api/admin/object-catalog/settings"
+    defaults = {"excluded_schemas": ["public", "staging"], "excluded_prefixes": ["dev_"]}
+    with (
+        psycopg.connect(env.business_owner_dsn, autocommit=True) as business,
+        psycopg.connect(env.migration_dsn, autocommit=True) as management,
+    ):
+        business.execute(
+            "CREATE SCHEMA dev_catalog_rule; CREATE TABLE dev_catalog_rule.sample (id int)"
+        )
+        business.execute(
+            "CREATE SCHEMA devXcatalog_rule; CREATE TABLE devXcatalog_rule.sample (id int)"
+        )
+        business.execute("CREATE SCHEMA staging; CREATE TABLE staging.sample (id int)")
+        business.execute("CREATE TABLE public.catalog_rule_fixture (id int)")
+        management.execute("UPDATE gateway.catalog_sync_state SET last_attempt_at=NULL")
+        try:
+            with TestClient(create_app(env.settings)) as client:
+                assert client.get(settings_path).status_code == 401
+                pilot = Pilot(client, env)
+                owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+                pilot.owner_csrf = owner["csrf_token"]
+                initial = client.get(settings_path)
+                assert initial.status_code == 200, initial.text
+                assert initial.json() == defaults
+                view = wait_for_catalog(
+                    client, lambda d: any(r["schema"] == "devxcatalog_rule" for r in d["items"])
+                )
+                assert not {"public", "staging", "dev_catalog_rule"}.intersection(
+                    r["schema"] for r in view["items"]
+                )
+                assert management.execute("""
+                    SELECT count(*) FROM gateway.catalog_objects
+                    WHERE schema IN ('public', 'staging', 'dev_catalog_rule')
+                    """).fetchone() == (0,)
+                assert (
+                    client.patch(
+                        settings_path, headers={"Origin": ORIGIN}, json=defaults
+                    ).status_code
+                    == 403
+                )
+
+                with pilot.as_role("owner") as headers:
+                    bad = client.patch(
+                        settings_path, headers=headers, json={**defaults, "excluded_prefixes": [""]}
+                    )
+                    assert bad.status_code == 422
+                    # Prevent background scans to verify the filtering is immediate, independent of sync.
+                    with management.transaction():
+                        management.execute("SELECT pg_advisory_xact_lock(740617093)")
+                        updated = {
+                            "excluded_schemas": ["pilot", "pilot"],
+                            "excluded_prefixes": ["devx"],
+                        }
+                        saved = client.patch(settings_path, headers=headers, json=updated)
+                        assert saved.status_code == 200, saved.text
+                        assert saved.json() == {
+                            "excluded_schemas": ["pilot"],
+                            "excluded_prefixes": ["devx"],
+                        }
+                        assert management.execute(
+                            "SELECT 1 FROM gateway.catalog_objects WHERE schema='pilot' LIMIT 1"
+                        ).fetchone()
+                        page = pilot.get("object-catalog")
+                        assert page["total"] < view["total"]
+                        assert not any(r["schema"] == "pilot" for r in page["items"])
+                        assert (
+                            client.get(
+                                "/api/admin/object-catalog/grants?schema=pilot&object_name=orders",
+                                headers=headers,
+                            ).status_code
+                            == 404
+                        )
+                        assert any(r["schema"] == "pilot" for r in pilot.get("objects")["items"])
+                        events = pilot.get(
+                            f"audit-events?request_id={saved.headers['x-request-id']}"
+                        )["items"]
+                        assert [e["action"] for e in events] == ["catalog.settings_updated"]
+                        detail = pilot.get(f"audit-events/{events[0]['id']}")["details"]
+                        assert detail == {"before": defaults, "after": saved.json()}
+
+                resynced = wait_for_catalog(
+                    client, lambda d: any(r["schema"] == "dev_catalog_rule" for r in d["items"])
+                )
+                assert resynced["sync"]["last_success_at"] > view["sync"]["last_success_at"]
+                assert (
+                    management.execute(
+                        "SELECT 1 FROM gateway.catalog_objects WHERE schema='pilot'"
+                    ).fetchone()
+                    is None
+                )
+                with TestClient(create_app(env.settings)) as second:
+                    Pilot(second, env).login(env.owner_username, env.owner_password)
+                    assert second.get(settings_path).json() == saved.json()
+        finally:
+            management.execute("""
+                UPDATE gateway.catalog_settings SET excluded_schemas=ARRAY['public','staging'],
+                    excluded_prefixes=ARRAY['dev_'], revision=revision+1 WHERE id=1
+                """)
+            business.execute(
+                "DROP SCHEMA dev_catalog_rule CASCADE; DROP SCHEMA devxcatalog_rule CASCADE; DROP SCHEMA staging CASCADE; DROP TABLE public.catalog_rule_fixture"
+            )
