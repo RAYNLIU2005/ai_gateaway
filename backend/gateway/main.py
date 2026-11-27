@@ -13,6 +13,7 @@ import psycopg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
 from psycopg_pool import PoolTimeout, TooManyRequests
+from sqlalchemy.exc import DBAPIError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -21,12 +22,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from . import admin, auth, execution
 from .audit import record
 from .config import Settings
-from .db import Services, execution_pool, management_pool
+from .db import Services, execution_pool, management_engine, management_pool
 from .errors import ApiError
 from .identity import Directory
 
 log = logging.getLogger("gateway")
-DATABASE_ERRORS = (psycopg.Error, PoolTimeout, TooManyRequests)
+DATABASE_ERRORS = (psycopg.Error, DBAPIError, PoolTimeout, TooManyRequests)
 
 
 def error_response(request_id: str, error: ApiError) -> JSONResponse:
@@ -187,6 +188,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
         management = management_pool(config)
         business = execution_pool(config)
+        orm = management_engine(management)
         try:
             await run_in_threadpool(management.open, wait=True)
             await business.open()
@@ -196,10 +198,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 management,
                 business,
                 asyncio.Semaphore(config.execution_concurrency),
+                orm,
             )
             yield
         finally:
             await business.close()
+            await run_in_threadpool(orm.dispose)
             await run_in_threadpool(management.close)
 
     app = FastAPI(

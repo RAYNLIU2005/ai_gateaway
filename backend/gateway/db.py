@@ -1,21 +1,53 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import psycopg
 from psycopg import sql
-from psycopg.rows import dict_row
+from psycopg.errors import Diagnostic
+from psycopg.rows import dict_row, tuple_row
 from psycopg_pool import AsyncConnectionPool, ConnectionPool
+from sqlalchemy import Engine, create_engine
+from sqlalchemy.pool import NullPool
 
 from .config import Settings
 
 if TYPE_CHECKING:
     from .identity import Directory
 
-ManagementPool = ConnectionPool[psycopg.Connection[dict[str, Any]]]
+
+class ManagementConnection(psycopg.Connection[Any]):
+    _return_orm_lease: Callable[[ManagementConnection], None] | None = None
+
+    def borrow_for_orm(
+        self, putconn: Callable[[ManagementConnection], None]
+    ) -> ManagementConnection:
+        self.row_factory = tuple_row
+        self._return_orm_lease = putconn
+        return self
+
+    def close(self) -> None:
+        putconn = self._return_orm_lease
+        if putconn is None:
+            super().close()
+            return
+        # NullPool closes each ORM lease, including broken DBAPI connections.
+        # Return broken leases too so psycopg_pool can replace the physical connection.
+        self._return_orm_lease = None
+        self.row_factory = dict_row
+        putconn(self)
+
+    def add_notice_handler(self, callback: Callable[[Diagnostic], None]) -> None:
+        # The dialect registers a logging callback on each NullPool checkout.
+        # Do not retain callbacks or publish raw server diagnostics in application logs.
+        pass
+
+
+ManagementPool = ConnectionPool[ManagementConnection]
 ExecutionPool = AsyncConnectionPool[psycopg.AsyncConnection[tuple[Any, ...]]]
 
 
@@ -26,14 +58,28 @@ class Services:
     management: ManagementPool
     execution: ExecutionPool
     execution_slots: asyncio.Semaphore
+    management_engine: Engine
 
 
 MANAGEMENT_OPTIONS = "-c search_path=pg_catalog,gateway -c statement_timeout=4000"
 
 
+def management_engine(pool: ManagementPool) -> Engine:
+    def checkout() -> ManagementConnection:
+        return pool.getconn().borrow_for_orm(pool.putconn)
+
+    return create_engine(
+        "postgresql+psycopg://",
+        creator=checkout,
+        poolclass=NullPool,
+        hide_parameters=True,
+    )
+
+
 def management_pool(settings: Settings) -> ManagementPool:
-    pool = ConnectionPool(
+    return ConnectionPool(
         settings.management_dsn,
+        connection_class=ManagementConnection,
         kwargs={"row_factory": dict_row, "options": MANAGEMENT_OPTIONS, "connect_timeout": 3},
         name="gateway-management",
         min_size=1,
@@ -42,7 +88,6 @@ def management_pool(settings: Settings) -> ManagementPool:
         timeout=2,
         open=False,
     )
-    return cast(ManagementPool, pool)
 
 
 def execution_pool(settings: Settings) -> ExecutionPool:

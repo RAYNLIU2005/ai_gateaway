@@ -4,6 +4,8 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Request
 from psycopg.errors import UniqueViolation
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 
 from .. import schemas as s
 from ..errors import ApiError
@@ -14,25 +16,35 @@ from .common import (
     Offset,
     User,
     event,
-    fetch_one,
+    found,
     list_page,
+    management_session,
     mutation,
     require,
     services,
 )
+from .models import Administrator, AdminSession
 
 router = APIRouter()
 
 
 @router.get("/administrators", response_model=s.Page[s.Administrator])
 def administrators(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
-    return list_page(request, "administrators", limit, offset)
+    query = select(
+        Administrator.id,
+        Administrator.username,
+        Administrator.role,
+        Administrator.enabled,
+        Administrator.created_at,
+        Administrator.last_login_at,
+    ).order_by(Administrator.created_at.desc(), Administrator.id.desc())
+    return list_page(request, query, limit, offset)
 
 
 @router.get("/administrators/{entry_id}", response_model=s.Administrator)
 def get_administrator(request: Request, _admin: User, entry_id: ID):
-    with services(request).management.connection() as conn:
-        return fetch_one(conn, "SELECT * FROM administrators WHERE id = %s", (entry_id,))
+    with management_session(request) as session:
+        return found(session.get(Administrator, entry_id))
 
 
 @router.post("/administrators", status_code=201, response_model=s.Administrator)
@@ -42,24 +54,20 @@ def add_administrator(payload: s.AdministratorCreate, request: Request, admin: E
     identity = sv.directory.find_user(payload.username)
     if identity is None:
         raise ApiError(404, "directory_user_not_found", "Directory user was not found")
+    row = Administrator(
+        id=uuid4().hex,
+        directory_id=sv.settings.ldap_directory_id,
+        entry_uuid=identity.entry_uuid,
+        username=identity.username,
+        role=payload.role,
+    )
     try:
-        with mutation(request, admin) as conn:
-            row = fetch_one(
-                conn,
-                """
-                INSERT INTO administrators (id, directory_id, entry_uuid, username, role)
-                VALUES (%s, %s, %s, %s, %s) RETURNING *
-                """,
-                (
-                    uuid4().hex,
-                    sv.settings.ldap_directory_id,
-                    identity.entry_uuid,
-                    identity.username,
-                    payload.role,
-                ),
-            )
-            event(conn, request, admin, "administrator.created", row["id"], role=payload.role)
-    except UniqueViolation:
+        with mutation(request, admin) as session:
+            session.add(row)
+            event(session, request, admin, "administrator.created", row.id, role=payload.role)
+    except IntegrityError as exc:
+        if not isinstance(exc.orig, UniqueViolation):
+            raise
         raise ApiError(
             409, "administrator_exists", "The administrator is already registered"
         ) from None
@@ -73,33 +81,33 @@ def patch_administrator(
     require(admin, "owner")
     if payload.role is None and payload.enabled is None:
         raise ApiError(422, "invalid_request", "Provide a role or enabled status")
-    with mutation(request, admin) as conn:
-        original = fetch_one(
-            conn, "SELECT * FROM administrators WHERE id = %s FOR UPDATE", (entry_id,)
-        )
-        role = payload.role if payload.role is not None else original["role"]
-        enabled = payload.enabled if payload.enabled is not None else original["enabled"]
-        if original["role"] == "owner" and original["enabled"] and (role != "owner" or not enabled):
-            other_owner = conn.execute(
-                "SELECT 1 FROM administrators WHERE role='owner' AND enabled AND id <> %s",
-                (entry_id,),
-            ).fetchone()
+    with mutation(request, admin) as session:
+        row = found(session.get(Administrator, entry_id, with_for_update=True))
+        previous_role, previous_enabled = row.role, row.enabled
+        role = payload.role if payload.role is not None else previous_role
+        enabled = payload.enabled if payload.enabled is not None else previous_enabled
+        if previous_role == "owner" and previous_enabled and (role != "owner" or not enabled):
+            other_owner = session.scalar(
+                select(Administrator.id)
+                .where(
+                    Administrator.role == "owner",
+                    Administrator.enabled,
+                    Administrator.id != entry_id,
+                )
+                .limit(1)
+            )
             if other_owner is None:
                 raise ApiError(409, "last_owner", "Cannot remove the last active owner")
-        row = fetch_one(
-            conn,
-            "UPDATE administrators SET role=%s, enabled=%s WHERE id=%s RETURNING *",
-            (role, enabled, entry_id),
-        )
-        if (role, enabled) != (original["role"], original["enabled"]):
-            conn.execute("DELETE FROM admin_sessions WHERE administrator_id = %s", (entry_id,))
+        row.role, row.enabled = role, enabled
+        if (role, enabled) != (previous_role, previous_enabled):
+            session.execute(delete(AdminSession).where(AdminSession.administrator_id == entry_id))
         event(
-            conn,
+            session,
             request,
             admin,
             "administrator.updated",
             entry_id,
-            before={"role": original["role"], "enabled": original["enabled"]},
+            before={"role": previous_role, "enabled": previous_enabled},
             after={"role": role, "enabled": enabled},
         )
     return row

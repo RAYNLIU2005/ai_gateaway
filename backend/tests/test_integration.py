@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -16,8 +17,12 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.errors import InsufficientPrivilege
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
 from gateway.config import Settings
+from gateway.db import management_engine, management_pool
 from gateway.main import create_app
 
 ORIGIN = "http://127.0.0.1:5173"
@@ -98,6 +103,67 @@ def env() -> Environment:
         if result.returncode != 0:
             pytest.fail(f"test setup command {args[0]} failed ({result.returncode})", pytrace=False)
     return output
+
+
+@pytest.mark.integration
+def test_orm_returns_clean_connection_to_shared_management_pool(env: Environment) -> None:
+    settings = replace(env.settings, management_pool_size=1)
+    with management_pool(settings) as pool:
+        with pool.connection() as conn:
+            before = conn.execute("SELECT pg_backend_pid() AS pid").fetchone()
+            assert before is not None
+        engine = management_engine(pool)
+        try:
+            with Session(engine) as session:
+                session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+                assert session.scalar(text("SELECT pg_backend_pid()")) == before["pid"]
+            with pool.connection() as conn:
+                after = conn.execute(
+                    "SELECT pg_backend_pid() AS pid, current_setting('transaction_read_only') AS ro"
+                ).fetchone()
+                assert after == {"pid": before["pid"], "ro": "off"}
+        finally:
+            engine.dispose()
+
+
+@pytest.mark.integration
+def test_orm_disconnect_releases_shared_management_pool_slot(env: Environment) -> None:
+    settings = replace(env.settings, management_pool_size=1)
+    with management_pool(settings) as pool:
+        engine = management_engine(pool)
+        try:
+            with Session(engine) as session:
+                pid = session.scalar(text("SELECT pg_backend_pid()"))
+                with psycopg.connect(settings.management_dsn, autocommit=True) as other:
+                    assert other.execute(
+                        "SELECT pg_terminate_backend(%s, 1000)", (pid,)
+                    ).fetchone() == (True,)
+                with pytest.raises(DBAPIError) as error:
+                    session.execute(text("SELECT 1"))
+                assert error.value.connection_invalidated
+            with pool.connection() as conn:
+                replacement = conn.execute("SELECT pg_backend_pid() AS pid").fetchone()
+                assert replacement is not None and replacement["pid"] != pid
+        finally:
+            engine.dispose()
+
+
+@pytest.mark.integration
+def test_orm_checkout_does_not_log_postgres_notices(
+    env: Environment, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = replace(env.settings, management_pool_size=1)
+    with management_pool(settings) as pool:
+        engine = management_engine(pool)
+        try:
+            with caplog.at_level(logging.INFO, logger="sqlalchemy.dialects.postgresql"):
+                with Session(engine) as session:
+                    session.execute(text("DO $$ BEGIN RAISE NOTICE 'test notice'; END $$"))
+                with pool.connection() as conn:
+                    conn.execute("DO $$ BEGIN RAISE NOTICE 'test notice'; END $$")
+            assert "test notice" not in caplog.text
+        finally:
+            engine.dispose()
 
 
 @pytest.mark.integration
@@ -323,12 +389,33 @@ def test_department_pilot(env: Environment) -> None:
 
         decision = {"decision": "approved", "reason": "reviewed pilot tables"}
         route = f"/api/admin/approvals/{pending['id']}/decisions"
+        with psycopg.connect(env.migration_dsn, autocommit=True) as management:
+            management.execute(
+                "ALTER TABLE gateway.audit_events ADD CONSTRAINT test_approval_audit_unavailable "
+                "CHECK (action <> 'approval.approved') NOT VALID"
+            )
+            try:
+                failed = pilot.post(
+                    f"approvals/{pending['id']}/decisions", decision, who="approver", status=503
+                )
+                assert failed.json()["error"]["code"] == "management_unavailable"
+                assert pilot.get(f"approvals/{pending['id']}")["status"] == "pending"
+                assert pilot.get("permissions")["items"] == []
+            finally:
+                management.execute(
+                    "ALTER TABLE gateway.audit_events DROP CONSTRAINT test_approval_audit_unavailable"
+                )
+
         with pilot.as_role("approver") as headers, ThreadPoolExecutor(max_workers=2) as pool:
             outcomes = tuple(
                 pool.map(lambda _: client.post(route, headers=headers, json=decision), range(2))
             )
         assert sorted(response.status_code for response in outcomes) == [201, 409]
-        assert len(pilot.get("permissions")["items"]) == 2
+        grants = pilot.get("permissions")["items"]
+        assert len(grants) == 2
+        duplicate = pilot.application("group", "oc_pilot_group", ["orders", "order_summary"])
+        pilot.post(f"approvals/{duplicate['id']}/decisions", decision, who="approver")
+        assert pilot.get("permissions")["items"] == grants
         response = pilot.execute(
             "SELECT id,label FROM pilot.orders WHERE id >= $1 ORDER BY id", parameters=[1]
         )
