@@ -8,18 +8,23 @@ import {
 } from '@/components/ui/sheet'
 import { show } from '@/lib/display'
 
-defineProps<{ title: string; description: string; fields?: { label: string; value: unknown }[] }>()
+defineProps<{
+  title: string
+  description: string
+  wide?: boolean
+  fields?: { label: string; value: unknown }[]
+}>()
 const open = defineModel<boolean>('open', { required: true })
 </script>
 
 <template>
   <Sheet v-model:open="open">
-    <SheetContent class="w-full overflow-y-auto sm:max-w-xl">
+    <SheetContent class="w-full overflow-y-auto" :class="wide ? 'sm:max-w-4xl' : 'sm:max-w-xl'">
       <SheetHeader class="border-b pr-12"
         ><SheetTitle>{{ title }}</SheetTitle
         ><SheetDescription>{{ description }}</SheetDescription></SheetHeader
       >
-      <div class="grid gap-5 px-4 pb-6 sm:px-6">
+      <div class="grid min-w-0 gap-5 px-4 pb-6 sm:px-6">
         <slot />
         <dl v-if="fields?.length" class="divide-y rounded-lg border">
           <div

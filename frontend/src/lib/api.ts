@@ -147,6 +147,10 @@ export function list<K extends Collection>(
 ): Promise<CollectionPage<K>> {
   const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) })
   if (query.request_id) params.set('request_id', query.request_id)
+  if (collection === 'object-catalog' || collection === 'subject-object-catalog') {
+    if (query.catalog_search) params.set('search', query.catalog_search)
+    if (query.catalog_schema) params.set('schema', query.catalog_schema)
+  }
   if (collection === 'feishu-subjects' && query.subject_type)
     params.set('subject_type', query.subject_type)
   if (collection === 'object-catalog/grants' && query.object_grants) {
@@ -156,7 +160,21 @@ export function list<K extends Collection>(
     if (subject_type) params.set('subject_type', subject_type)
     if (include_inactive) params.set('include_inactive', 'true')
   }
-  return request<CollectionPage<K>>(`/${collection}?${params}`, { signal }).then((page) => {
+  let path: string = collection
+  if (collection === 'subject-object-grants' || collection === 'subject-object-catalog') {
+    if (!query.grant_subject) throw new Error('A subject is required')
+    const { subject_type, subject_id } = query.grant_subject
+    const catalog = collection === 'subject-object-catalog'
+    path = `feishu-subjects/${subject_type}/${part(subject_id)}/${catalog ? 'object-catalog' : 'object-grants'}`
+    if (catalog) {
+      if (!query.grant_catalog) throw new Error('A grant scope is required')
+      const { app_id, tenant_key, grant_status } = query.grant_catalog
+      params.set('app_id', app_id)
+      params.set('tenant_key', tenant_key)
+      params.set('grant_status', grant_status)
+    }
+  }
+  return request<CollectionPage<K>>(`/${path}?${params}`, { signal }).then((page) => {
     if (
       !page ||
       !Array.isArray(page.items) ||

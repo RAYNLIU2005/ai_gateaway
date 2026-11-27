@@ -1,4 +1,4 @@
-"""Department-pilot acceptance over isolated PostgreSQL 17 and OpenLDAP."""
+"""Department-pilot acceptance over isolated PostgreSQL databases and OpenLDAP."""
 
 from __future__ import annotations
 
@@ -188,6 +188,15 @@ def test_postgres_roles_cannot_cross_boundary(env: Environment) -> None:
             management.execute(
                 "INSERT INTO gateway.approved_objects VALUES ('bad', 'name', 'table')"
             )
+        for operation in (
+            "UPDATE gateway.approved_objects SET kind = 'view'",
+            "DELETE FROM gateway.approved_objects",
+        ):
+            with pytest.raises(InsufficientPrivilege):
+                management.execute(operation)
+        assert management.execute(
+            "SELECT gateway.register_catalog_object('bad', 'name')"
+        ).fetchone() == (None,)
 
 
 @pytest.mark.integration
@@ -240,6 +249,112 @@ def test_feishu_subject_migration_preserves_exact_scope(env: Environment) -> Non
                         psycopg.sql.Identifier(table)
                     )
                 )
+        conn.rollback()
+
+
+@pytest.mark.integration
+def test_registry_removal_revokes_grants_and_keeps_history(env: Environment) -> None:
+    with psycopg.connect(env.migration_dsn) as conn:
+        conn.execute("SET LOCAL search_path = gateway, pg_catalog")
+        conn.execute("""
+            INSERT INTO feishu_subjects VALUES
+              ('group', 'registry-removal', 'Fixture group'),
+              ('person', 'registry-removal', 'Fixture person')
+            """)
+        conn.execute("""
+            INSERT INTO approved_objects VALUES
+              ('registry_fixture', 'removed', 'table'), ('registry_fixture', 'kept', 'view')
+            """)
+        conn.execute("""
+            INSERT INTO object_grants
+              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name, revoked_at)
+            VALUES
+              ('registry-group', 'group', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'removed', NULL),
+              ('registry-person', 'person', 'b', 'tenant-b', 'registry-removal', 'registry_fixture', 'removed', NULL),
+              ('registry-kept', 'person', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'kept', NULL),
+              ('registry-history', 'group', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'removed', '2025-01-01Z')
+            """)
+        remove = (
+            "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='removed'"
+        )
+        status = """
+            SELECT id, revoked_at IS NULL FROM object_grants
+            WHERE schema = 'registry_fixture' ORDER BY id
+            """
+        with conn.transaction() as savepoint:
+            conn.execute(remove)
+            assert conn.execute(status).fetchall() == [
+                ("registry-group", False),
+                ("registry-history", False),
+                ("registry-kept", True),
+                ("registry-person", False),
+            ]
+            assert conn.execute("""
+                SELECT resource, details->>'reason' FROM audit_events
+                WHERE action = 'grant.revoked' AND resource LIKE 'registry-%' ORDER BY resource
+                """).fetchall() == [
+                ("registry-group", "object_unregistered"),
+                ("registry-person", "object_unregistered"),
+            ]
+            raise psycopg.Rollback(savepoint)
+        assert conn.execute(status).fetchall()[0] == ("registry-group", True)
+        assert conn.execute("""
+            SELECT count(*) FROM audit_events WHERE resource LIKE 'registry-%'
+            """).fetchone() == (0,)
+        conn.execute(remove)
+        with pytest.raises(ForeignKeyViolation), conn.transaction():
+            conn.execute("UPDATE object_grants SET revoked_at=NULL WHERE id='registry-group'")
+        conn.execute("INSERT INTO approved_objects VALUES ('registry_fixture', 'removed', 'table')")
+        assert conn.execute(status).fetchall() == [
+            ("registry-group", False),
+            ("registry-history", False),
+            ("registry-kept", True),
+            ("registry-person", False),
+        ]
+        conn.execute("""
+            INSERT INTO object_grants
+              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name)
+            VALUES ('registry-new', 'group', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'removed')
+            """)
+        assert ("registry-new", True) in conn.execute(status).fetchall()
+        conn.rollback()
+
+
+@pytest.mark.integration
+def test_registry_removal_migration_revokes_existing_orphans(env: Environment) -> None:
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "013_revoke_unregistered_object_grants.sql"
+    )
+    with psycopg.connect(env.migration_dsn) as conn:
+        conn.execute("SET LOCAL search_path = gateway, pg_catalog")
+        # Reconstruct the previous schema transactionally, without changing other fixtures.
+        conn.execute("DROP TRIGGER revoke_grants_before_object_removal ON approved_objects")
+        conn.execute("DROP FUNCTION revoke_grants_on_object_removal()")
+        conn.execute("ALTER TABLE object_grants DROP COLUMN active_object_schema")
+        conn.execute("INSERT INTO feishu_subjects VALUES ('person', 'legacy-registry', 'Fixture')")
+        conn.execute("""
+            INSERT INTO object_grants
+              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name, revoked_at)
+            VALUES
+              ('legacy-missing', 'person', 'app', 'tenant', 'legacy-registry', 'legacy_fixture', 'missing', NULL),
+              ('legacy-history', 'person', 'app', 'tenant', 'legacy-registry', 'legacy_fixture', 'missing', '2025-01-01Z'),
+              ('legacy-kept', 'person', 'app', 'tenant', 'legacy-registry', 'pilot', 'orders', NULL)
+            """)
+        conn.execute(migration.read_text())
+        assert conn.execute("""
+            SELECT id, revoked_at IS NULL, revoked_at = '2025-01-01Z'
+            FROM object_grants WHERE subject_id = 'legacy-registry' ORDER BY id
+            """).fetchall() == [
+            ("legacy-history", False, True),
+            ("legacy-kept", True, None),
+            ("legacy-missing", False, False),
+        ]
+        assert conn.execute("""
+            SELECT actor, resource, details->>'reason' FROM audit_events
+            WHERE action = 'grant.revoked' AND resource LIKE 'legacy-%'
+            """).fetchall() == [("system:migration", "legacy-missing", "object_unregistered")]
         conn.rollback()
 
 
@@ -656,6 +771,10 @@ def test_department_pilot(env: Environment) -> None:
                 },
             ).json()["token"]
             pilot.execute(context=scope, token=other_token, expected=403, code="object_not_granted")
+        subject_grants = pilot.get("feishu-subjects/group/oc_pilot_group/object-grants")["items"]
+        assert {row["tenant_key"] for row in subject_grants} == {"tenant_pilot", "second_tenant"}
+        assert all(row["approval_id"] is not None for row in subject_grants)
+        assert pilot.get("feishu-subjects/person/ou_declined/object-grants")["total"] == 0
         current = pilot.get(grant_route)
         assert {
             (g["subject_type"], g["subject_id"], g["subject_name"]) for g in current["items"]
@@ -834,6 +953,30 @@ def test_direct_object_grants(env: Environment) -> None:
                 )
         assert pilot.post(route, payload).json() == {"created": 2, "existing": 0}
         assert pilot.post(route, payload).json() == {"created": 0, "existing": 2}
+        picker = f"feishu-subjects/person/{subject}/object-catalog"
+        filters = "app_id=direct_fixture&tenant_key=direct_tenant"
+        assert pilot.get(route)["total"] == 2
+        assert pilot.get(f"{picker}?{filters}&grant_status=granted&limit=1")["total"] == 2
+        assert pilot.get(f"{picker}?{filters}&search=order_summary")["items"][0]["granted"] is True
+        assert (
+            pilot.get(f"{picker}?{filters}&grant_status=ungranted&search=order_summary")["total"]
+            == 0
+        )
+        assert (
+            pilot.get(f"{picker}?app_id=other&tenant_key=direct_tenant&search=order_summary")[
+                "items"
+            ][0]["granted"]
+            is False
+        )
+        with pilot.as_role("approver") as headers:
+            assert client.get(f"/api/admin/{route}", headers=headers).json()["total"] == 2
+            assert client.get(f"/api/admin/{picker}?{filters}", headers=headers).status_code == 403
+            assert (
+                client.get(
+                    f"/api/admin/{route.replace('/person/', '/group/')}", headers=headers
+                ).status_code
+                == 404
+            )
         active = grants()
         assert len(active) == 2 and all(g["approval_id"] is None for g in active)
         assert pilot.get("approvals")["total"] == approvals
@@ -864,6 +1007,9 @@ def test_direct_object_grants(env: Environment) -> None:
             pilot.delete(f"execution-tokens/{other_token['id']}")
         orders = next(g for g in active if g["object_name"] == "orders")
         pilot.delete(f"object-grants/{orders['id']}")
+        assert pilot.get(route)["total"] == 1
+        assert pilot.get(f"{picker}?{filters}&grant_status=granted")["total"] == 1
+
         pilot.execute(
             context=context, token=token["token"], expected=403, code="object_not_granted"
         )
@@ -873,6 +1019,130 @@ def test_direct_object_grants(env: Environment) -> None:
         pilot.delete(f"execution-tokens/{second['id']}")
         assert scope not in pilot.get(scopes)
         pilot.post(route, payload, status=409)
+
+
+@pytest.mark.integration
+def test_direct_grant_reviewed_catalog_objects(env: Environment) -> None:
+    with (
+        psycopg.connect(env.migration_dsn, autocommit=True) as management,
+        psycopg.connect(env.business_owner_dsn, autocommit=True) as business,
+        TestClient(create_app(env.settings), base_url="http://127.0.0.1:8000") as client,
+    ):
+        management.execute("SELECT pg_advisory_lock(740617093)")
+        business.execute("CREATE TABLE pilot.review_candidate (id integer)")
+        business.execute("INSERT INTO pilot.review_candidate VALUES (1)")
+        business.execute("CREATE VIEW pilot.review_view AS SELECT id FROM pilot.review_candidate")
+        business.execute("GRANT SELECT ON pilot.review_candidate, pilot.review_view TO gw_reader")
+        management.execute("""
+            INSERT INTO gateway.catalog_objects (schema, object_name, kind) VALUES
+              ('pilot', 'review_candidate', 'table'), ('pilot', 'review_view', 'view'),
+              ('pilot', 'review_spare', 'table'),
+              ('pilot', 'review_foreign', 'foreign_table'), ('public', 'review_hidden', 'table'),
+              ('pg_catalog', 'review_system', 'table')
+            ON CONFLICT DO NOTHING
+        """)
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        subject = "catalog_review_fixture"
+        scope = {"app_id": "catalog_fixture", "tenant_key": "review_fixture"}
+        route = f"feishu-subjects/person/{subject}/object-grants"
+        pilot.post(
+            "feishu-subjects", {"subject_type": "person", "subject_id": subject, "name": subject}
+        )
+        token = pilot.post(
+            "execution-tokens", {**scope, "name": subject, "expires_in_days": 1}
+        ).json()
+        candidate = {"schema": "pilot", "object_name": "review_candidate"}
+        payload = {**scope, "objects": [candidate]}
+        reviewed = {
+            **payload,
+            "objects": [candidate, {"schema": "pilot", "object_name": "review_view"}],
+            "confirm_catalog_review": True,
+        }
+        page = pilot.get("object-catalog?search=PILOT.review_&limit=1")
+        assert page["total"] == 4
+        assert pilot.get("object-catalog?schema=pilot")["total"] >= 4
+        assert pilot.get("object-catalog?schema=pilot&search=review_")["total"] == 4
+        assert pilot.get("object-catalog?schema=missing&search=review_")["total"] == 0
+        assert [
+            row["object_name"]
+            for row in pilot.get("object-catalog?search=pilot.review_&limit=1&offset=3")["items"]
+        ] == ["review_view"]
+        assert page["items"][0]["direct_grant_state"] == "review_required"
+        assert (
+            pilot.get("object-catalog?search=review_foreign")["items"][0]["direct_grant_state"]
+            == "unsupported"
+        )
+        assert pilot.get("object-catalog?search=%25")["total"] == 0
+        assert (
+            pilot.post(route, payload, status=422).json()["error"]["code"]
+            == "catalog_review_required"
+        )
+        assert pilot.post(route, {**payload, "confirm_catalog_review": "true"}, status=422)
+        approvals = pilot.get("approvals")["total"]
+        pilot.post(
+            "approvals",
+            {
+                **payload,
+                "subject_type": "person",
+                "subject_id": subject,
+                "reason": "The candidate is not yet registered.",
+            },
+            status=422,
+        )
+        context = {**scope, "chat_type": "p2p", "sender_open_id": subject}
+        query = "SELECT id FROM pilot.review_candidate"
+        pilot.execute(
+            query, context=context, token=token["token"], expected=403, code="object_not_granted"
+        )
+
+        def registered():
+            return management.execute("""
+                SELECT schema, object_name FROM gateway.approved_objects
+                WHERE starts_with(object_name, 'review_') ORDER BY schema, object_name
+            """).fetchall()
+
+        for schema, name in (
+            ("pilot", "review_foreign"),
+            ("public", "review_hidden"),
+            ("pg_catalog", "review_system"),
+            ("pilot", "review_missing"),
+        ):
+            pilot.post(
+                route,
+                {**reviewed, "objects": [candidate, {"schema": schema, "object_name": name}]},
+                status=422,
+            )
+            assert registered() == []
+        for action in ("object.registered", "grant.direct_created"):
+            management.execute(
+                f"ALTER TABLE gateway.audit_events ADD CONSTRAINT review_block "
+                f"CHECK (action <> '{action}') NOT VALID"
+            )
+            try:
+                pilot.post(route, reviewed, status=503)
+                assert registered() == []
+                assert not any(
+                    row["subject_id"] == subject for row in pilot.get("permissions")["items"]
+                )
+            finally:
+                management.execute("ALTER TABLE gateway.audit_events DROP CONSTRAINT review_block")
+        assert pilot.post(route, reviewed).json() == {"created": 2, "existing": 0}
+        assert pilot.post(route, payload).json() == {"created": 0, "existing": 1}
+        assert registered() == [("pilot", "review_candidate"), ("pilot", "review_view")]
+        assert pilot.get("approvals")["total"] == approvals
+        assert management.execute("""
+            SELECT details->>'kind' FROM gateway.audit_events
+            WHERE action='object.registered' AND resource='pilot.review_candidate'
+        """).fetchall() == [("table",)]
+        pilot.execute(query, context=context, token=token["token"])
+        pilot.execute("SELECT id FROM pilot.review_view", context=context, token=token["token"])
+        management.execute(
+            "DELETE FROM gateway.catalog_objects WHERE starts_with(object_name, 'review_')"
+        )
+        business.execute("DROP VIEW pilot.review_view; DROP TABLE pilot.review_candidate")
+        pilot.delete(f"execution-tokens/{token['id']}")
 
 
 @pytest.mark.integration
@@ -976,6 +1246,7 @@ def test_periodic_catalog_preserves_registration_and_last_good_snapshot(env: Env
                     "schema": "catalog_fixture",
                     "object_name": "Mixed.Name",
                     "kind": "table",
+                    "direct_grant_state": "unsupported",
                     "registered": False,
                     "discovered": True,
                 }
@@ -1124,3 +1395,72 @@ def test_catalog_schema_exclusions_apply_to_snapshot_and_scan(env: Environment) 
             business.execute(
                 "DROP SCHEMA dev_catalog_rule CASCADE; DROP SCHEMA devxcatalog_rule CASCADE; DROP SCHEMA staging CASCADE; DROP TABLE public.catalog_rule_fixture"
             )
+
+
+@pytest.mark.integration
+def test_manual_revoke_keeps_registry_removal_audit_when_concurrent(env: Environment) -> None:
+    entry_id = "e" * 32
+    with (
+        psycopg.connect(env.migration_dsn) as conn,
+        TestClient(create_app(env.settings)) as client,
+    ):
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        conn.execute("SET search_path = gateway, pg_catalog")
+        conn.execute("INSERT INTO feishu_subjects VALUES ('person', 'revoke-race', 'Fixture')")
+        conn.execute("INSERT INTO approved_objects VALUES ('registry_fixture', 'race', 'table')")
+        conn.execute(
+            """
+            INSERT INTO object_grants
+              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name)
+            VALUES (%s, 'person', 'app', 'tenant', 'revoke-race', 'registry_fixture', 'race')
+            """,
+            (entry_id,),
+        )
+        conn.commit()
+        try:
+            conn.execute(
+                "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='race'"
+            )
+            expected = conn.execute(
+                "SELECT revoked_at FROM object_grants WHERE id=%s", (entry_id,)
+            ).fetchone()
+            assert expected is not None and expected[0] is not None
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                request = pool.submit(pilot.delete, f"object-grants/{entry_id}")
+                try:
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline:
+                        waiting = conn.execute("""
+                            SELECT EXISTS (
+                              SELECT FROM pg_locks
+                              WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                            )
+                            """).fetchone()
+                        if waiting == (True,):
+                            break
+                        time.sleep(0.02)
+                    else:
+                        pytest.fail("manual revocation did not wait for the registry removal")
+                finally:
+                    conn.commit()
+                request.result(timeout=5)
+            assert (
+                conn.execute(
+                    "SELECT revoked_at FROM object_grants WHERE id=%s", (entry_id,)
+                ).fetchone()
+                == expected
+            )
+            assert conn.execute(
+                "SELECT details->>'reason' FROM audit_events WHERE action='grant.revoked' AND resource=%s",
+                (entry_id,),
+            ).fetchall() == [("object_unregistered",)]
+        finally:
+            conn.rollback()
+            conn.execute("DELETE FROM audit_events WHERE resource=%s", (entry_id,))
+            conn.execute("DELETE FROM object_grants WHERE id=%s", (entry_id,))
+            conn.execute(
+                "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='race'"
+            )
+            conn.execute("DELETE FROM feishu_subjects WHERE subject_id='revoke-race'")

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import func, select, update
+from sqlalchemy import column, func, select, table, tuple_, update
+from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
+from .catalog import CatalogSchema, CatalogSearch, read_catalog
 from .common import (
     ID,
     RECORD_READ_ROLES,
@@ -90,6 +92,111 @@ def grant_scopes(request: Request, admin: User):
         )
 
 
+direct_grant_catalog = table(
+    "direct_grant_catalog",
+    column("schema"),
+    column("object_name"),
+    column("direct_grant_state"),
+)
+
+
+def register_reviewed_objects(
+    session: Session, payload: s.DirectGrantCreate, request: Request, admin: Editor
+) -> None:
+    keys = {(ref.schema_name, ref.object_name) for ref in payload.objects}
+    if len(keys) != len(payload.objects):
+        raise ApiError(422, "duplicate_object", "Object names must be unique in a grant batch")
+    catalog = direct_grant_catalog
+    rows = (
+        session.execute(
+            select(catalog).where(tuple_(catalog.c.schema, catalog.c.object_name).in_(keys))
+        )
+        .mappings()
+        .all()
+    )
+    if len(rows) != len(keys):
+        raise ApiError(422, "unregistered_object", "An object is not in the current catalog")
+    if any(row["direct_grant_state"] == "unsupported" for row in rows):
+        raise ApiError(
+            422, "unsupported_catalog_object", "An object does not support direct grants"
+        )
+    pending = [row for row in rows if row["direct_grant_state"] == "review_required"]
+    if pending and not payload.confirm_catalog_review:
+        raise ApiError(422, "catalog_review_required", "Confirm review of the unregistered objects")
+    for row in pending:
+        schema, object_name = row["schema"], row["object_name"]
+        kind = session.scalar(select(func.gateway.register_catalog_object(schema, object_name)))
+        if kind is not None:
+            event(
+                session, request, admin, "object.registered", f"{schema}.{object_name}", kind=kind
+            )
+
+
+@router.get(
+    "/feishu-subjects/{subject_type}/{subject_id}/object-grants",
+    response_model=s.Page[s.GrantedSubjectObject],
+)
+def subject_granted_objects(
+    subject_type: s.SubjectType,
+    subject_id: SubjectID,
+    request: Request,
+    admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+):
+    require(admin, *RECORD_READ_ROLES)
+    with management_session(request) as session:
+        found(session.get(FeishuSubject, (subject_type, subject_id)))
+    query = (
+        select(ObjectGrant.__table__, ApprovedObject.kind)
+        .join(
+            ApprovedObject,
+            (ObjectGrant.schema == ApprovedObject.schema)
+            & (ObjectGrant.object_name == ApprovedObject.object_name),
+        )
+        .where(
+            ObjectGrant.subject_type == subject_type,
+            ObjectGrant.subject_id == subject_id,
+            ObjectGrant.revoked_at.is_(None),
+        )
+        .order_by(
+            ObjectGrant.schema, ObjectGrant.object_name, ObjectGrant.app_id, ObjectGrant.tenant_key
+        )
+    )
+    return list_page(request, query, limit, offset)
+
+
+@router.get(
+    "/feishu-subjects/{subject_type}/{subject_id}/object-catalog",
+    response_model=s.ScopedCatalogPage,
+)
+def subject_grant_catalog(
+    subject_type: s.SubjectType,
+    subject_id: SubjectID,
+    request: Request,
+    admin: User,
+    app_id: s.Identifier,
+    tenant_key: s.Identifier,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    search: CatalogSearch = "",
+    schema_name: CatalogSchema = "",
+    grant_status: s.CatalogGrantStatus = "all",
+):
+    require(admin, "owner")
+    with management_session(request) as session:
+        found(session.get(FeishuSubject, (subject_type, subject_id)))
+    return read_catalog(
+        request,
+        limit,
+        offset,
+        search,
+        schema_name,
+        (subject_type, subject_id, app_id, tenant_key),
+        grant_status,
+    )
+
+
 @router.post(
     "/feishu-subjects/{subject_type}/{subject_id}/object-grants",
     status_code=201,
@@ -117,6 +224,7 @@ def create_direct_grants(
             raise ApiError(
                 409, "grant_scope_unavailable", "This scope has no active execution token"
             )
+        register_reviewed_objects(session, payload, request, admin)
         ids = grant_objects(
             session,
             subject_type=subject_type,
@@ -144,10 +252,15 @@ def create_direct_grants(
 def revoke_grant(entry_id: ID, request: Request, admin: Editor) -> Response:
     require(admin, "owner", "operator")
     with mutation(request, admin) as session:
-        row = found(session.get(ObjectGrant, entry_id))
-        if row.revoked_at is None:
-            session.execute(
-                update(ObjectGrant).where(ObjectGrant.id == entry_id).values(revoked_at=func.now())
-            )
+        # Registry removal can revoke a grant independently of the admin mutation lock.
+        row = session.execute(
+            update(ObjectGrant)
+            .where(ObjectGrant.id == entry_id, ObjectGrant.revoked_at.is_(None))
+            .values(revoked_at=func.now())
+            .returning(ObjectGrant.approval_id)
+        ).one_or_none()
+        if row is None:
+            found(session.get(ObjectGrant, entry_id))
+        else:
             event(session, request, admin, "grant.revoked", entry_id, approval_id=row.approval_id)
     return Response(status_code=204)

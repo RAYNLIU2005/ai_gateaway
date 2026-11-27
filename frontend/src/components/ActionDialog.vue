@@ -17,6 +17,7 @@ const props = defineProps<{
   description: string
   submitLabel: string
   destructive?: boolean
+  wide?: boolean
   submitDisabled?: boolean
   submit: (signal: AbortSignal) => Promise<boolean | void>
 }>()
@@ -63,14 +64,17 @@ async function save() {
 <template>
   <Dialog v-model:open="open">
     <DialogContent
-      class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl"
+      :class="[
+        'max-h-[calc(100dvh-2rem)] overflow-y-auto',
+        wide ? 'p-4 sm:max-w-[min(64rem,calc(100%-2rem))] sm:p-6' : 'sm:max-w-2xl',
+      ]"
       :show-close-button="false"
     >
       <DialogHeader>
         <DialogTitle>{{ title }}</DialogTitle>
         <DialogDescription>{{ description }}</DialogDescription>
       </DialogHeader>
-      <form ref="form" novalidate class="grid gap-4" @submit.prevent="save">
+      <form ref="form" novalidate class="grid min-w-0 gap-4" @submit.prevent="save">
         <ErrorNotice :error="error" />
         <fieldset :disabled="busy" class="grid min-w-0 gap-4"><slot /></fieldset>
         <DialogFooter>

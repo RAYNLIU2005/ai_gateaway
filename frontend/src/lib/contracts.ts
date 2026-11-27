@@ -26,6 +26,10 @@ export interface PageQuery {
   limit: number
   offset: number
   request_id?: string
+  catalog_search?: string
+  catalog_schema?: string
+  grant_subject?: GrantSubject
+  grant_catalog?: GrantCatalogFilter
   subject_type?: SubjectType
   object_grants?: ObjectGrantFilter
 }
@@ -67,6 +71,8 @@ export interface RegistryObject extends ObjectRef {
 export interface CatalogObject extends RegistryObject {
   registered: boolean
   discovered: boolean
+  granted?: boolean
+  direct_grant_state?: 'registered' | 'review_required' | 'unsupported'
 }
 export interface CatalogSettings {
   excluded_schemas: string[]
@@ -101,8 +107,17 @@ export interface GrantScope {
   app_id: string
   tenant_key: string
 }
+export type GrantSubject = Pick<FeishuSubject, 'subject_type' | 'subject_id'>
+export type CatalogGrantStatus = 'all' | 'granted' | 'ungranted'
+export interface GrantCatalogFilter extends GrantScope {
+  grant_status: CatalogGrantStatus
+}
+export interface GrantedSubjectObject extends Permission {
+  kind: 'table' | 'view'
+}
 export interface DirectGrantInput extends GrantScope {
   objects: ObjectRef[]
+  confirm_catalog_review?: boolean
 }
 export interface DirectGrantResult {
   created: number
@@ -163,6 +178,8 @@ export interface Collections {
   'feishu-subjects': FeishuSubject
   objects: RegistryObject
   'object-catalog': CatalogObject
+  'subject-object-catalog': CatalogObject
+  'subject-object-grants': GrantedSubjectObject
   'object-catalog/grants': CatalogGrant
   permissions: Permission
   approvals: ApprovalSummary
@@ -172,7 +189,7 @@ export interface Collections {
 }
 export type Collection = keyof Collections
 export type CollectionPage<K extends Collection> = Page<Collections[K]> &
-  (K extends 'object-catalog' ? { sync: CatalogSync } : unknown)
+  (K extends 'object-catalog' | 'subject-object-catalog' ? { sync: CatalogSync } : unknown)
 export interface Details {
   approvals: Approval
   'sql-requests': SqlRequest

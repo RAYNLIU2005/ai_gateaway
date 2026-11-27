@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { Search } from '@lucide/vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
+import FieldControl from '@/components/FieldControl.vue'
 import ObjectGrants from '@/components/ObjectGrants.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import RecordSheet from '@/components/RecordSheet.vue'
@@ -11,7 +13,22 @@ import { catalogObjectKey } from '@/lib/object-catalog'
 import { session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 
-const records = usePage('object-catalog')
+const schema = ref('')
+const keyword = ref('')
+const filters = shallowRef({ schema: '', keyword: '' })
+const hasFilters = computed(() => !!(filters.value.schema || filters.value.keyword))
+const records = usePage('object-catalog', {
+  catalogSchema: () => filters.value.schema,
+  catalogSearch: () => filters.value.keyword,
+})
+
+function search() {
+  filters.value = { schema: schema.value.trim(), keyword: keyword.value.trim() }
+}
+function clear() {
+  schema.value = keyword.value = ''
+  search()
+}
 const sync = computed(() => records.page.value?.sync)
 const selection = shallowRef<CatalogObject | null>(null)
 const isOpen = computed({
@@ -41,6 +58,41 @@ const columns: Column<CatalogObject>[] = [
     title="对象目录"
     description="后台定时同步业务库的表和视图。发现对象不会自动登记或授权，只有已登记对象可用于申请授权。"
   />
+  <form
+    class="data-panel grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] lg:items-end"
+    role="search"
+    aria-label="对象目录检索"
+    @submit.prevent="search"
+  >
+    <FieldControl
+      v-model="schema"
+      name="catalog-schema"
+      label="Schema"
+      type="search"
+      placeholder="完整 Schema，例如 dwd"
+      autocomplete="off"
+      :maxlength="63"
+    />
+    <FieldControl
+      v-model="keyword"
+      name="catalog-keyword"
+      label="关键词"
+      type="search"
+      placeholder="对象名或 Schema.对象名"
+      autocomplete="off"
+      :maxlength="127"
+    />
+    <div class="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1">
+      <Button type="submit" variant="outline"><Search aria-hidden="true" />搜索</Button>
+      <Button
+        type="button"
+        variant="ghost"
+        :disabled="!schema && !keyword && !hasFilters"
+        @click="clear"
+        >清除筛选</Button
+      >
+    </div>
+  </form>
   <div v-if="sync" class="space-y-1 text-sm text-muted-foreground" role="status">
     <p>
       最近成功同步：{{ sync.last_success_at ? displayTime(sync.last_success_at) : '尚未成功同步' }}
@@ -54,7 +106,9 @@ const columns: Column<CatalogObject>[] = [
   </div>
   <DataTable
     label="表和视图"
-    empty="还没有发现或登记任何对象。"
+    :empty="
+      hasFilters ? '没有符合筛选条件的对象，请调整关键词或清除筛选。' : '还没有发现或登记任何对象。'
+    "
     :source="records"
     :columns="columns"
     :item-key="catalogObjectKey"

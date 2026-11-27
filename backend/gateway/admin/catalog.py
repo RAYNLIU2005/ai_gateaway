@@ -39,9 +39,53 @@ WITH grants AS (
 """)
 
 
+CatalogSearch = Annotated[str, Query(max_length=127, pattern=r"^[^\x00]*$")]
+CatalogSchema = Annotated[str, Query(alias="schema", max_length=63, pattern=r"^[^\x00]*$")]
+
+
 @router.get("", response_model=s.CatalogPage)
-def objects(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+def objects(
+    request: Request,
+    admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    search: CatalogSearch = "",
+    schema_name: CatalogSchema = "",
+):
     require(admin, *RECORD_READ_ROLES)
+    return read_catalog(request, limit, offset, search, schema_name)
+
+
+def read_catalog(
+    request: Request,
+    limit: int,
+    offset: int,
+    search: str,
+    schema_name: str,
+    grant_scope: tuple[s.SubjectType, str, str, str] | None = None,
+    grant_status: s.CatalogGrantStatus = "all",
+):
+    source = sql.SQL("direct_grant_catalog")
+    scope_params: tuple[str, ...] = ()
+    if grant_scope is not None:
+        source = sql.SQL("""(
+            SELECT c.*, (g.id IS NOT NULL) AS granted
+            FROM direct_grant_catalog c
+            LEFT JOIN object_grants g ON c.registered AND g.schema = c.schema
+              AND g.object_name = c.object_name AND g.revoked_at IS NULL
+              AND g.subject_type = %s AND g.subject_id = %s AND g.app_id = %s AND g.tenant_key = %s
+        ) AS scoped_catalog""")
+        scope_params = grant_scope
+    term, schema_filter = search.strip(), schema_name.strip()
+    where: sql.Composable = sql.SQL("""
+        WHERE (%s = '' OR schema = %s)
+          AND (%s = '' OR strpos(lower(schema || '.' || object_name), lower(%s)) > 0)
+        """)
+    if grant_status == "granted":
+        where += sql.SQL(" AND granted")
+    elif grant_status == "ungranted":
+        where += sql.SQL(" AND NOT granted")
+    params = (*scope_params, schema_filter, schema_filter, term, term)
     with services(request).management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         sync = found(
@@ -49,13 +93,17 @@ def objects(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0
             SELECT status, last_attempt_at, last_success_at FROM catalog_sync_state WHERE id=1
             """).fetchone()
         )
-        count = found(conn.execute("SELECT count(*) AS total FROM object_catalog").fetchone())
+        count = found(
+            conn.execute(
+                sql.SQL("SELECT count(*) AS total FROM ") + source + where, params
+            ).fetchone()
+        )
         rows = conn.execute(
-            """
-            SELECT schema, object_name, kind, registered, discovered FROM object_catalog
-            ORDER BY schema, object_name LIMIT %s OFFSET %s
-            """,
-            (limit, offset),
+            sql.SQL("SELECT * FROM ")
+            + source
+            + where
+            + sql.SQL(" ORDER BY schema, object_name LIMIT %s OFFSET %s"),
+            (*params, limit, offset),
         ).fetchall()
     return {"items": rows, "total": count["total"], "limit": limit, "offset": offset, "sync": sync}
 

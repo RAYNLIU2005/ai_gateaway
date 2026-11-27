@@ -34,7 +34,7 @@ from .sql_policy import SqlPolicyError, prepare_sql
 
 router = APIRouter(tags=["agent execution"])
 EXECUTION_PATH = "/api/sql-executions"
-POLICY_VERSION = "postgres17-mvp-4"
+POLICY_VERSION = "postgres17-mvp-5"
 agent_bearer = HTTPBearer(auto_error=False, scheme_name="AgentExecutionToken")
 TOKEN = re.compile(r"(?i:Bearer) (qgw_[A-Za-z0-9_-]{43})\Z")
 log = logging.getLogger("gateway.execution")
@@ -280,10 +280,6 @@ async def read_business(
     settings = sv.settings
     async with asyncio.timeout(settings.execution_timeout_ms / 1000):
         async with sv.execution.connection() as conn, conn.transaction():
-            if conn.info.server_version // 10000 != 17:
-                raise ApiError(
-                    503, "execution_version_unsupported", "Business database must use PostgreSQL 17"
-                )
             await conn.execute("SET TRANSACTION READ ONLY")
             async with AsyncRawServerCursor(conn, f"gw_{uuid4().hex}") as cursor:
                 parameters: list[Any] = list(payload.parameters)
