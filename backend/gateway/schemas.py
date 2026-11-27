@@ -116,6 +116,7 @@ class FeishuSubject(UpdatedRecord):
     subject_type: SubjectType
     subject_id: str
     name: str
+    created_at: datetime | None
 
 
 class ObjectRef(Input):

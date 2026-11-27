@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef } from 'vue'
-import { Plus } from '@lucide/vue'
+import { Plus, Search } from '@lucide/vue'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import GrantedSubjectObjects from '@/components/GrantedSubjectObjects.vue'
@@ -24,10 +24,16 @@ const columns: Column<FeishuSubject>[] = [
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
   { key: 'subject_id', title: '飞书主体 ID', mono: true, value: (row) => row.subject_id },
   { key: 'name', title: '名称', value: (row) => row.name },
+  { key: 'created_at', title: '创建时间', value: (row) => displayTime(row.created_at) },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 const filter = ref<SubjectType | ''>('')
-const records = usePage('feishu-subjects', { subjectType: () => filter.value || undefined })
+const keyword = ref('')
+const appliedKeyword = ref('')
+const records = usePage('feishu-subjects', {
+  subjectType: () => filter.value || undefined,
+  subjectSearch: appliedKeyword,
+})
 const canDirectGrant = computed(() => may('directGrant'))
 const grantTarget = shallowRef<FeishuSubject | null>(null)
 const grantOpen = ref(false)
@@ -40,6 +46,14 @@ const initial = (): CreateFeishuSubject => ({ subject_type: 'group', subject_id:
 const form = reactive(initial())
 const errors = ref<FieldErrors>({})
 const notice = ref('')
+
+function search() {
+  appliedKeyword.value = keyword.value.trim()
+}
+function clearKeyword() {
+  keyword.value = ''
+  search()
+}
 
 function start(row: FeishuSubject | null) {
   editing.value = row
@@ -112,15 +126,42 @@ function saved() {
   >
     {{ notice }}
   </p>
-  <label class="flex w-fit items-center gap-2 text-sm">
-    主体类型
-    <select v-model="filter" class="field-select">
-      <option value="">全部</option>
-      <option v-for="(label, value) in subjectLabels" :key="value" :value="value">
-        {{ label }}
-      </option>
-    </select>
-  </label>
+  <form
+    class="data-panel grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] lg:items-end"
+    role="search"
+    aria-label="飞书主体检索"
+    @submit.prevent="search"
+  >
+    <FieldControl name="subject-type-filter" label="主体类型">
+      <template #default="{ id }">
+        <select :id="id" v-model="filter" class="field-select">
+          <option value="">全部</option>
+          <option v-for="(label, value) in subjectLabels" :key="value" :value="value">
+            {{ label }}
+          </option>
+        </select>
+      </template>
+    </FieldControl>
+    <FieldControl
+      v-model="keyword"
+      name="subject-keyword"
+      label="关键词"
+      type="search"
+      placeholder="主体名称或飞书主体 ID"
+      autocomplete="off"
+      :maxlength="128"
+    />
+    <div class="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1">
+      <Button type="submit" variant="outline"><Search aria-hidden="true" />搜索</Button>
+      <Button
+        type="button"
+        variant="ghost"
+        :disabled="!keyword && !appliedKeyword"
+        @click="clearKeyword"
+        >清除关键词</Button
+      >
+    </div>
+  </form>
   <DataTable
     label="已登记的飞书主体"
     empty="没有符合条件的飞书主体。"

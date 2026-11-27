@@ -40,6 +40,7 @@ export function usePage<K extends Collection>(
     grantSubject?: MaybeRefOrGetter<GrantSubject | undefined>
     grantCatalog?: MaybeRefOrGetter<GrantCatalogFilter | undefined>
     subjectType?: MaybeRefOrGetter<SubjectType | undefined>
+    subjectSearch?: MaybeRefOrGetter<string>
     enabled?: MaybeRefOrGetter<boolean>
     objectGrants?: MaybeRefOrGetter<ObjectGrantFilter | undefined>
   } = {},
@@ -55,6 +56,7 @@ export function usePage<K extends Collection>(
   const catalogSearch = computed(() => toValue(options.catalogSearch)?.trim())
   const objectGrants = computed(() => toValue(options.objectGrants))
   const subjectType = computed(() => toValue(options.subjectType))
+  const subjectSearch = computed(() => toValue(options.subjectSearch)?.trim())
   const enabled = computed(() => toValue(options.enabled) ?? true)
   const limit = computed(() => toValue(options.limit) ?? 20)
   let controller: AbortController | undefined
@@ -84,6 +86,7 @@ export function usePage<K extends Collection>(
               grant_subject: grantSubject.value,
               grant_catalog: grantCatalog.value,
               subject_type: subjectType.value,
+              subject_search: subjectSearch.value,
               object_grants: objectGrants.value,
             },
             pending.signal,
@@ -115,6 +118,7 @@ export function usePage<K extends Collection>(
       grantCatalog,
       objectGrants,
       subjectType,
+      subjectSearch,
       enabled,
       session.identity,
     ],

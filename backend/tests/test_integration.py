@@ -2561,6 +2561,132 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.integration
+def test_feishu_subject_creation_time_migration_backfills_only_registration_audits(
+    env: Environment,
+) -> None:
+    migration = (
+        Path(__file__).resolve().parents[1] / "migrations" / "018_feishu_subject_created_at.sql"
+    )
+    with psycopg.connect(env.migration_dsn) as conn:
+        # Recreate the pre-018 subject table shape using the real database, then roll back.
+        conn.execute("DROP TRIGGER IF EXISTS stamp_created_at ON gateway.feishu_subjects")
+        conn.execute("ALTER TABLE gateway.feishu_subjects DROP COLUMN IF EXISTS created_at")
+        conn.execute("DROP FUNCTION IF EXISTS gateway.stamp_feishu_subject_created_at()")
+        previous = conn.execute("""
+            INSERT INTO gateway.feishu_subjects (subject_type, subject_id, name)
+            VALUES ('group', 'historical-shared', 'Old group'),
+                   ('person', 'historical-shared', 'Old person'),
+                   ('person', 'historical-no-audit', 'No evidence')
+            RETURNING subject_type, subject_id, updated_at
+            """).fetchall()
+        updated_at = {(kind, subject_id): stamp for kind, subject_id, stamp in previous}
+        conn.execute("""
+            INSERT INTO gateway.audit_events (actor, action, resource, details, created_at)
+            VALUES ('fixture', 'feishu_subject.created', 'historical-shared',
+                    '{"subject_type":"group"}', '2020-03-04T05:06:07Z'),
+                   ('fixture', 'feishu_subject.created', 'historical-shared',
+                    '{"subject_type":"group"}', '2020-04-05T06:07:08Z'),
+                   ('fixture', 'feishu_subject.created', 'historical-shared',
+                    '{}', '2020-01-02T03:04:05Z'),
+                   ('fixture', 'feishu_subject.updated', 'historical-shared',
+                    '{"subject_type":"person"}', '2020-02-03T04:05:06Z')
+            """)
+
+        conn.execute(migration.read_text(encoding="utf-8"))
+
+        rows = conn.execute("""
+            SELECT subject_type, subject_id, created_at, updated_at FROM gateway.feishu_subjects
+            WHERE subject_id IN ('historical-shared', 'historical-no-audit')
+            ORDER BY subject_type, subject_id
+            """).fetchall()
+        assert rows == [
+            (
+                "group",
+                "historical-shared",
+                datetime.fromisoformat("2020-03-04T05:06:07+00:00"),
+                updated_at["group", "historical-shared"],
+            ),
+            ("person", "historical-no-audit", None, updated_at["person", "historical-no-audit"]),
+            ("person", "historical-shared", None, updated_at["person", "historical-shared"]),
+        ]
+        conn.rollback()
+
+
+@pytest.mark.integration
+def test_feishu_subject_registration_time_and_search(env: Environment) -> None:
+    route = "/api/admin/feishu-subjects"
+    with TestClient(create_app(env.settings), client=("127.0.0.19", 50000)) as client:
+        assert client.get(route, params={"search": "subjectkeyword"}).status_code == 401
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        for subject_type, subject_id, name in (
+            ("group", "oc_subjectkeyword_a", "A 100%_subjectkeyword"),
+            ("person", "ou_subjectkeyword_b", "B 100XXsubjectkeyword"),
+            ("person", "ou_subjectkeyword_c", "C SubjectKeyword"),
+            ("person", "ou_subject_other", "Not a match"),
+        ):
+            created = pilot.post(
+                "feishu-subjects",
+                {"subject_type": subject_type, "subject_id": subject_id, "name": name},
+            ).json()
+            assert created["created_at"] is not None
+
+        with pilot.as_role("owner") as headers:
+
+            def search(term: str, **filters: str | int) -> dict[str, Any]:
+                response = client.get(route, headers=headers, params={"search": term, **filters})
+                assert response.status_code == 200, response.text
+                return response.json()
+
+            first = search("  SUBJECTKEYWORD  ", limit=1)
+            assert first["total"] == 3 and len(first["items"]) == 1
+            group = first["items"][0]
+            assert group["subject_id"] == "oc_subjectkeyword_a"
+            assert group["created_at"] is not None
+            second = search("subjectkeyword", subject_type="person", limit=1, offset=1)
+            assert second["total"] == 2
+            assert second["items"][0]["subject_id"] == "ou_subjectkeyword_c"
+            assert (
+                search("  ", subject_type="person")["total"]
+                == search("", subject_type="person")["total"]
+            )
+            assert search("OU_SUBJECTKEYWORD_B")["total"] == 1
+            assert search("100%_subjectkeyword")["items"] == [group]
+            for invalid in ("x" * 129, "invalid\x00search"):
+                assert (
+                    client.get(route, headers=headers, params={"search": invalid}).status_code
+                    == 422
+                )
+
+            group_route = f"{route}/group/{group['subject_id']}"
+            forbidden = client.patch(
+                group_route, headers=headers, json={"name": "Rename", "created_at": None}
+            )
+            assert forbidden.status_code == 422
+            changed = client.patch(group_route, headers=headers, json={"name": "A Renamed"})
+            assert changed.status_code == 200
+            assert changed.json()["created_at"] == group["created_at"]
+            assert changed.json()["updated_at"] > group["updated_at"]
+            assert search("A Renamed")["items"] == [changed.json()]
+
+    with psycopg.connect(env.settings.management_dsn) as conn:
+        recorded = conn.execute(
+            "SELECT created_at, updated_at FROM gateway.feishu_subjects "
+            "WHERE subject_type='group' AND subject_id='oc_subjectkeyword_a'"
+        ).fetchone()
+        assert recorded is not None and all(recorded)
+        assert (
+            conn.execute(
+                "UPDATE gateway.feishu_subjects SET created_at='2000-01-01 00:00:00+00' "
+                "WHERE subject_type='group' AND subject_id='oc_subjectkeyword_a' "
+                "RETURNING created_at, updated_at"
+            ).fetchone()
+            == recorded
+        )
+
+
+@pytest.mark.integration
 def test_record_updates_use_database_timestamps_without_relaxing_acl(env: Environment) -> None:
     with TestClient(create_app(env.settings), client=("127.0.0.18", 50000)) as client:
         pilot = Pilot(client, env)

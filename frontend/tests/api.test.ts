@@ -43,15 +43,20 @@ describe('管理 API 契约', () => {
     })
   })
 
-  it('按类型筛选主体，并使用联合键改名', async () => {
+  it('按类型和关键词在服务端筛选主体，并使用联合键改名', async () => {
     const fetch = vi
       .fn()
       .mockImplementation(() => reply({ items: [], total: 0, limit: 20, offset: 0 }))
     vi.stubGlobal('fetch', fetch)
-    await list('feishu-subjects', { limit: 20, offset: 0, subject_type: 'person' })
+    await list('feishu-subjects', {
+      limit: 20,
+      offset: 0,
+      subject_type: 'person',
+      subject_search: '研发 A_%',
+    })
     await adminApi.updateFeishuSubject('person', 'ou:test', { name: '测试人员' }, 'fixture')
     expect(fetch.mock.calls[0]?.[0]).toBe(
-      '/api/admin/feishu-subjects?limit=20&offset=0&subject_type=person',
+      '/api/admin/feishu-subjects?limit=20&offset=0&subject_type=person&search=%E7%A0%94%E5%8F%91+A_%25',
     )
     expect(fetch.mock.calls[1]?.[0]).toBe('/api/admin/feishu-subjects/person/ou%3Atest')
   })

@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request
 from psycopg.errors import UniqueViolation
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from .. import schemas as s
@@ -20,6 +22,7 @@ from .common import (
 from .models import FeishuSubject
 
 router = APIRouter(prefix="/feishu-subjects")
+SubjectSearch = Annotated[str, Query(max_length=128, pattern=r"^[^\x00]*$")]
 
 
 @router.get("", response_model=s.Page[s.FeishuSubject])
@@ -29,12 +32,21 @@ def subjects(
     subject_type: s.SubjectType | None = None,
     limit: Limit = 25,
     offset: Offset = 0,
+    search: SubjectSearch = "",
 ):
     query = select(FeishuSubject.__table__).order_by(
         FeishuSubject.name, FeishuSubject.subject_type, FeishuSubject.subject_id
     )
     if subject_type is not None:
         query = query.where(FeishuSubject.subject_type == subject_type)
+    if term := search.strip():
+        keyword = func.lower(term)
+        query = query.where(
+            or_(
+                func.strpos(func.lower(FeishuSubject.name), keyword) > 0,
+                func.strpos(func.lower(FeishuSubject.subject_id), keyword) > 0,
+            )
+        )
     return list_page(request, query, limit, offset)
 
 

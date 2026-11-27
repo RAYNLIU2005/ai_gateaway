@@ -31,6 +31,7 @@ export interface PageQuery {
   grant_subject?: GrantSubject
   grant_catalog?: GrantCatalogFilter
   subject_type?: SubjectType
+  subject_search?: string
   object_grants?: ObjectGrantFilter
 }
 interface UpdatedRecord {
@@ -62,7 +63,9 @@ export interface CreateFeishuSubject {
   subject_id: string
   name: string
 }
-export interface FeishuSubject extends CreateFeishuSubject, UpdatedRecord {}
+export interface FeishuSubject extends CreateFeishuSubject, UpdatedRecord {
+  created_at: string | null
+}
 export type UpdateFeishuSubject = Pick<CreateFeishuSubject, 'name'>
 export interface ObjectRef {
   schema: string
