@@ -14,6 +14,8 @@ import type {
   CollectionPage,
   Collections,
   ObjectGrantFilter,
+  GrantSubject,
+  GrantCatalogFilter,
   Page,
   SubjectType,
 } from './contracts'
@@ -35,6 +37,8 @@ export function usePage<K extends Collection>(
     filter?: MaybeRefOrGetter<string>
     catalogSearch?: MaybeRefOrGetter<string>
     catalogSchema?: MaybeRefOrGetter<string>
+    grantSubject?: MaybeRefOrGetter<GrantSubject | undefined>
+    grantCatalog?: MaybeRefOrGetter<GrantCatalogFilter | undefined>
     subjectType?: MaybeRefOrGetter<SubjectType | undefined>
     enabled?: MaybeRefOrGetter<boolean>
     objectGrants?: MaybeRefOrGetter<ObjectGrantFilter | undefined>
@@ -46,6 +50,8 @@ export function usePage<K extends Collection>(
   const source = computed(() => toValue(collection))
   const requestId = computed(() => toValue(options.filter)?.trim() ?? '')
   const catalogSchema = computed(() => toValue(options.catalogSchema)?.trim())
+  const grantSubject = computed(() => toValue(options.grantSubject))
+  const grantCatalog = computed(() => toValue(options.grantCatalog))
   const catalogSearch = computed(() => toValue(options.catalogSearch)?.trim())
   const objectGrants = computed(() => toValue(options.objectGrants))
   const subjectType = computed(() => toValue(options.subjectType))
@@ -75,6 +81,8 @@ export function usePage<K extends Collection>(
               ...filters,
               catalog_search: catalogSearch.value,
               catalog_schema: catalogSchema.value,
+              grant_subject: grantSubject.value,
+              grant_catalog: grantCatalog.value,
               subject_type: subjectType.value,
               object_grants: objectGrants.value,
             },
@@ -103,6 +111,8 @@ export function usePage<K extends Collection>(
       requestId,
       catalogSearch,
       catalogSchema,
+      grantSubject,
+      grantCatalog,
       objectGrants,
       subjectType,
       enabled,

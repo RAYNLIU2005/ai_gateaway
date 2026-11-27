@@ -7,7 +7,13 @@ import FieldControl from '@/components/FieldControl.vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { adminApi } from '@/lib/api'
-import type { DirectGrantResult, FeishuSubject, GrantScope, CatalogObject } from '@/lib/contracts'
+import type {
+  DirectGrantResult,
+  FeishuSubject,
+  GrantScope,
+  CatalogObject,
+  CatalogGrantStatus,
+} from '@/lib/contracts'
 import {
   buildDirectGrantInput,
   canSelectGrantObject,
@@ -35,18 +41,24 @@ const searchInput = ref('')
 const schemaInput = ref('')
 const pageSizes = [10, 20, 50, 100]
 const pageSize = ref(10)
+const status = ref<CatalogGrantStatus>('all')
 const filters = shallowRef({ schema: '', search: '' })
 const confirmed = ref(false)
 const savedResult = shallowRef<DirectGrantResult>()
 const scope = computed(() => scopes.value.find((item) => grantScopeKey(item) === scopeKey.value))
-const catalog = usePage('object-catalog', {
+const catalog = usePage('subject-object-catalog', {
+  grantSubject: () => props.subject,
+  grantCatalog: () => (scope.value ? { ...scope.value, grant_status: status.value } : undefined),
   limit: pageSize,
   catalogSearch: () => filters.value.search,
   catalogSchema: () => filters.value.schema,
   enabled: computed(() => open.value && !!scope.value),
 })
 const missingGrantState = computed(
-  () => catalog.page.value?.items.some((item) => !item.direct_grant_state) ?? false,
+  () =>
+    catalog.page.value?.items.some(
+      (item) => !item.direct_grant_state || typeof item.granted !== 'boolean',
+    ) ?? false,
 )
 const selectablePage = computed(() => catalog.page.value?.items.filter(canSelectGrantObject) ?? [])
 const selectedOnPage = computed(
@@ -81,7 +93,12 @@ const columns: Column<CatalogObject>[] = [
     key: 'status',
     title: '授权状态',
     width: 202,
-    value: (row) => (row.direct_grant_state ? grantState[row.direct_grant_state] : '状态未返回'),
+    value: (row) =>
+      row.granted
+        ? '已授权'
+        : row.direct_grant_state
+          ? grantState[row.direct_grant_state]
+          : '状态未返回',
   },
 ]
 
@@ -91,6 +108,7 @@ watch(
     if (visible) {
       selection.value = new Map()
       schemaInput.value = searchInput.value = ''
+      status.value = 'all'
       filters.value = { schema: '', search: '' }
       confirmed.value = false
       savedResult.value = undefined
@@ -134,7 +152,21 @@ watch([schemaInput, searchInput, open], ([schema, search, visible], _previous, o
   )
   onCleanup(() => clearTimeout(timer))
 })
-watch(scopeKey, () => (confirmed.value = false))
+watch(scopeKey, () => {
+  selection.value = new Map()
+  confirmed.value = false
+})
+watch(
+  () => catalog.page.value,
+  (page) => {
+    const granted = page?.items.filter(
+      (item) => item.granted && selection.value.has(objectKey(item)),
+    )
+    if (!granted?.length) return
+    selection.value = updateGrantPageSelection(selection.value, granted, false)
+    confirmed.value = false
+  },
+)
 
 function choose(item: CatalogObject, checked: boolean) {
   confirmed.value = false
@@ -266,6 +298,14 @@ function saved() {
       >
         <template #toolbar>
           <label class="flex items-center gap-2 text-sm text-muted-foreground">
+            授权状态
+            <select v-model="status" class="field-select h-8 w-auto py-0">
+              <option value="all">全部</option>
+              <option value="ungranted">未授权</option>
+              <option value="granted">已授权</option>
+            </select>
+          </label>
+          <label class="flex items-center gap-2 text-sm text-muted-foreground">
             每页显示数量
             <select v-model.number="pageSize" class="field-select h-8 w-auto py-0">
               <option v-for="size in pageSizes" :key="size" :value="size">{{ size }} 条</option>
@@ -286,7 +326,7 @@ function saved() {
         </template>
         <template #actions="{ item }">
           <Checkbox
-            :model-value="selection.has(objectKey(item))"
+            :model-value="item.granted || selection.has(objectKey(item))"
             :disabled="!canSelectGrantObject(item) || (atLimit && !selection.has(objectKey(item)))"
             :aria-label="`选择对象 ${objectLabel(item)}`"
             @update:model-value="(value) => choose(item, value === true)"

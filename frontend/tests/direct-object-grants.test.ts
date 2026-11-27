@@ -144,6 +144,41 @@ describe('飞书主体批量授权', () => {
     expect(updateGrantPageSelection(selected, current, false)).toEqual(initial)
   })
 
+  it('已授权的对象不能单独选择或全选提交', () => {
+    const existing = { ...item('orders'), granted: true }
+    expect(updateGrantSelection(new Map(), existing, true).size).toBe(0)
+    expect(updateGrantPageSelection(new Map(), [existing], true).size).toBe(0)
+  })
+
+  it('主体授权列表和筛选目录分别使用主体路径及精确范围', async () => {
+    const fetch = vi
+      .fn()
+      .mockImplementation(() =>
+        Promise.resolve(Response.json({ items: [], total: 0, limit: 20, offset: 0 })),
+      )
+    vi.stubGlobal('fetch', fetch)
+    const grant_subject = { subject_type: 'person' as const, subject_id: 'ou:abc' }
+    await list('subject-object-grants', { limit: 20, offset: 0, grant_subject })
+    await list('subject-object-catalog', {
+      limit: 20,
+      offset: 0,
+      grant_subject,
+      grant_catalog: { ...scope, grant_status: 'granted' },
+      catalog_schema: 'pilot',
+    })
+    const urls = fetch.mock.calls.map(([url]) => new URL(url, 'http://localhost'))
+    expect(urls.map((url) => url.pathname)).toEqual([
+      '/api/admin/feishu-subjects/person/ou%3Aabc/object-grants',
+      '/api/admin/feishu-subjects/person/ou%3Aabc/object-catalog',
+    ])
+    expect(Object.fromEntries(urls[1]!.searchParams)).toMatchObject({
+      app_id: scope.app_id,
+      tenant_key: scope.tenant_key,
+      grant_status: 'granted',
+      schema: 'pilot',
+    })
+  })
+
   it('只向所有者开放直接授权', () => {
     expect(can('owner', 'directGrant')).toBe(true)
     for (const role of ['operator', 'approver', 'auditor'] as const) {

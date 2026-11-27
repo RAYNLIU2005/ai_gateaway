@@ -8,7 +8,10 @@ export function initialGrantScope(scopes: readonly GrantScope[]) {
 }
 
 export function canSelectGrantObject(item: CatalogObject) {
-  return item.direct_grant_state === 'registered' || item.direct_grant_state === 'review_required'
+  return (
+    !item.granted &&
+    (item.direct_grant_state === 'registered' || item.direct_grant_state === 'review_required')
+  )
 }
 
 export function updateGrantSelection(
