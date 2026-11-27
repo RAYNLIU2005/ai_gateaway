@@ -188,6 +188,15 @@ def test_postgres_roles_cannot_cross_boundary(env: Environment) -> None:
             management.execute(
                 "INSERT INTO gateway.approved_objects VALUES ('bad', 'name', 'table')"
             )
+        for operation in (
+            "UPDATE gateway.approved_objects SET kind = 'view'",
+            "DELETE FROM gateway.approved_objects",
+        ):
+            with pytest.raises(InsufficientPrivilege):
+                management.execute(operation)
+        assert management.execute(
+            "SELECT gateway.register_catalog_object('bad', 'name')"
+        ).fetchone() == (None,)
 
 
 @pytest.mark.integration
@@ -876,6 +885,127 @@ def test_direct_object_grants(env: Environment) -> None:
 
 
 @pytest.mark.integration
+def test_direct_grant_reviewed_catalog_objects(env: Environment) -> None:
+    with (
+        psycopg.connect(env.migration_dsn, autocommit=True) as management,
+        psycopg.connect(env.business_owner_dsn, autocommit=True) as business,
+        TestClient(create_app(env.settings), base_url="http://127.0.0.1:8000") as client,
+    ):
+        management.execute("SELECT pg_advisory_lock(740617093)")
+        business.execute("CREATE TABLE pilot.review_candidate (id integer)")
+        business.execute("INSERT INTO pilot.review_candidate VALUES (1)")
+        business.execute("CREATE VIEW pilot.review_view AS SELECT id FROM pilot.review_candidate")
+        business.execute("GRANT SELECT ON pilot.review_candidate, pilot.review_view TO gw_reader")
+        management.execute("""
+            INSERT INTO gateway.catalog_objects (schema, object_name, kind) VALUES
+              ('pilot', 'review_candidate', 'table'), ('pilot', 'review_view', 'view'),
+              ('pilot', 'review_spare', 'table'),
+              ('pilot', 'review_foreign', 'foreign_table'), ('public', 'review_hidden', 'table'),
+              ('pg_catalog', 'review_system', 'table')
+            ON CONFLICT DO NOTHING
+        """)
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        subject = "catalog_review_fixture"
+        scope = {"app_id": "catalog_fixture", "tenant_key": "review_fixture"}
+        route = f"feishu-subjects/person/{subject}/object-grants"
+        pilot.post(
+            "feishu-subjects", {"subject_type": "person", "subject_id": subject, "name": subject}
+        )
+        token = pilot.post(
+            "execution-tokens", {**scope, "name": subject, "expires_in_days": 1}
+        ).json()
+        candidate = {"schema": "pilot", "object_name": "review_candidate"}
+        payload = {**scope, "objects": [candidate]}
+        reviewed = {
+            **payload,
+            "objects": [candidate, {"schema": "pilot", "object_name": "review_view"}],
+            "confirm_catalog_review": True,
+        }
+        page = pilot.get("object-catalog?search=PILOT.review_&limit=1")
+        assert page["total"] == 4
+        assert [
+            row["object_name"]
+            for row in pilot.get("object-catalog?search=pilot.review_&limit=1&offset=3")["items"]
+        ] == ["review_view"]
+        assert page["items"][0]["direct_grant_state"] == "review_required"
+        assert (
+            pilot.get("object-catalog?search=review_foreign")["items"][0]["direct_grant_state"]
+            == "unsupported"
+        )
+        assert pilot.get("object-catalog?search=%25")["total"] == 0
+        assert (
+            pilot.post(route, payload, status=422).json()["error"]["code"]
+            == "catalog_review_required"
+        )
+        assert pilot.post(route, {**payload, "confirm_catalog_review": "true"}, status=422)
+        approvals = pilot.get("approvals")["total"]
+        pilot.post(
+            "approvals",
+            {
+                **payload,
+                "subject_type": "person",
+                "subject_id": subject,
+                "reason": "The candidate is not yet registered.",
+            },
+            status=422,
+        )
+        context = {**scope, "chat_type": "p2p", "sender_open_id": subject}
+        query = "SELECT id FROM pilot.review_candidate"
+        pilot.execute(
+            query, context=context, token=token["token"], expected=403, code="object_not_granted"
+        )
+
+        def registered():
+            return management.execute("""
+                SELECT schema, object_name FROM gateway.approved_objects
+                WHERE starts_with(object_name, 'review_') ORDER BY schema, object_name
+            """).fetchall()
+
+        for schema, name in (
+            ("pilot", "review_foreign"),
+            ("public", "review_hidden"),
+            ("pg_catalog", "review_system"),
+            ("pilot", "review_missing"),
+        ):
+            pilot.post(
+                route,
+                {**reviewed, "objects": [candidate, {"schema": schema, "object_name": name}]},
+                status=422,
+            )
+            assert registered() == []
+        for action in ("object.registered", "grant.direct_created"):
+            management.execute(
+                f"ALTER TABLE gateway.audit_events ADD CONSTRAINT review_block "
+                f"CHECK (action <> '{action}') NOT VALID"
+            )
+            try:
+                pilot.post(route, reviewed, status=503)
+                assert registered() == []
+                assert not any(
+                    row["subject_id"] == subject for row in pilot.get("permissions")["items"]
+                )
+            finally:
+                management.execute("ALTER TABLE gateway.audit_events DROP CONSTRAINT review_block")
+        assert pilot.post(route, reviewed).json() == {"created": 2, "existing": 0}
+        assert pilot.post(route, payload).json() == {"created": 0, "existing": 1}
+        assert registered() == [("pilot", "review_candidate"), ("pilot", "review_view")]
+        assert pilot.get("approvals")["total"] == approvals
+        assert management.execute("""
+            SELECT details->>'kind' FROM gateway.audit_events
+            WHERE action='object.registered' AND resource='pilot.review_candidate'
+        """).fetchall() == [("table",)]
+        pilot.execute(query, context=context, token=token["token"])
+        pilot.execute("SELECT id FROM pilot.review_view", context=context, token=token["token"])
+        management.execute(
+            "DELETE FROM gateway.catalog_objects WHERE starts_with(object_name, 'review_')"
+        )
+        business.execute("DROP VIEW pilot.review_view; DROP TABLE pilot.review_candidate")
+        pilot.delete(f"execution-tokens/{token['id']}")
+
+
+@pytest.mark.integration
 def test_invalid_ldap_certificate_fails_closed(env: Environment) -> None:
     with TestClient(
         create_app(replace(env.settings, ldap_ca_file=None)), base_url="http://127.0.0.1:8000"
@@ -976,6 +1106,7 @@ def test_periodic_catalog_preserves_registration_and_last_good_snapshot(env: Env
                     "schema": "catalog_fixture",
                     "object_name": "Mixed.Name",
                     "kind": "table",
+                    "direct_grant_state": "unsupported",
                     "registered": False,
                     "discovered": True,
                 }

@@ -40,8 +40,21 @@ WITH grants AS (
 
 
 @router.get("", response_model=s.CatalogPage)
-def objects(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+def objects(
+    request: Request,
+    admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    search: Annotated[str, Query(max_length=127, pattern=r"^[^\x00]*$")] = "",
+):
     require(admin, *RECORD_READ_ROLES)
+    term = search.strip()
+    where = (
+        sql.SQL("WHERE strpos(lower(schema || '.' || object_name), lower(%s)) > 0")
+        if term
+        else sql.SQL("")
+    )
+    params = (term,) if term else ()
     with services(request).management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         sync = found(
@@ -49,13 +62,16 @@ def objects(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0
             SELECT status, last_attempt_at, last_success_at FROM catalog_sync_state WHERE id=1
             """).fetchone()
         )
-        count = found(conn.execute("SELECT count(*) AS total FROM object_catalog").fetchone())
+        count = found(
+            conn.execute(
+                sql.SQL("SELECT count(*) AS total FROM direct_grant_catalog ") + where, params
+            ).fetchone()
+        )
         rows = conn.execute(
-            """
-            SELECT schema, object_name, kind, registered, discovered FROM object_catalog
-            ORDER BY schema, object_name LIMIT %s OFFSET %s
-            """,
-            (limit, offset),
+            sql.SQL("SELECT * FROM direct_grant_catalog ")
+            + where
+            + sql.SQL(" ORDER BY schema, object_name LIMIT %s OFFSET %s"),
+            (*params, limit, offset),
         ).fetchall()
     return {"items": rows, "total": count["total"], "limit": limit, "offset": offset, "sync": sync}
 

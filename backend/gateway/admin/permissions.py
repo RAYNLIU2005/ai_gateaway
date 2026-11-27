@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import func, select, update
+from sqlalchemy import column, func, select, table, tuple_, update
+from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
@@ -90,6 +91,46 @@ def grant_scopes(request: Request, admin: User):
         )
 
 
+direct_grant_catalog = table(
+    "direct_grant_catalog",
+    column("schema"),
+    column("object_name"),
+    column("direct_grant_state"),
+)
+
+
+def register_reviewed_objects(
+    session: Session, payload: s.DirectGrantCreate, request: Request, admin: Editor
+) -> None:
+    keys = {(ref.schema_name, ref.object_name) for ref in payload.objects}
+    if len(keys) != len(payload.objects):
+        raise ApiError(422, "duplicate_object", "Object names must be unique in a grant batch")
+    catalog = direct_grant_catalog
+    rows = (
+        session.execute(
+            select(catalog).where(tuple_(catalog.c.schema, catalog.c.object_name).in_(keys))
+        )
+        .mappings()
+        .all()
+    )
+    if len(rows) != len(keys):
+        raise ApiError(422, "unregistered_object", "An object is not in the current catalog")
+    if any(row["direct_grant_state"] == "unsupported" for row in rows):
+        raise ApiError(
+            422, "unsupported_catalog_object", "An object does not support direct grants"
+        )
+    pending = [row for row in rows if row["direct_grant_state"] == "review_required"]
+    if pending and not payload.confirm_catalog_review:
+        raise ApiError(422, "catalog_review_required", "Confirm review of the unregistered objects")
+    for row in pending:
+        schema, object_name = row["schema"], row["object_name"]
+        kind = session.scalar(select(func.gateway.register_catalog_object(schema, object_name)))
+        if kind is not None:
+            event(
+                session, request, admin, "object.registered", f"{schema}.{object_name}", kind=kind
+            )
+
+
 @router.post(
     "/feishu-subjects/{subject_type}/{subject_id}/object-grants",
     status_code=201,
@@ -117,6 +158,7 @@ def create_direct_grants(
             raise ApiError(
                 409, "grant_scope_unavailable", "This scope has no active execution token"
             )
+        register_reviewed_objects(session, payload, request, admin)
         ids = grant_objects(
             session,
             subject_type=subject_type,

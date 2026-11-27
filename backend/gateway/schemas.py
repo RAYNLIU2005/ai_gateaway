@@ -116,6 +116,7 @@ class CatalogObject(Output):
     kind: Literal["table", "partitioned_table", "view", "materialized_view", "foreign_table"]
     registered: bool
     discovered: bool
+    direct_grant_state: Literal["registered", "review_required", "unsupported"]
 
 
 CatalogSchemaRule = Annotated[
@@ -157,6 +158,7 @@ class GrantScope(Input):
 
 class DirectGrantCreate(GrantScope):
     objects: Annotated[list[ObjectRef], Field(min_length=1, max_length=50)]
+    confirm_catalog_review: Annotated[bool, Field(strict=True)] = False
 
 
 class DirectGrantResult(Output):

@@ -160,6 +160,11 @@ def migrate(dsn: str, *, expected_database: str, app_role: str) -> None:
         conn.execute(sql.SQL("GRANT INSERT, DELETE ON catalog_objects TO {}").format(role))
         conn.execute(
             sql.SQL(
+                "GRANT EXECUTE ON FUNCTION gateway.register_catalog_object(text, text) TO {}"
+            ).format(role)
+        )
+        conn.execute(
+            sql.SQL(
                 "GRANT UPDATE (last_attempt_at, last_success_at, status, attempted_rules_revision) "
                 "ON catalog_sync_state TO {}"
             ).format(role)
