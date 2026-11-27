@@ -4,6 +4,7 @@ import {
   Database,
   FileClock,
   KeyRound,
+  LayoutDashboard,
   ListChecks,
   ShieldCheck,
   Settings2,
@@ -14,6 +15,7 @@ export const navigation = [
   {
     label: '运行与审计',
     links: [
+      { name: 'dashboard', label: '运行概览', icon: LayoutDashboard },
       { name: 'sql-test', label: 'SQL 运行验证', icon: ListChecks, ability: 'useSqlTestConsole' },
       { name: 'sql-requests', label: 'SQL 执行记录', icon: Database },
       { name: 'audit-events', label: '审计记录', icon: FileClock },

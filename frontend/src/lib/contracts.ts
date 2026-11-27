@@ -205,3 +205,22 @@ export interface Details {
   'permission-changes': AuditEvent
 }
 export type DetailCollection = keyof Details
+
+export type DashboardRange = 'today' | 'yesterday' | 'last_7_days' | 'last_30_days'
+
+export interface Dashboard {
+  timezone: string
+  granularity: 'hour' | 'day'
+  counts: {
+    total: number
+    succeeded: number
+    failed: number
+    denied: number
+    executing: number
+    timed_out: number
+    cancelled: number
+  }
+  pending_approvals: number
+  trend: { start: string; total: number }[]
+  objects: { schema: string; object_name: string; request_count: number }[]
+}

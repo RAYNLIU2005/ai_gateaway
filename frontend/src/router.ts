@@ -12,7 +12,7 @@ export const router = createRouter({
       path: '/',
       component: () => import('@/pages/AdminShell.vue'),
       children: [
-        { path: '', redirect: { name: 'sql-requests' } },
+        { path: '', name: 'dashboard', component: () => import('@/pages/DashboardPage.vue') },
         { path: 'sql-test', name: 'sql-test', component: () => import('@/pages/SqlTestPage.vue') },
         {
           path: 'sql-requests',
@@ -58,7 +58,7 @@ export const router = createRouter({
         },
       ],
     },
-    { path: '/:pathMatch(.*)*', redirect: { name: 'sql-requests' } },
+    { path: '/:pathMatch(.*)*', redirect: { name: 'dashboard' } },
   ],
   scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
 })
@@ -83,7 +83,7 @@ router.beforeEach(async (to, from) => {
       }
     }
   }
-  if (to.name === 'login') return session.identity.value ? { name: 'sql-requests' } : true
+  if (to.name === 'login') return session.identity.value ? { name: 'dashboard' } : true
   if (session.identity.value) {
     if (to.name === 'sql-test' && !may('useSqlTestConsole')) return { name: 'sql-requests' }
     if (to.name === 'catalog-settings' && !may('manageCatalogSettings')) return { name: 'objects' }

@@ -46,7 +46,7 @@ async function login() {
   clearPassword()
   try {
     await session.login(input, abort.signal)
-    if (!abort.signal.aborted) await router.replace({ name: 'sql-requests' })
+    if (!abort.signal.aborted) await router.replace({ name: 'dashboard' })
   } catch (error) {
     if (!abort.signal.aborted) failure.value = error
   } finally {

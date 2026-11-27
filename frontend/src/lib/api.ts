@@ -1,4 +1,6 @@
 import type {
+  Dashboard,
+  DashboardRange,
   Collections,
   Collection,
   PageQuery,
@@ -223,6 +225,8 @@ export function mutate<T = void>(
 }
 
 export const adminApi = {
+  dashboard: (range: DashboardRange, signal?: AbortSignal) =>
+    request<Dashboard>(`/dashboard?${new URLSearchParams({ range })}`, { signal }),
   sqlOriginal: (id: Identifier, signal?: AbortSignal) =>
     request<{ sql: string }>(`/sql-requests/${part(id)}/sql`, { signal }),
   me: (signal?: AbortSignal) => request<SessionResponse>('/auth/me', { signal }),
