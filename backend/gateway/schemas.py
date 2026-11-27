@@ -283,6 +283,26 @@ class FeishuContext(Input):
         return "person", self.sender_open_id
 
 
+class ErrorDetail(Output):
+    code: str
+    message: str
+    request_id: str
+
+
+class ErrorResponse(Output):
+    error: ErrorDetail
+
+
+class AuthorizedObjectsQuery(Input):
+    data_source_id: Identifier
+    feishu_context: FeishuContext
+
+
+class AuthorizedObjectsResult(Output):
+    request_id: str
+    items: list[ApprovedObject]
+
+
 class ExecutionCreate(Input):
     data_source_id: Identifier
     sql: Annotated[str, StringConstraints(min_length=1, max_length=16384, pattern=r"^[^\x00]*$")]

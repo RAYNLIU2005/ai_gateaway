@@ -125,6 +125,19 @@ Swagger UI 默认关闭。需要浏览接口时，可在后端环境中设置 `G
 
 成功返回 `{request_id, columns, rows, row_count, truncated}`，`row_count` 为实际返回行数；错误返回 `{error: {code, message, request_id}}`。不要在获得超时、未知执行结果或断线时自动重试同一次 SQL；`message_id` 只用于追溯，不是幂等键。令牌支持撤销，轮换可先签发新令牌再撤销旧令牌，明文只在签发响应提供一次。
 
+### 查询当前飞书会话已授权的对象
+
+生成 SQL 前，可信 Agent 可用同一执行令牌调用 `POST /api/sql-authorized-objects`。请求体只传 `data_source_id` 和上例相同的 `feishu_context`，不传 SQL、参数或独立的主体 ID。Agent 从运行时配置和已核验的飞书事件组装请求，不把身份或令牌交给模型。
+
+```json
+{
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "items": [{"schema": "pilot", "object_name": "orders", "kind": "table"}]
+}
+```
+
+`items` 只包含已登记且当前飞书主体在该应用／租户下已有生效授权的业务表和视图（`kind` 为 `table` 或 `view`），按 schema 和对象名排序；没有授权时返回 `items: []`。群聊只看群授权，私聊只看发起人的个人授权。接口只查管理库，审计未提交时返回 `503 audit_unavailable`，不返回清单。清单是当次授权快照，不保证对象在业务库仍存在，也不替代 SQL 执行时的对象权限复核。部署接入可参考 [SQL 执行 Skill](skills/sql-gateway-execution/SKILL.md)。
+
 ### 查询表和列结构
 
 Agent 可用同一个 `POST /api/sql-executions` 查询下列两个受限元数据视图，无需单独审批元数据视图。仍需有效执行令牌、匹配的应用/租户和数据源，以及受信任的飞书上下文。只返回**已登记且当前主体获授权**的对象：群聊只看群授权，私聊只看个人授权。没有可见对象时返回空结果；管理员的「对象目录」不是 Agent 的授权清单。

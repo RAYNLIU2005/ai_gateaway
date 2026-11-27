@@ -35,7 +35,18 @@
 
 ## 发现可见对象
 
-列出当前会话获授权且已登记的表和视图：
+优先把授权发现注册为**不接收模型参数**的工具。可信运行时向同一网关发送 `POST /api/sql-authorized-objects`，复用上例的 HTTPS Bearer 认证、`data_source_id` 和完整 `feishu_context`，不传 `sql` 或 `parameters`。示例成功响应：
+
+```json
+{
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "items": [{"schema": "demo", "object_name": "orders", "kind": "table"}]
+}
+```
+
+`kind` 为 `table` 或 `view`；`items: []` 表示当前主体、应用和租户没有可见对象。响应只表示管理库当前登记授权，不探测业务库；不要缓存为跨会话清单，也不要当作后续执行授权。接口审计失败会返回 `503 audit_unavailable`，而不是空清单。
+
+旧版部署没有发现工具时，可通过原执行工具列出当前会话获授权且已登记的表和视图：
 
 ```sql
 SELECT table_schema, table_name, table_type

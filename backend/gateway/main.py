@@ -48,6 +48,12 @@ async def denied_input(sv: Services, path: str, rid: str, error: ApiError) -> JS
             error = ApiError(
                 503, "audit_unavailable", "The request was not sent to the business database"
             )
+    elif path == execution.AUTHORIZED_OBJECTS_PATH:
+        try:
+            await run_in_threadpool(execution.audit_authorized_objects_denial, sv, rid, error.code)
+        except DATABASE_ERRORS:
+            log.warning("authorized object denial audit unavailable request_id=%s", rid)
+            error = ApiError(503, "audit_unavailable", "The authorized object list is unavailable")
     return error_response(rid, error)
 
 

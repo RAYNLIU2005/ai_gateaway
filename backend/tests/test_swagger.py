@@ -39,6 +39,27 @@ def test_swagger_disabled_by_default_preserves_openapi(gateway_env: None) -> Non
     assert client.get("/openapi.json").status_code == 200
 
 
+def test_agent_authorized_objects_openapi(gateway_env: None) -> None:
+    api = make_client().get("/openapi.json").json()
+    route = api["paths"]["/api/sql-authorized-objects"]["post"]
+    assert route["security"] == [{"AgentExecutionToken": []}]
+    schemas = api["components"]["schemas"]
+    request = schemas["AuthorizedObjectsQuery"]
+    assert request["additionalProperties"] is False
+    assert (
+        set(request["properties"])
+        == set(request["required"])
+        == {
+            "data_source_id",
+            "feishu_context",
+        }
+    )
+    assert set(schemas["AuthorizedObjectsResult"]["required"]) == {"request_id", "items"}
+    for status in ("401", "403", "413", "415", "422", "503"):
+        response = route["responses"][status]["content"]["application/json"]["schema"]
+        assert response["$ref"] == "#/components/schemas/ErrorResponse"
+
+
 def test_enabled_swagger_uses_only_local_assets_and_disables_submissions(
     gateway_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -29,11 +29,20 @@ from starlette.concurrency import run_in_threadpool
 from .audit import record
 from .db import Services
 from .errors import ApiError
-from .schemas import ExecutionCreate, ExecutionResult, FeishuContext
+from .schemas import (
+    ApprovedObject,
+    AuthorizedObjectsQuery,
+    AuthorizedObjectsResult,
+    ErrorResponse,
+    ExecutionCreate,
+    ExecutionResult,
+    FeishuContext,
+)
 from .sql_policy import SqlPolicyError, prepare_sql
 
 router = APIRouter(tags=["agent execution"])
 EXECUTION_PATH = "/api/sql-executions"
+AUTHORIZED_OBJECTS_PATH = "/api/sql-authorized-objects"
 POLICY_VERSION = "postgres17-mvp-5"
 agent_bearer = HTTPBearer(auto_error=False, scheme_name="AgentExecutionToken")
 TOKEN = re.compile(r"(?i:Bearer) (qgw_[A-Za-z0-9_-]{43})\Z")
@@ -149,22 +158,103 @@ def resolve_grants(conn: Conn, ctx: FeishuContext, refs: frozenset[tuple[str, st
     return ids
 
 
-def metadata_scope(conn: Conn, ctx: FeishuContext) -> list[dict[str, str]]:
+def effective_objects(conn: Conn, ctx: FeishuContext) -> list[dict[str, Any]]:
     subject_type, subject_id = ctx.subject()
+    return conn.execute(
+        """
+        SELECT o.schema, o.object_name, o.kind FROM object_grants AS g
+        JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
+        WHERE g.subject_type=%s AND g.app_id=%s AND g.tenant_key=%s AND g.subject_id=%s
+          AND g.revoked_at IS NULL
+          AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'
+          AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
+        ORDER BY o.schema, o.object_name
+        """,
+        (subject_type, ctx.app_id, ctx.tenant_key, subject_id),
+    ).fetchall()
+
+
+def metadata_scope(conn: Conn, ctx: FeishuContext) -> list[dict[str, str]]:
     return [
         {"table_schema": row["schema"], "table_name": row["object_name"]}
-        for row in conn.execute(
-            """
-            SELECT o.schema, o.object_name FROM object_grants AS g
-            JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
-            WHERE g.subject_type=%s AND g.app_id=%s AND g.tenant_key=%s AND g.subject_id=%s
-              AND g.revoked_at IS NULL
-              AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'
-              AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
-            """,
-            (subject_type, ctx.app_id, ctx.tenant_key, subject_id),
-        )
+        for row in effective_objects(conn, ctx)
     ]
+
+
+def lookup_agent_token(conn: Conn, authorization: list[str]) -> dict[str, Any] | None:
+    match = TOKEN.fullmatch(authorization[0]) if len(authorization) == 1 else None
+    if not match:
+        return None
+    digest = hashlib.sha256(match[1].encode("ascii")).hexdigest()
+    return conn.execute(
+        "SELECT id,name,app_id,tenant_key FROM execution_tokens "
+        "WHERE token_hash=%s AND revoked_at IS NULL AND expires_at > now()",
+        (digest,),
+    ).fetchone()
+
+
+def require_agent_scope(token: dict[str, Any] | None, ctx: FeishuContext) -> None:
+    if token is None:
+        raise ApiError(401, "invalid_execution_token", "A valid execution token is required")
+    if (ctx.app_id, ctx.tenant_key) != (token["app_id"], token["tenant_key"]):
+        raise ApiError(403, "source_scope_mismatch", "Source is outside the token scope")
+
+
+def require_data_source(sv: Services, data_source_id: str) -> None:
+    if data_source_id != sv.settings.source_id:
+        raise ApiError(403, "data_source_not_allowed", "Data source is not available")
+
+
+def record_authorized_objects(
+    conn: Conn,
+    rid: str,
+    token_id: str | None,
+    *,
+    object_count: int = 0,
+    error_code: str | None = None,
+) -> None:
+    record(
+        conn,
+        request_id=rid,
+        actor=f"agent:{token_id}" if token_id else "unknown",
+        action="sql_authorized_objects.denied" if error_code else "sql_authorized_objects.listed",
+        resource=rid,
+        details={"reason": error_code} if error_code else {"object_count": object_count},
+    )
+
+
+def audit_authorized_objects_denial(sv: Services, rid: str, code: str) -> None:
+    with sv.management.connection() as conn:
+        record_authorized_objects(conn, rid, None, error_code=code)
+
+
+def list_authorized_objects(
+    sv: Services, rid: str, authorization: list[str], payload: AuthorizedObjectsQuery
+) -> AuthorizedObjectsResult:
+    error: ApiError | None = None
+    items: list[ApprovedObject] = []
+    with sv.management.connection() as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        token = lookup_agent_token(conn, authorization)
+        try:
+            require_agent_scope(token, payload.feishu_context)
+            require_data_source(sv, payload.data_source_id)
+            items = [
+                ApprovedObject.model_validate(row)
+                for row in effective_objects(conn, payload.feishu_context)
+            ]
+        except ApiError as exc:
+            error = exc
+        record_authorized_objects(
+            conn,
+            rid,
+            token["id"] if token else None,
+            object_count=len(items),
+            error_code=error.code if error else None,
+        )
+    if error:
+        raise error
+    return AuthorizedObjectsResult(request_id=rid, items=items)
 
 
 def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCreate) -> Admission:
@@ -179,25 +269,12 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
     statement: str | None = None
     with sv.management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        match = TOKEN.fullmatch(authorization[0]) if len(authorization) == 1 else None
-        if match:
-            digest = hashlib.sha256(match[1].encode("ascii")).hexdigest()
-            token = conn.execute(
-                "SELECT id,name,app_id,tenant_key FROM execution_tokens "
-                "WHERE token_hash=%s AND revoked_at IS NULL AND expires_at > now()",
-                (digest,),
-            ).fetchone()
+        token = lookup_agent_token(conn, authorization)
         try:
-            if token is None:
-                raise ApiError(
-                    401, "invalid_execution_token", "A valid execution token is required"
-                )
             ctx = payload.feishu_context
-            if (ctx.app_id, ctx.tenant_key) != (token["app_id"], token["tenant_key"]):
-                raise ApiError(403, "source_scope_mismatch", "Source is outside the token scope")
+            require_agent_scope(token, ctx)
             trusted_context = ctx
-            if payload.data_source_id != sv.settings.source_id:
-                raise ApiError(403, "data_source_not_allowed", "Data source is not available")
+            require_data_source(sv, payload.data_source_id)
             source = sv.settings.source_id
             try:
                 prepared = prepare_sql(payload.sql, len(payload.parameters))
@@ -332,6 +409,39 @@ async def with_disconnect(request: Request, work: Awaitable[ExecutionResult]) ->
 
 
 # Document the scheme in OpenAPI; admission checks raw headers and audits failures.
+@router.post(
+    AUTHORIZED_OBJECTS_PATH,
+    response_model=AuthorizedObjectsResult,
+    responses={
+        401: {"model": ErrorResponse, "description": "Execution token is missing or invalid"},
+        403: {"model": ErrorResponse, "description": "Source scope or data source is not allowed"},
+        413: {"model": ErrorResponse, "description": "Request body exceeds the size limit"},
+        415: {"model": ErrorResponse, "description": "Request must use application/json"},
+        422: {"model": ErrorResponse, "description": "Request body does not match the schema"},
+        503: {"model": ErrorResponse, "description": "Management or audit storage is unavailable"},
+    },
+    dependencies=[Depends(agent_bearer)],
+    description=(
+        "List currently registered and authorized tables and views for the verified Feishu "
+        "conversation. Does not execute SQL or access the business database."
+    ),
+)
+async def authorized_objects(
+    payload: AuthorizedObjectsQuery, request: Request
+) -> AuthorizedObjectsResult:
+    sv = cast(Services, request.app.state.services)
+    rid: str = request.state.request_id
+    try:
+        return await run_in_threadpool(
+            list_authorized_objects, sv, rid, request.headers.getlist("authorization"), payload
+        )
+    except (psycopg.Error, PoolTimeout, TooManyRequests):
+        log.warning("authorized object discovery unavailable request_id=%s", rid)
+        raise ApiError(
+            503, "audit_unavailable", "The authorized object list is unavailable"
+        ) from None
+
+
 @router.post(
     EXECUTION_PATH,
     response_model=ExecutionResult,
