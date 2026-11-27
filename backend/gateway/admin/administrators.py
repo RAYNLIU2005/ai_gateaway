@@ -37,6 +37,7 @@ def administrators(request: Request, _admin: User, limit: Limit = 25, offset: Of
         Administrator.enabled,
         Administrator.created_at,
         Administrator.last_login_at,
+        Administrator.updated_at,
     ).order_by(Administrator.created_at.desc(), Administrator.id.desc())
     return list_page(request, query, limit, offset)
 

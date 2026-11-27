@@ -51,6 +51,7 @@ def sql_requests(
         SqlRequest.row_count,
         SqlRequest.elapsed_ms,
         SqlRequest.created_at,
+        SqlRequest.updated_at,
     ).order_by(SqlRequest.created_at.desc(), SqlRequest.request_id.desc())
     if request_id is not None:
         query = query.where(SqlRequest.request_id == request_id)

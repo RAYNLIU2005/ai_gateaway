@@ -33,6 +33,10 @@ class Output(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class UpdatedRecord(Output):
+    updated_at: datetime | None
+
+
 T = TypeVar("T")
 
 
@@ -53,7 +57,7 @@ class AdministratorPatch(Input):
     enabled: bool | None = None
 
 
-class Administrator(Output):
+class Administrator(UpdatedRecord):
     id: str
     username: str
     role: Role
@@ -69,7 +73,7 @@ class TokenCreate(Input):
     expires_in_days: Annotated[int, Field(ge=1, le=90)]
 
 
-class Token(Output):
+class Token(UpdatedRecord):
     id: str
     name: str
     app_id: str
@@ -93,7 +97,7 @@ class FeishuSubjectPatch(Input):
     name: Name
 
 
-class FeishuSubject(Output):
+class FeishuSubject(UpdatedRecord):
     subject_type: SubjectType
     subject_id: str
     name: str
@@ -136,12 +140,12 @@ class CatalogSettingsUpdate(Input):
         return list(dict.fromkeys(values))
 
 
-class CatalogSettings(Output):
+class CatalogSettings(UpdatedRecord):
     excluded_schemas: list[str]
     excluded_prefixes: list[str]
 
 
-class CatalogSync(Output):
+class CatalogSync(UpdatedRecord):
     status: Literal["pending", "ok", "failed"]
     last_attempt_at: datetime | None
     last_success_at: datetime | None
@@ -198,7 +202,7 @@ class DecisionCreate(Input):
 OAStatus = Literal["queued", "pending", "approved", "rejected", "canceled", "deleted", "blocked"]
 
 
-class ApprovalSummary(Output):
+class ApprovalSummary(UpdatedRecord):
     id: str
     subject_type: SubjectType
     app_id: str
@@ -221,7 +225,7 @@ class Approval(ApprovalSummary):
     decision_reason: str | None
 
 
-class Grant(Output):
+class Grant(UpdatedRecord):
     id: str
     subject_type: SubjectType
     app_id: str
@@ -243,7 +247,7 @@ class CatalogGrant(Grant):
     status: Literal["effective", "revoked", "object_unregistered"]
 
 
-class SqlSummary(Output):
+class SqlSummary(UpdatedRecord):
     request_id: str
     agent_name: str | None
     chat_type: ChatType | None
@@ -306,7 +310,7 @@ class AgentApprovalCreate(Input):
     ]
 
 
-class AgentApproval(Output):
+class AgentApproval(UpdatedRecord):
     id: str
     subject_type: SubjectType
     subject_id: str

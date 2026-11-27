@@ -25,7 +25,7 @@ router = APIRouter(prefix="/object-catalog")
 GRANTS_QUERY = sql.SQL("""
 WITH grants AS (
     SELECT g.id, g.subject_type, g.subject_id, g.app_id, g.tenant_key, g.schema, g.object_name,
-           g.approval_id, g.created_at, g.revoked_at, c.name AS subject_name,
+           g.approval_id, g.created_at, g.revoked_at, g.updated_at, c.name AS subject_name,
            CASE WHEN g.revoked_at IS NOT NULL THEN 'revoked'
                 WHEN NOT %s THEN 'object_unregistered'
                 ELSE 'effective' END AS status
@@ -90,7 +90,8 @@ def read_catalog(
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         sync = found(
             conn.execute("""
-            SELECT status, last_attempt_at, last_success_at FROM catalog_sync_state WHERE id=1
+            SELECT status, last_attempt_at, last_success_at, updated_at
+            FROM catalog_sync_state WHERE id=1
             """).fetchone()
         )
         count = found(
@@ -148,7 +149,7 @@ def object_grants(
 
 
 CATALOG_SETTINGS = text(
-    "SELECT excluded_schemas, excluded_prefixes FROM catalog_settings WHERE id=1"
+    "SELECT excluded_schemas, excluded_prefixes, updated_at FROM catalog_settings WHERE id=1"
 )
 
 
@@ -164,14 +165,20 @@ def update_catalog_settings(payload: s.CatalogSettingsUpdate, request: Request, 
     require(admin, "owner")
     after = payload.model_dump()
     with mutation(request, admin) as session:
-        before = dict(found(session.execute(CATALOG_SETTINGS).mappings().one_or_none()))
+        result = found(session.execute(CATALOG_SETTINGS).mappings().one_or_none())
+        before = {key: result[key] for key in after}
         if before != after:
-            session.execute(
-                text("""
+            result = (
+                session.execute(
+                    text("""
                 UPDATE catalog_settings SET excluded_schemas=:excluded_schemas,
                     excluded_prefixes=:excluded_prefixes, revision=revision+1 WHERE id=1
+                RETURNING excluded_schemas, excluded_prefixes, updated_at
                 """),
-                after,
+                    after,
+                )
+                .mappings()
+                .one()
             )
             event(
                 session,
@@ -182,4 +189,4 @@ def update_catalog_settings(payload: s.CatalogSettingsUpdate, request: Request, 
                 before=before,
                 after=after,
             )
-    return after
+    return result
