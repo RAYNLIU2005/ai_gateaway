@@ -34,6 +34,7 @@ export function usePage<K extends Collection>(
     limit?: number
     filter?: MaybeRefOrGetter<string>
     catalogSearch?: MaybeRefOrGetter<string>
+    catalogSchema?: MaybeRefOrGetter<string>
     subjectType?: MaybeRefOrGetter<SubjectType | undefined>
     enabled?: MaybeRefOrGetter<boolean>
     objectGrants?: MaybeRefOrGetter<ObjectGrantFilter | undefined>
@@ -44,6 +45,7 @@ export function usePage<K extends Collection>(
   const loading = ref(false)
   const source = computed(() => toValue(collection))
   const requestId = computed(() => toValue(options.filter)?.trim() ?? '')
+  const catalogSchema = computed(() => toValue(options.catalogSchema)?.trim())
   const catalogSearch = computed(() => toValue(options.catalogSearch)?.trim())
   const objectGrants = computed(() => toValue(options.objectGrants))
   const subjectType = computed(() => toValue(options.subjectType))
@@ -72,6 +74,7 @@ export function usePage<K extends Collection>(
               offset,
               ...filters,
               catalog_search: catalogSearch.value,
+              catalog_schema: catalogSchema.value,
               subject_type: subjectType.value,
               object_grants: objectGrants.value,
             },
@@ -94,7 +97,16 @@ export function usePage<K extends Collection>(
   }
 
   watch(
-    [source, requestId, catalogSearch, objectGrants, subjectType, enabled, session.identity],
+    [
+      source,
+      requestId,
+      catalogSearch,
+      catalogSchema,
+      objectGrants,
+      subjectType,
+      enabled,
+      session.identity,
+    ],
     () => void load(0),
     {
       immediate: true,

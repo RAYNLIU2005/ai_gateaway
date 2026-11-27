@@ -4,10 +4,12 @@ export interface Column<T> {
   title: string
   value?: (item: T) => string | number | null | undefined
   mono?: boolean
+  width?: number
 }
 </script>
 
 <script setup lang="ts" generic="T">
+import { computed, ref } from 'vue'
 import { Archive, ChevronLeft, ChevronRight, LoaderCircle, RefreshCw } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import {
@@ -27,8 +29,42 @@ const props = defineProps<{
   source: PageSource<T>
   columns: Column<T>[]
   itemKey: (item: T) => string | number
+  resizable?: boolean
 }>()
 const { page, loading, fault } = props.source
+const slots = defineSlots<{
+  cell?: (props: { column: Column<T>; item: T }) => unknown
+  actions?: (props: { item: T }) => unknown
+}>()
+const minWidth = 80
+const maxWidth = 800
+const actionsWidth = 88
+const widths = ref<Record<string, number>>({})
+const widthOf = (column: Column<T>) => widths.value[column.key] ?? column.width ?? 160
+const tableWidth = computed(() =>
+  props.columns.reduce(
+    (total, column) => total + widthOf(column),
+    slots.actions ? actionsWidth : 0,
+  ),
+)
+let drag: { key: string; id: number; x: number; width: number } | undefined
+
+function resize(column: Column<T>, width: number) {
+  widths.value[column.key] = Math.min(maxWidth, Math.max(minWidth, Math.round(width)))
+}
+function startResize(column: Column<T>, event: PointerEvent) {
+  if (event.button !== 0 || !event.isPrimary) return
+  const handle = event.currentTarget as HTMLElement
+  drag = { key: column.key, id: event.pointerId, x: event.clientX, width: widthOf(column) }
+  handle.setPointerCapture(event.pointerId)
+}
+function moveResize(column: Column<T>, event: PointerEvent) {
+  if (drag?.key === column.key && drag.id === event.pointerId)
+    resize(column, drag.width + event.clientX - drag.x)
+}
+function endResize(event: PointerEvent) {
+  if (drag?.id === event.pointerId) drag = undefined
+}
 </script>
 
 <template>
@@ -59,13 +95,53 @@ const { page, loading, fault } = props.source
       <p>{{ empty }}</p>
     </div>
     <template v-else>
-      <Table>
+      <Table
+        :class="resizable ? 'table-fixed' : undefined"
+        :table-style="resizable ? { width: `${tableWidth}px` } : undefined"
+      >
+        <colgroup v-if="resizable">
+          <col
+            v-for="column in columns"
+            :key="column.key"
+            :style="{ width: `${widthOf(column)}px` }"
+          />
+          <col v-if="$slots.actions" :style="{ width: `${actionsWidth}px` }" />
+        </colgroup>
         <TableHeader>
           <TableRow>
-            <TableHead v-for="column in columns" :key="column.key" scope="col">{{
-              column.title
-            }}</TableHead>
-            <TableHead v-if="$slots.actions" scope="col" class="text-right">操作</TableHead>
+            <TableHead
+              v-for="column in columns"
+              :key="column.key"
+              scope="col"
+              :class="resizable && 'relative whitespace-normal pr-4'"
+            >
+              {{ column.title }}
+              <span
+                v-if="resizable"
+                role="separator"
+                tabindex="0"
+                aria-orientation="vertical"
+                :aria-label="`调整${column.title}列宽`"
+                :aria-valuemin="minWidth"
+                :aria-valuemax="maxWidth"
+                :aria-valuenow="widthOf(column)"
+                class="absolute inset-y-0 right-0 w-3 touch-none cursor-col-resize select-none border-r border-border hover:bg-primary/15 focus-visible:bg-primary/15"
+                title="拖动或按左右方向键调整列宽，双击恢复默认"
+                @pointerdown.prevent="startResize(column, $event)"
+                @pointermove="moveResize(column, $event)"
+                @lostpointercapture="endResize"
+                @keydown.left.prevent="resize(column, widthOf(column) - 16)"
+                @keydown.right.prevent="resize(column, widthOf(column) + 16)"
+                @dblclick="delete widths[column.key]"
+              />
+            </TableHead>
+            <TableHead
+              v-if="$slots.actions"
+              scope="col"
+              class="text-right"
+              :class="resizable && 'sticky right-0 bg-muted'"
+              >操作</TableHead
+            >
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -73,13 +149,19 @@ const { page, loading, fault } = props.source
             <TableCell
               v-for="column in columns"
               :key="column.key"
-              :class="column.mono && 'font-mono text-xs'"
+              :class="[
+                column.mono && 'font-mono text-xs',
+                resizable && 'whitespace-normal break-all',
+              ]"
             >
               <slot name="cell" :column="column" :item="item">{{
                 column.value?.(item) ?? '—'
               }}</slot>
             </TableCell>
-            <TableCell v-if="$slots.actions" class="text-right"
+            <TableCell
+              v-if="$slots.actions"
+              class="text-right"
+              :class="resizable && 'sticky right-0 bg-card'"
               ><div class="flex justify-end gap-1"><slot name="actions" :item="item" /></div
             ></TableCell>
           </TableRow>

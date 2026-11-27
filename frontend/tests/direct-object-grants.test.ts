@@ -76,6 +76,8 @@ describe('飞书主体批量授权', () => {
   it('不允许勾选不支持的对象，未登记对象需要明确确认才可提交', () => {
     const blocked = updateGrantSelection(new Map(), item('blocked', 'unsupported'), true)
     expect(blocked.size).toBe(0)
+    const legacy = { ...item('legacy'), direct_grant_state: undefined }
+    expect(updateGrantSelection(blocked, legacy, true).size).toBe(0)
     const selected = updateGrantSelection(blocked, item('candidate', 'review_required'), true)
     expect(buildDirectGrantInput(scope, selected, false)).toBeUndefined()
     expect(buildDirectGrantInput(scope, selected, true)).toEqual({
@@ -101,10 +103,16 @@ describe('飞书主体批量授权', () => {
       }),
     )
     vi.stubGlobal('fetch', fetch)
-    await list('object-catalog', { limit: 10, offset: 0, catalog_search: 'pilot.order_' })
+    await list('object-catalog', {
+      limit: 10,
+      offset: 0,
+      catalog_schema: 'pilot',
+      catalog_search: 'order_',
+    })
     const url = new URL(fetch.mock.calls[0]?.[0], 'http://localhost')
     expect(url.pathname).toBe('/api/admin/object-catalog')
-    expect(url.searchParams.get('search')).toBe('pilot.order_')
+    expect(url.searchParams.get('schema')).toBe('pilot')
+    expect(url.searchParams.get('search')).toBe('order_')
   })
 
   it('只向所有者开放直接授权', () => {

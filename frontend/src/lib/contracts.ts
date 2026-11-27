@@ -27,6 +27,7 @@ export interface PageQuery {
   offset: number
   request_id?: string
   catalog_search?: string
+  catalog_schema?: string
   subject_type?: SubjectType
   object_grants?: ObjectGrantFilter
 }
@@ -68,7 +69,7 @@ export interface RegistryObject extends ObjectRef {
 export interface CatalogObject extends RegistryObject {
   registered: boolean
   discovered: boolean
-  direct_grant_state: 'registered' | 'review_required' | 'unsupported'
+  direct_grant_state?: 'registered' | 'review_required' | 'unsupported'
 }
 export interface CatalogSettings {
   excluded_schemas: string[]

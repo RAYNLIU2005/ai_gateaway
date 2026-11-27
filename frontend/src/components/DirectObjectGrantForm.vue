@@ -10,6 +10,7 @@ import { adminApi } from '@/lib/api'
 import type { DirectGrantResult, FeishuSubject, GrantScope, CatalogObject } from '@/lib/contracts'
 import {
   buildDirectGrantInput,
+  canSelectGrantObject,
   grantReviewCount,
   grantScopeKey,
   initialGrantScope,
@@ -30,27 +31,41 @@ const scopeError = shallowRef<unknown>(null)
 const reload = ref(0)
 const selection = shallowRef(new Map<string, CatalogObject>())
 const searchInput = ref('')
-const search = ref('')
+const schemaInput = ref('')
+const filters = shallowRef({ schema: '', search: '' })
 const confirmed = ref(false)
 const savedResult = shallowRef<DirectGrantResult>()
 const scope = computed(() => scopes.value.find((item) => grantScopeKey(item) === scopeKey.value))
 const catalog = usePage('object-catalog', {
   limit: 10,
-  catalogSearch: search,
+  catalogSearch: () => filters.value.search,
+  catalogSchema: () => filters.value.schema,
   enabled: computed(() => open.value && !!scope.value),
 })
+const missingGrantState = computed(
+  () => catalog.page.value?.items.some((item) => !item.direct_grant_state) ?? false,
+)
 const reviewCount = computed(() => grantReviewCount(selection.value))
-const body = computed(() => buildDirectGrantInput(scope.value, selection.value, confirmed.value))
-const grantState: Record<CatalogObject['direct_grant_state'], string> = {
+const body = computed(() =>
+  missingGrantState.value
+    ? undefined
+    : buildDirectGrantInput(scope.value, selection.value, confirmed.value),
+)
+const grantState: Record<NonNullable<CatalogObject['direct_grant_state']>, string> = {
   registered: '已登记',
   review_required: '待复核登记',
   unsupported: '不可授权：不支持的类型或名称',
 }
 const columns: Column<CatalogObject>[] = [
-  { key: 'schema', title: 'Schema', mono: true, value: (row) => row.schema },
-  { key: 'object_name', title: '对象名', mono: true, value: (row) => row.object_name },
-  { key: 'kind', title: '类型', value: (row) => kindLabel(row.kind) },
-  { key: 'status', title: '授权状态', value: (row) => grantState[row.direct_grant_state] },
+  { key: 'schema', title: 'Schema', width: 124, mono: true, value: (row) => row.schema },
+  { key: 'object_name', title: '对象名', width: 360, mono: true, value: (row) => row.object_name },
+  { key: 'kind', title: '类型', width: 110, value: (row) => kindLabel(row.kind) },
+  {
+    key: 'status',
+    title: '授权状态',
+    width: 202,
+    value: (row) => (row.direct_grant_state ? grantState[row.direct_grant_state] : '状态未返回'),
+  },
 ]
 
 watch(
@@ -58,7 +73,8 @@ watch(
   (visible) => {
     if (visible) {
       selection.value = new Map()
-      searchInput.value = search.value = ''
+      schemaInput.value = searchInput.value = ''
+      filters.value = { schema: '', search: '' }
       confirmed.value = false
       savedResult.value = undefined
     }
@@ -93,9 +109,12 @@ watch(
   { immediate: true },
 )
 
-watch([searchInput, open], ([value, visible], _previous, onCleanup) => {
+watch([schemaInput, searchInput, open], ([schema, search, visible], _previous, onCleanup) => {
   if (!visible) return
-  const timer = setTimeout(() => (search.value = value.trim()), 250)
+  const timer = setTimeout(
+    () => (filters.value = { schema: schema.trim(), search: search.trim() }),
+    250,
+  )
   onCleanup(() => clearTimeout(timer))
 })
 watch(scopeKey, () => (confirmed.value = false))
@@ -123,6 +142,7 @@ function saved() {
   <ActionDialog
     v-model:open="open"
     title="批量对象授权"
+    wide
     :description="`${subjectLabels[subject.subject_type]} · ${subject.name}（${subject.subject_id}）。保存后立即生效，无需审批。`"
     submit-label="保存授权"
     :submit="save"
@@ -150,22 +170,37 @@ function saved() {
     <div v-if="!loading">
       <Button size="sm" variant="outline" type="button" @click="reload++">刷新授权范围</Button>
     </div>
-    <div v-if="scope" class="grid gap-2">
+    <div v-if="scope" class="grid min-w-0 gap-2">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm font-medium">授权对象</p>
         <p class="text-xs text-muted-foreground" aria-live="polite">
           已选择 {{ selection.size }} / {{ limits.objects }} 项
         </p>
       </div>
-      <FieldControl
-        v-model="searchInput"
-        name="direct-grant-search"
-        label="搜索对象目录"
-        type="search"
-        placeholder="输入 Schema、对象名或 schema.对象名"
-        :maxlength="127"
+      <div
+        class="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
         @keydown.enter.prevent
-      />
+      >
+        <FieldControl
+          v-model="schemaInput"
+          name="direct-grant-schema"
+          label="Schema"
+          type="search"
+          placeholder="输入完整 Schema，例如 dwd"
+          :maxlength="63"
+        />
+        <FieldControl
+          v-model="searchInput"
+          name="direct-grant-search"
+          label="关键词"
+          type="search"
+          placeholder="按对象名或 Schema.对象名搜索"
+          :maxlength="127"
+        />
+      </div>
+      <p v-if="missingGrantState" role="alert" class="text-sm text-destructive">
+        后端未返回授权状态。请升级并重启网关后刷新目录；当前不能保存授权。
+      </p>
       <div v-if="selection.size" class="flex flex-wrap gap-1.5" aria-label="已选对象">
         <Button
           v-for="[key, item] in selection"
@@ -180,25 +215,6 @@ function saved() {
           }}{{ item.direct_grant_state === 'review_required' ? '（待复核）' : '' }} ×</Button
         >
       </div>
-      <DataTable
-        :source="catalog"
-        :columns="columns"
-        :item-key="objectKey"
-        label="对象目录"
-        empty="没有找到匹配的对象。"
-      >
-        <template #actions="{ item }">
-          <Checkbox
-            :model-value="selection.has(objectKey(item))"
-            :disabled="
-              item.direct_grant_state === 'unsupported' ||
-              (selection.size >= limits.objects && !selection.has(objectKey(item)))
-            "
-            :aria-label="`选择对象 ${objectLabel(item)}`"
-            @update:model-value="(value) => choose(item, value === true)"
-          />
-        </template>
-      </DataTable>
       <label v-if="reviewCount" class="flex items-start gap-2 rounded-md border px-3 py-2 text-sm">
         <Checkbox
           class="mt-0.5"
@@ -210,6 +226,27 @@ function saved() {
           {{ reviewCount }} 个未登记对象，并立即授权。</span
         >
       </label>
+      <p class="text-xs text-muted-foreground">可拖动表头分隔线调整列宽；窄屏可横向滚动。</p>
+      <DataTable
+        :source="catalog"
+        :columns="columns"
+        :item-key="objectKey"
+        label="对象目录"
+        resizable
+        empty="没有找到匹配的对象。"
+      >
+        <template #actions="{ item }">
+          <Checkbox
+            :model-value="selection.has(objectKey(item))"
+            :disabled="
+              !canSelectGrantObject(item) ||
+              (selection.size >= limits.objects && !selection.has(objectKey(item)))
+            "
+            :aria-label="`选择对象 ${objectLabel(item)}`"
+            @update:model-value="(value) => choose(item, value === true)"
+          />
+        </template>
+      </DataTable>
     </div>
   </ActionDialog>
 </template>

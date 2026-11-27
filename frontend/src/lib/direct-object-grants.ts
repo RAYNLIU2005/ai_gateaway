@@ -7,6 +7,10 @@ export function initialGrantScope(scopes: readonly GrantScope[]) {
   return scopes.length === 1 && scopes[0] ? grantScopeKey(scopes[0]) : ''
 }
 
+export function canSelectGrantObject(item: CatalogObject) {
+  return item.direct_grant_state === 'registered' || item.direct_grant_state === 'review_required'
+}
+
 export function updateGrantSelection(
   selected: ReadonlyMap<string, CatalogObject>,
   item: CatalogObject,
@@ -15,8 +19,7 @@ export function updateGrantSelection(
   const key = objectKey(item)
   const next = new Map(selected)
   if (!checked) next.delete(key)
-  else if (next.size < limits.objects && item.direct_grant_state !== 'unsupported')
-    next.set(key, item)
+  else if (next.size < limits.objects && canSelectGrantObject(item)) next.set(key, item)
   return next
 }
 
@@ -31,6 +34,7 @@ export function buildDirectGrantInput(
   confirmed: boolean,
 ): DirectGrantInput | undefined {
   if (!scope || !selected.size || selected.size > limits.objects) return
+  if ([...selected.values()].some((item) => !canSelectGrantObject(item))) return
   const requiresReview = grantReviewCount(selected) > 0
   if (requiresReview && !confirmed) return
   return {
