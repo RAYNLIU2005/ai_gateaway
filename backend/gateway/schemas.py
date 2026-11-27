@@ -151,6 +151,17 @@ class CatalogPage(Page[CatalogObject]):
     sync: CatalogSync
 
 
+CatalogGrantStatus = Literal["all", "granted", "ungranted"]
+
+
+class ScopedCatalogObject(CatalogObject):
+    granted: bool
+
+
+class ScopedCatalogPage(Page[ScopedCatalogObject]):
+    sync: CatalogSync
+
+
 class GrantScope(Input):
     app_id: Identifier
     tenant_key: Identifier
@@ -210,6 +221,10 @@ class Grant(Output):
     approval_id: str | None
     created_at: datetime
     revoked_at: datetime | None
+
+
+class GrantedSubjectObject(Grant):
+    kind: Literal["table", "view"]
 
 
 class CatalogGrant(Grant):

@@ -665,6 +665,10 @@ def test_department_pilot(env: Environment) -> None:
                 },
             ).json()["token"]
             pilot.execute(context=scope, token=other_token, expected=403, code="object_not_granted")
+        subject_grants = pilot.get("feishu-subjects/group/oc_pilot_group/object-grants")["items"]
+        assert {row["tenant_key"] for row in subject_grants} == {"tenant_pilot", "second_tenant"}
+        assert all(row["approval_id"] is not None for row in subject_grants)
+        assert pilot.get("feishu-subjects/person/ou_declined/object-grants")["total"] == 0
         current = pilot.get(grant_route)
         assert {
             (g["subject_type"], g["subject_id"], g["subject_name"]) for g in current["items"]
@@ -843,6 +847,30 @@ def test_direct_object_grants(env: Environment) -> None:
                 )
         assert pilot.post(route, payload).json() == {"created": 2, "existing": 0}
         assert pilot.post(route, payload).json() == {"created": 0, "existing": 2}
+        picker = f"feishu-subjects/person/{subject}/object-catalog"
+        filters = "app_id=direct_fixture&tenant_key=direct_tenant"
+        assert pilot.get(route)["total"] == 2
+        assert pilot.get(f"{picker}?{filters}&grant_status=granted&limit=1")["total"] == 2
+        assert pilot.get(f"{picker}?{filters}&search=order_summary")["items"][0]["granted"] is True
+        assert (
+            pilot.get(f"{picker}?{filters}&grant_status=ungranted&search=order_summary")["total"]
+            == 0
+        )
+        assert (
+            pilot.get(f"{picker}?app_id=other&tenant_key=direct_tenant&search=order_summary")[
+                "items"
+            ][0]["granted"]
+            is False
+        )
+        with pilot.as_role("approver") as headers:
+            assert client.get(f"/api/admin/{route}", headers=headers).json()["total"] == 2
+            assert client.get(f"/api/admin/{picker}?{filters}", headers=headers).status_code == 403
+            assert (
+                client.get(
+                    f"/api/admin/{route.replace('/person/', '/group/')}", headers=headers
+                ).status_code
+                == 404
+            )
         active = grants()
         assert len(active) == 2 and all(g["approval_id"] is None for g in active)
         assert pilot.get("approvals")["total"] == approvals
@@ -873,6 +901,9 @@ def test_direct_object_grants(env: Environment) -> None:
             pilot.delete(f"execution-tokens/{other_token['id']}")
         orders = next(g for g in active if g["object_name"] == "orders")
         pilot.delete(f"object-grants/{orders['id']}")
+        assert pilot.get(route)["total"] == 1
+        assert pilot.get(f"{picker}?{filters}&grant_status=granted")["total"] == 1
+
         pilot.execute(
             context=context, token=token["token"], expected=403, code="object_not_granted"
         )

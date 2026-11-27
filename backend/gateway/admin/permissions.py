@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
+from .catalog import CatalogSchema, CatalogSearch, read_catalog
 from .common import (
     ID,
     RECORD_READ_ROLES,
@@ -129,6 +130,71 @@ def register_reviewed_objects(
             event(
                 session, request, admin, "object.registered", f"{schema}.{object_name}", kind=kind
             )
+
+
+@router.get(
+    "/feishu-subjects/{subject_type}/{subject_id}/object-grants",
+    response_model=s.Page[s.GrantedSubjectObject],
+)
+def subject_granted_objects(
+    subject_type: s.SubjectType,
+    subject_id: SubjectID,
+    request: Request,
+    admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+):
+    require(admin, *RECORD_READ_ROLES)
+    with management_session(request) as session:
+        found(session.get(FeishuSubject, (subject_type, subject_id)))
+    query = (
+        select(ObjectGrant.__table__, ApprovedObject.kind)
+        .join(
+            ApprovedObject,
+            (ObjectGrant.schema == ApprovedObject.schema)
+            & (ObjectGrant.object_name == ApprovedObject.object_name),
+        )
+        .where(
+            ObjectGrant.subject_type == subject_type,
+            ObjectGrant.subject_id == subject_id,
+            ObjectGrant.revoked_at.is_(None),
+        )
+        .order_by(
+            ObjectGrant.schema, ObjectGrant.object_name, ObjectGrant.app_id, ObjectGrant.tenant_key
+        )
+    )
+    return list_page(request, query, limit, offset)
+
+
+@router.get(
+    "/feishu-subjects/{subject_type}/{subject_id}/object-catalog",
+    response_model=s.ScopedCatalogPage,
+)
+def subject_grant_catalog(
+    subject_type: s.SubjectType,
+    subject_id: SubjectID,
+    request: Request,
+    admin: User,
+    app_id: s.Identifier,
+    tenant_key: s.Identifier,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    search: CatalogSearch = "",
+    schema_name: CatalogSchema = "",
+    grant_status: s.CatalogGrantStatus = "all",
+):
+    require(admin, "owner")
+    with management_session(request) as session:
+        found(session.get(FeishuSubject, (subject_type, subject_id)))
+    return read_catalog(
+        request,
+        limit,
+        offset,
+        search,
+        schema_name,
+        (subject_type, subject_id, app_id, tenant_key),
+        grant_status,
+    )
 
 
 @router.post(

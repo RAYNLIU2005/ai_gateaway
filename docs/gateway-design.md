@@ -80,7 +80,7 @@ flowchart LR
 | 执行令牌 | 调用方、令牌标识、状态、到期时间 | 经授权的管理员创建、轮换或撤销智能体令牌；明文只在创建时显示，不出现在列表或日志。 |
 | 对象目录配置 | 按完整名称或字面前缀排除 Schema | 仅 `owner` 可读取和保存。规则与审计在管理库同事务保存，立即过滤目录、授权明细和直接授权候选，并触发后台重新扫描；不改变已有登记、审批或执行权限。 |
 | 对象目录 | Schema、对象名、类型、登记及发现状态、最近成功同步时间 | 从管理库读取后台定时发现快照；未登记对象不会进入申请清单，快照失败保留上次成功结果。可逐对象查看个人及群的授权，并筛选未生效或已撤销记录。 |
-| 飞书主体管理 | 主体类型、飞书主体 ID、名称 | 群和个人共用一张表。四个角色可查看；仅所有者和操作员可登记及改名；仅所有者可从对象目录批量直接授权；未登记项须确认复核。 |
+| 飞书主体管理 | 主体类型、飞书主体 ID、名称 | 群和个人共用一张表。四个角色可查看；仅所有者和操作员可登记及改名；四个后台角色均可查看该主体的已授权对象。仅所有者可从对象目录批量直接授权；未登记项须确认复核。 |
 | 权限记录 | 主体、对象、权限类型、有效状态 | 查看群与个人的生效授权、来源审批和变更历史；有权限的管理员可提交授权申请或撤销权限。 |
 | 审批记录 | 申请人、审批人、授权主体、表或视图、状态、时间 | 查看拟授予对象、申请理由、决定及生效授权；有审批权限的人员可批准或拒绝，不要求提交 SQL。 |
 
@@ -117,6 +117,8 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `GET /api/admin/permissions` · `GET /api/admin/permission-changes` · `GET /api/admin/permission-changes/{id}` | 查看对象授权、变更历史摘要及变更详情。 |
 | `GET /api/admin/feishu-subjects` · `POST /api/admin/feishu-subjects` · `PATCH /api/admin/feishu-subjects/{subject_type}/{subject_id}` | 替代原群管理接口。列表可按 `subject_type` 筛选；登记包含类型、飞书主体 ID、名称；更新只接受 `name`。重复登记返回 409。 |
 | `GET /api/admin/object-grants/scopes` | 仅所有者可读取未撤销且未过期的执行令牌所对应的应用／租户组合。去重后仅返回 `app_id` 和 `tenant_key`，不返回令牌信息。 |
+| `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 四个后台角色可分页查看该主体各应用及租户范围内未撤销、对象仍已登记的授权，含审批与直接授权；不受发现目录排除规则影响。 |
+| `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-catalog` | 仅所有者可按指定 `app_id` 和 `tenant_key` 查看目录；每项 `granted` 标记同一主体和范围的有效授权。支持 `schema`、`search` 和 `grant_status=all/granted/ungranted` 组合筛选。 |
 | `POST /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 仅所有者可为已登记主体直接授予 1–50 个不同的目录对象；要求 CSRF。请求包含 `app_id`、`tenant_key`、`objects`，未登记候选还须传布尔 `confirm_catalog_review: true`（默认 `false`），否则返回 422；排除、缺失或不支持的对象同样拒绝整批，范围失效返回 409。返回 `created` / `existing` 数量，不创建审批记录。 |
 | `DELETE /api/admin/object-grants/{id}` | 撤销一项已生效的群或个人对象授权，不删除历史。 |
 | `GET /api/admin/approvals` · `GET /api/admin/approvals/{id}` | 查询对象权限审批列表及详情。 |
