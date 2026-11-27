@@ -1,8 +1,9 @@
+import type { SqlRequest } from './contracts'
 import { requiredFields, type FieldErrors } from './validation'
 
 type Parameter = string | number | boolean | null
 
-type SqlTestInput = { sql: string; parameters: Parameter[] }
+export type SqlTestInput = { sql: string; parameters: Parameter[] }
 
 function isParameter(value: unknown): value is Parameter {
   if (value === null || typeof value === 'boolean') return true
@@ -30,4 +31,39 @@ export function validateSqlTestInput(
     return { errors, input: null }
   }
   return { errors, input: errors.sql ? null : { sql, parameters: parsed } }
+}
+
+export function buildSqlExecutionExample({ sql, parameters }: SqlTestInput) {
+  return {
+    data_source_id: 'example_source',
+    sql,
+    parameters,
+    feishu_context: {
+      chat_type: 'group',
+      chat_id: 'oc_example_chat',
+      sender_open_id: 'ou_example_sender',
+      app_id: 'cli_example_app',
+      tenant_key: 'example_tenant',
+      message_id: 'om_example_message',
+    },
+  }
+}
+
+type AuditedSqlContext = Pick<
+  SqlRequest,
+  'source_id' | 'chat_type' | 'chat_id' | 'sender_open_id' | 'app_id' | 'tenant_key' | 'message_id'
+>
+
+export function readSqlExecutionContext(record: AuditedSqlContext) {
+  return {
+    data_source_id: record.source_id,
+    feishu_context: {
+      chat_type: record.chat_type,
+      chat_id: record.chat_id,
+      sender_open_id: record.sender_open_id,
+      app_id: record.app_id,
+      tenant_key: record.tenant_key,
+      message_id: record.message_id,
+    },
+  }
 }

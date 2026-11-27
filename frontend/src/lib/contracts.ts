@@ -110,6 +110,10 @@ export interface SqlRequestSummary {
 export interface SqlRequest extends SqlRequestSummary {
   chat_id: string | null
   sender_open_id: string | null
+  app_id: string | null
+  tenant_key: string | null
+  message_id: string | null
+  source_id: string | null
   sql_fingerprint: string | null
 }
 export interface AuditEventSummary {
