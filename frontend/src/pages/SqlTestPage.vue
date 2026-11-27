@@ -138,9 +138,7 @@ async function run() {
   result.value = null
   executionFault.value = null
   try {
-    const response = executeSqlTest(verified.input, token.value, pending.signal)
-    clearToken()
-    const data = await response
+    const data = await executeSqlTest(verified.input, token.value, pending.signal)
     if (controller !== pending) return
     result.value = data
     requestId.value = data.request_id
@@ -261,7 +259,7 @@ function lookUp() {
               type="password"
               autocomplete="new-password"
               :error="tokenError"
-              hint="使用后台「执行令牌」签发的 qgw_ 令牌。仅在当次请求头使用，提交后清空。"
+              hint="使用后台签发的 qgw_ 令牌。留在当前页面可连续执行；切换标签页、刷新或离开页面时清空。"
               @update:model-value="tokenError = ''"
             />
             <Button type="button" :disabled="running" @click="run">
