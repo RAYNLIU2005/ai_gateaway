@@ -65,16 +65,12 @@ function hideSensitive() {
   forget()
   issueOpen.value = false
 }
-function onVisibility() {
-  if (document.visibilityState === 'hidden') hideSensitive()
-}
+// A background tab is still the same open page. Only clean up on actual navigation.
 window.addEventListener('pagehide', hideSensitive)
-document.addEventListener('visibilitychange', onVisibility)
 onBeforeRouteLeave(hideSensitive)
 onScopeDispose(() => {
   forget()
   window.removeEventListener('pagehide', hideSensitive)
-  document.removeEventListener('visibilitychange', onVisibility)
 })
 
 function startIssue() {
@@ -108,7 +104,7 @@ async function issue(signal: AbortSignal) {
     signal,
     'manageTokens',
   )
-  if (document.visibilityState !== 'hidden' && !signal.aborted) fresh = result?.token ?? ''
+  if (!signal.aborted) fresh = result?.token ?? ''
 }
 function issued() {
   raw.value = fresh
@@ -250,7 +246,7 @@ function revoked() {
         <DialogHeader
           ><DialogTitle>保存令牌明文</DialogTitle
           ><DialogDescription
-            >关闭弹窗、切换页面或离开此标签页后，将无法再次查看此令牌。</DialogDescription
+            >切换浏览器标签页不会关闭此弹窗。关闭弹窗、刷新或离开此页面后，将无法再次查看此令牌。</DialogDescription
           ></DialogHeader
         >
         <Alert
