@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+from psycopg import Error as PsycopgError
+from psycopg.conninfo import conninfo_to_dict
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    management_dsn: str = field(repr=False)
+    execution_dsn: str = field(repr=False)
+    admin_origin: str
+    ldap_uri: str
+    ldap_base_dn: str
+    ldap_bind_dn: str
+    ldap_bind_password: str = field(repr=False)
+    ldap_ca_file: str | None = None
+    ldap_login_attribute: str = "uid"
+    ldap_directory_id: str = "department"
+    source_id: str = "department"
+    ldap_timeout_seconds: int = 3
+    session_ttl_seconds: int = 3600
+    login_attempts_per_minute: int = 12
+    secure_cookie: bool = True
+    max_body_bytes: int = 65536
+    max_rows: int = 200
+    max_result_bytes: int = 262144
+    execution_timeout_ms: int = 3000
+    execution_concurrency: int = 4
+    management_pool_size: int = 6
+
+    def __post_init__(self) -> None:
+        try:
+            management = conninfo_to_dict(self.management_dsn)
+            execution = conninfo_to_dict(self.execution_dsn)
+            origin = urlsplit(self.admin_origin)
+            ldap = urlsplit(self.ldap_uri)
+            _ports = (origin.port, ldap.port)  # Reject invalid port syntax.
+        except (ValueError, PsycopgError):
+            raise ValueError("Invalid connection or origin configuration") from None
+        if (
+            not management.get("dbname")
+            or not execution.get("dbname")
+            or management["dbname"] == execution["dbname"]
+            or not management.get("user")
+            or not execution.get("user")
+            or management["user"] == execution["user"]
+        ):
+            raise ValueError("Management and execution require distinct database and role names")
+        if (
+            origin.scheme not in {"http", "https"}
+            or not origin.hostname
+            or origin.username is not None
+            or origin.path
+            or origin.query
+            or origin.fragment
+            or (self.secure_cookie and origin.scheme != "https")
+            or (not self.secure_cookie and origin.hostname not in {"localhost", "127.0.0.1", "::1"})
+        ):
+            raise ValueError("Use an explicit HTTPS admin origin (or loopback-only development)")
+        if (
+            ldap.scheme not in {"ldap", "ldaps"}
+            or not ldap.hostname
+            or ldap.username is not None
+            or ldap.path
+            or ldap.query
+            or ldap.fragment
+            or not self.ldap_base_dn
+            or not self.ldap_bind_dn
+            or not self.ldap_bind_password
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}", self.ldap_login_attribute)
+        ):
+            raise ValueError("Invalid OpenLDAP service configuration")
+        if not (
+            1 <= self.ldap_timeout_seconds <= 10
+            and 60 <= self.session_ttl_seconds <= 86400
+            and 1 <= self.login_attempts_per_minute <= 120
+            and 4096 <= self.max_body_bytes <= 1048576
+            and 1 <= self.max_rows <= 10000
+            and 1024 <= self.max_result_bytes <= 10485760
+            and 100 <= self.execution_timeout_ms <= 30000
+            and 1 <= self.execution_concurrency <= 16
+            and 1 <= self.management_pool_size <= 32
+        ):
+            raise ValueError("One or more gateway limits are out of range")
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        def require(name: str) -> str:
+            value = os.getenv(name)
+            if not value:
+                raise ValueError(f"Missing required setting {name}")
+            return value
+
+        def number(name: str, default: int) -> int:
+            try:
+                return int(os.getenv(name, str(default)))
+            except ValueError:
+                raise ValueError(f"Invalid integer setting {name}") from None
+
+        secure = os.getenv("GATEWAY_SECURE_COOKIE", "true")
+        if secure not in {"true", "false"}:
+            raise ValueError("GATEWAY_SECURE_COOKIE must be true or false")
+        return cls(
+            management_dsn=require("GATEWAY_MANAGEMENT_DSN"),
+            execution_dsn=require("GATEWAY_EXECUTION_DSN"),
+            admin_origin=require("GATEWAY_ADMIN_ORIGIN"),
+            ldap_uri=require("GATEWAY_LDAP_URI"),
+            ldap_base_dn=require("GATEWAY_LDAP_BASE_DN"),
+            ldap_bind_dn=require("GATEWAY_LDAP_BIND_DN"),
+            ldap_bind_password=require("GATEWAY_LDAP_BIND_PASSWORD"),
+            ldap_ca_file=os.getenv("GATEWAY_LDAP_CA_FILE"),
+            ldap_login_attribute=os.getenv("GATEWAY_LDAP_LOGIN_ATTRIBUTE", "uid"),
+            ldap_directory_id=os.getenv("GATEWAY_LDAP_DIRECTORY_ID", "department"),
+            source_id=os.getenv("GATEWAY_SOURCE_ID", "department"),
+            secure_cookie=secure == "true",
+            ldap_timeout_seconds=number("GATEWAY_LDAP_TIMEOUT_SECONDS", 3),
+            session_ttl_seconds=number("GATEWAY_SESSION_TTL_SECONDS", 3600),
+            login_attempts_per_minute=number("GATEWAY_LOGIN_ATTEMPTS_PER_MINUTE", 12),
+            max_body_bytes=number("GATEWAY_MAX_BODY_BYTES", 65536),
+            max_rows=number("GATEWAY_MAX_ROWS", 200),
+            max_result_bytes=number("GATEWAY_MAX_RESULT_BYTES", 262144),
+            execution_timeout_ms=number("GATEWAY_EXECUTION_TIMEOUT_MS", 3000),
+            execution_concurrency=number("GATEWAY_EXECUTION_CONCURRENCY", 4),
+            management_pool_size=number("GATEWAY_MANAGEMENT_POOL_SIZE", 6),
+        )
