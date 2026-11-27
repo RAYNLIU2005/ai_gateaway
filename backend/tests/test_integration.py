@@ -925,6 +925,9 @@ def test_direct_grant_reviewed_catalog_objects(env: Environment) -> None:
         }
         page = pilot.get("object-catalog?search=PILOT.review_&limit=1")
         assert page["total"] == 4
+        assert pilot.get("object-catalog?schema=pilot")["total"] >= 4
+        assert pilot.get("object-catalog?schema=pilot&search=review_")["total"] == 4
+        assert pilot.get("object-catalog?schema=missing&search=review_")["total"] == 0
         assert [
             row["object_name"]
             for row in pilot.get("object-catalog?search=pilot.review_&limit=1&offset=3")["items"]

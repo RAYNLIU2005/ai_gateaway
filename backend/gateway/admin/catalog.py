@@ -46,15 +46,15 @@ def objects(
     limit: Limit = 25,
     offset: Offset = 0,
     search: Annotated[str, Query(max_length=127, pattern=r"^[^\x00]*$")] = "",
+    schema_name: Annotated[str, Query(alias="schema", max_length=63, pattern=r"^[^\x00]*$")] = "",
 ):
     require(admin, *RECORD_READ_ROLES)
-    term = search.strip()
-    where = (
-        sql.SQL("WHERE strpos(lower(schema || '.' || object_name), lower(%s)) > 0")
-        if term
-        else sql.SQL("")
-    )
-    params = (term,) if term else ()
+    term, schema_filter = search.strip(), schema_name.strip()
+    where = sql.SQL("""
+        WHERE (%s = '' OR schema = %s)
+          AND (%s = '' OR strpos(lower(schema || '.' || object_name), lower(%s)) > 0)
+        """)
+    params = (schema_filter, schema_filter, term, term)
     with services(request).management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         sync = found(

@@ -111,7 +111,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `GET /api/admin/sql-requests` · `GET /api/admin/sql-requests/{id}` | 分页查询 SQL 请求及脱敏详情。 |
 | `GET /api/admin/sql-requests/{id}/sql`（MVP 不开放） | 仅在将来批准存储原文时考虑启用。 |
 | `GET /api/admin/audit-events` · `GET /api/admin/audit-events/{id}` | 分页查询审计摘要（支持按请求 ID 过滤）与事件详情。 |
-| `GET /api/admin/object-catalog` · `GET /api/admin/objects` | 前者根据目录排除规则分页返回发现与登记对象的并集、同步状态及每项 `direct_grant_state`（`registered`、`review_required`、`unsupported`）；`search` 为最多 127 字符的 `schema.对象名` 不区分大小写字面子串搜索。后者仍只返回登记对象，供审批申请选择。四个后台角色均可读取。 |
+| `GET /api/admin/object-catalog` · `GET /api/admin/objects` | 前者根据目录排除规则分页返回发现与登记对象的并集、同步状态及每项 `direct_grant_state`（`registered`、`review_required`、`unsupported`）；`schema` 为区分大小写的精确名称筛选，可与 `search` 组合；`search` 为最多 127 字符的 `schema.对象名` 不区分大小写字面子串搜索。后者仍只返回登记对象，供审批申请选择。四个后台角色均可读取。 |
 | `GET /api/admin/object-catalog/settings` · `PATCH /api/admin/object-catalog/settings` | 仅 `owner` 可读取或整体保存 `excluded_schemas`、`excluded_prefixes` 两组规则。PATCH 沿用管理端 CSRF 校验，发生变更时记录 `catalog.settings_updated`。 |
 | `GET /api/admin/object-catalog/grants` | 四个后台角色均可通过 `schema` + `object_name` 分页查询对象授权；可按 `subject_type` 筛选，默认只返回有效网关授权，`include_inactive=true` 同时返回未生效和撤销记录。返回 `subject_name`，群和个人名称来自同一主体目录；授权范围仍按应用与租户隔离。对象不存在于目录时返回 404。 |
 | `GET /api/admin/permissions` · `GET /api/admin/permission-changes` · `GET /api/admin/permission-changes/{id}` | 查看对象授权、变更历史摘要及变更详情。 |
