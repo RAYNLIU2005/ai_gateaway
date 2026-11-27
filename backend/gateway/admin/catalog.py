@@ -12,14 +12,12 @@ router = APIRouter(prefix="/object-catalog")
 GRANTS_QUERY = sql.SQL("""
 WITH grants AS (
     SELECT g.id, g.subject_type, g.subject_id, g.app_id, g.tenant_key, g.schema, g.object_name,
-           g.approval_id, g.created_at, g.revoked_at, c.name AS group_name,
+           g.approval_id, g.created_at, g.revoked_at, c.name AS subject_name,
            CASE WHEN g.revoked_at IS NOT NULL THEN 'revoked'
                 WHEN NOT %s THEN 'object_unregistered'
-                WHEN g.subject_type = 'group' AND c.enabled IS DISTINCT FROM TRUE THEN 'group_disabled'
                 ELSE 'effective' END AS status
     FROM object_grants AS g
-    LEFT JOIN chat_groups AS c ON g.subject_type = 'group' AND c.app_id = g.app_id
-        AND c.tenant_key = g.tenant_key AND c.chat_id = g.subject_id
+    JOIN feishu_subjects AS c USING (subject_type, subject_id)
     WHERE g.schema = %s AND g.object_name = %s
       AND g.subject_type = coalesce(%s, g.subject_type)
 ), filtered AS (

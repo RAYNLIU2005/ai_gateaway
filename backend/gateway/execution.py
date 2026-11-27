@@ -34,7 +34,7 @@ from .sql_policy import SqlPolicyError, prepare_sql
 
 router = APIRouter(tags=["agent execution"])
 EXECUTION_PATH = "/api/sql-executions"
-POLICY_VERSION = "postgres17-mvp-3"
+POLICY_VERSION = "postgres17-mvp-4"
 agent_bearer = HTTPBearer(auto_error=False, scheme_name="AgentExecutionToken")
 TOKEN = re.compile(r"(?i:Bearer) (qgw_[A-Za-z0-9_-]{43})\Z")
 log = logging.getLogger("gateway.execution")
@@ -130,14 +130,6 @@ def write_admission(
 
 def resolve_grants(conn: Conn, ctx: FeishuContext, refs: frozenset[tuple[str, str]]) -> list[str]:
     subject_type, subject_id = ctx.subject()
-    if (
-        subject_type == "group"
-        and not conn.execute(
-            "SELECT 1 FROM chat_groups WHERE app_id=%s AND tenant_key=%s AND chat_id=%s AND enabled",
-            (ctx.app_id, ctx.tenant_key, ctx.chat_id),
-        ).fetchone()
-    ):
-        raise ApiError(403, "group_disabled", "This chat is not configured for SQL execution")
     ids: list[str] = []
     for schema, name in sorted(refs):
         row = conn.execute(

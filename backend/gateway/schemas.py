@@ -8,7 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 Role = Literal["owner", "operator", "approver", "auditor"]
 SubjectType = Literal["group", "person"]
 ChatType = Literal["group", "p2p"]
-Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")]
+IDENTIFIER_PATTERN = r"^[A-Za-z0-9_.:-]{1,128}$"
+Identifier = Annotated[str, StringConstraints(pattern=IDENTIFIER_PATTERN)]
 RecordId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
@@ -82,26 +83,20 @@ class IssuedToken(Token):
     token: str
 
 
-class GroupCreate(Input):
-    app_id: Identifier
-    tenant_key: Identifier
-    chat_id: Identifier
+class FeishuSubjectCreate(Input):
+    subject_type: SubjectType
+    subject_id: Identifier
     name: Name
-    enabled: bool = False
 
 
-class GroupPatch(Input):
-    name: Name | None = None
-    enabled: bool | None = None
+class FeishuSubjectPatch(Input):
+    name: Name
 
 
-class Group(Output):
-    id: str
-    app_id: str
-    tenant_key: str
-    chat_id: str
+class FeishuSubject(Output):
+    subject_type: SubjectType
+    subject_id: str
     name: str
-    enabled: bool
 
 
 class ObjectRef(Input):
@@ -180,8 +175,8 @@ class Grant(Output):
 
 
 class CatalogGrant(Grant):
-    group_name: str | None
-    status: Literal["effective", "group_disabled", "revoked", "object_unregistered"]
+    subject_name: str
+    status: Literal["effective", "revoked", "object_unregistered"]
 
 
 class SqlSummary(Output):
