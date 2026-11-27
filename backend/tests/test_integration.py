@@ -1,0 +1,439 @@
+"""Department-pilot acceptance over isolated PostgreSQL 17 and TLS OpenLDAP."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from typing import Any
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.errors import InsufficientPrivilege
+
+from gateway.config import Settings
+from gateway.main import create_app
+
+ORIGIN = "http://127.0.0.1:5173"
+
+
+@dataclass(frozen=True, repr=False)
+class Environment:
+    settings: Settings
+    migration_dsn: str
+    business_owner_dsn: str
+    owner_username: str
+    owner_password: str
+    approver_username: str
+    approver_password: str
+
+
+@pytest.fixture(scope="module")
+def env() -> Environment:
+    if not os.environ.get("GATEWAY_TEST_MANAGEMENT_DSN"):
+        pytest.skip("use python3 scripts/test-services.py to provision real test services")
+
+    def setting(name: str) -> str:
+        return os.environ[f"GATEWAY_TEST_{name}"]
+
+    for key, database, role in (
+        ("MANAGEMENT_DSN", "gw_management", "gw_management_app"),
+        ("MIGRATION_DSN", "gw_management", "gw_migrator"),
+        ("EXECUTION_DSN", "gw_business", "gw_reader"),
+        ("BUSINESS_OWNER_DSN", "gw_business", "gw_business_owner"),
+    ):
+        dsn = conninfo_to_dict(setting(key))
+        assert (dsn["host"], dsn["dbname"], dsn["user"]) == ("127.0.0.1", database, role)
+
+    settings = Settings(
+        management_dsn=setting("MANAGEMENT_DSN"),
+        execution_dsn=setting("EXECUTION_DSN"),
+        admin_origin=ORIGIN,
+        secure_cookie=False,
+        ldap_uri=setting("LDAP_URI"),
+        ldap_ca_file=setting("LDAP_CA_FILE"),
+        ldap_base_dn=setting("LDAP_BASE_DN"),
+        ldap_bind_dn=setting("LDAP_BIND_DN"),
+        ldap_bind_password=setting("LDAP_BIND_PASSWORD"),
+        max_rows=2,
+        max_result_bytes=1024,
+        execution_timeout_ms=1700,
+    )
+    output = Environment(
+        settings,
+        setting("MIGRATION_DSN"),
+        setting("BUSINESS_OWNER_DSN"),
+        setting("LDAP_OWNER_USERNAME"),
+        setting("LDAP_OWNER_PASSWORD"),
+        setting("LDAP_APPROVER_USERNAME"),
+        setting("LDAP_APPROVER_PASSWORD"),
+    )
+    # Do not pass unrelated local credentials or configuration into the child process.
+    setup_env = {
+        "GATEWAY_MANAGEMENT_DSN": settings.management_dsn,
+        "GATEWAY_MANAGEMENT_MIGRATION_DSN": output.migration_dsn,
+        "GATEWAY_EXECUTION_DSN": settings.execution_dsn,
+        "GATEWAY_ADMIN_ORIGIN": settings.admin_origin,
+        "GATEWAY_SECURE_COOKIE": "false",
+        "GATEWAY_LDAP_URI": settings.ldap_uri,
+        "GATEWAY_LDAP_CA_FILE": settings.ldap_ca_file or "",
+        "GATEWAY_LDAP_BASE_DN": settings.ldap_base_dn,
+        "GATEWAY_LDAP_BIND_DN": settings.ldap_bind_dn,
+        "GATEWAY_LDAP_BIND_PASSWORD": settings.ldap_bind_password,
+    }
+    for args in (
+        ("migrate",),
+        ("migrate",),
+        ("bootstrap-owner", output.owner_username),
+        ("register-object", "pilot", "orders", "table"),
+        ("register-object", "pilot", "order_summary", "view"),
+    ):
+        result = subprocess.run([sys.executable, "-m", "gateway.cli", *args], env=setup_env)
+        if result.returncode != 0:
+            pytest.fail(f"test setup command {args[0]} failed ({result.returncode})", pytrace=False)
+    return output
+
+
+@pytest.mark.integration
+def test_postgres_roles_cannot_cross_boundary(env: Environment) -> None:
+    reader_into_management = make_conninfo(env.settings.execution_dsn, dbname="gw_management")
+    management_into_business = make_conninfo(env.settings.management_dsn, dbname="gw_business")
+    for dsn in (reader_into_management, management_into_business):
+        with pytest.raises(psycopg.OperationalError):
+            psycopg.connect(dsn)
+    with psycopg.connect(env.settings.execution_dsn, autocommit=True) as reader:
+        assert reader.execute("SELECT id FROM pilot.orders LIMIT 1").fetchone() is not None
+        with pytest.raises(InsufficientPrivilege):
+            reader.execute("UPDATE pilot.orders SET label = 'not permitted'")
+        with pytest.raises(InsufficientPrivilege):
+            reader.execute("CREATE TEMP TABLE not_allowed (id int)")
+    with psycopg.connect(env.settings.management_dsn, autocommit=True) as management:
+        with pytest.raises(InsufficientPrivilege):
+            management.execute("DELETE FROM gateway.audit_events")
+        with pytest.raises(InsufficientPrivilege):
+            management.execute(
+                "INSERT INTO gateway.approved_objects VALUES ('bad', 'name', 'table')"
+            )
+
+
+class Pilot:
+    def __init__(self, client: TestClient, env: Environment) -> None:
+        self.cli = client
+        self.env = env
+        self.cookie = "admin_session"
+        self.owner_csrf: str = ""
+        self.approver_csrf: str = ""
+        self.owner_cookie: str = ""
+        self.approver_cookie: str = ""
+        self.agent_token: str = ""
+
+    @contextmanager
+    def as_role(self, who: str) -> Iterator[dict[str, str]]:
+        token, csrf = (
+            (self.owner_cookie, self.owner_csrf)
+            if who == "owner"
+            else (self.approver_cookie, self.approver_csrf)
+        )
+        yield {"Origin": ORIGIN, "Cookie": f"{self.cookie}={token}", "X-CSRF-Token": csrf}
+
+    def login(self, username: str, password: str) -> tuple[dict[str, Any], str]:
+        # Independent browsers: a new login in the same browser rotates its session.
+        self.cli.cookies.clear()
+        resp = self.cli.post(
+            "/api/admin/auth/login",
+            headers={"Origin": ORIGIN},
+            json={"username": username, "password": password},
+        )
+        assert resp.status_code == 200, resp.text
+        assert "httponly" in resp.headers["set-cookie"].lower()
+        cookie = resp.cookies.get(self.cookie)
+        assert cookie is not None
+        return resp.json(), cookie
+
+    def post(self, path: str, payload: dict[str, Any], who: str = "owner", status: int = 201):
+        with self.as_role(who) as headers:
+            resp = self.cli.post(f"/api/admin/{path}", headers=headers, json=payload)
+        assert resp.status_code == status, resp.text
+        return resp
+
+    def delete(self, path: str, who: str = "owner") -> None:
+        with self.as_role(who) as headers:
+            resp = self.cli.delete(f"/api/admin/{path}", headers=headers)
+        assert resp.status_code == 204, resp.text
+
+    def get(self, path: str):
+        with self.as_role("owner") as headers:
+            resp = self.cli.get(f"/api/admin/{path}", headers=headers)
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    def execute(
+        self,
+        sql: str = "SELECT id FROM pilot.orders ORDER BY id",
+        *,
+        context: dict[str, str] | None = None,
+        parameters: list[Any] | None = None,
+        token: str | None = None,
+        expected: int = 200,
+        code: str | None = None,
+    ):
+        auth = self.agent_token if token is None else token
+        payload = {
+            "data_source_id": "department",
+            "sql": sql,
+            "parameters": parameters or [],
+            "feishu_context": {
+                "chat_id": "oc_pilot_group",
+                "sender_open_id": "ou_no_person_grant",
+                "app_id": "cli_pilot",
+                "tenant_key": "tenant_pilot",
+                "chat_type": "group",
+                "message_id": "om_fixture",
+                **(context or {}),
+            },
+        }
+        resp = self.cli.post(
+            "/api/sql-executions", json=payload, headers={"Authorization": f"Bearer {auth}"}
+        )
+        assert resp.status_code == expected, resp.text
+        if code:
+            assert resp.json()["error"]["code"] == code, resp.text
+            assert resp.headers["x-request-id"] == resp.json()["error"]["request_id"]
+        return resp
+
+    def application(self, kind: str, sub: str, objects: list[str]) -> dict[str, Any]:
+        return self.post(
+            "approvals",
+            {
+                "subject_type": kind,
+                "subject_id": sub,
+                "app_id": "cli_pilot",
+                "tenant_key": "tenant_pilot",
+                "reason": "department pilot",
+                "objects": [{"schema": "pilot", "object_name": obj} for obj in objects],
+            },
+        ).json()
+
+
+@pytest.mark.integration
+def test_department_pilot(env: Environment) -> None:
+    with TestClient(create_app(env.settings), base_url="http://127.0.0.1:8000") as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        assert owner["role"] == "owner"
+        assert client.get("/readyz").json() == {"ok": True}
+        assert "post" in client.get("/openapi.json").json()["paths"]["/api/sql-executions"]
+
+        pilot.post(
+            "execution-tokens",
+            {
+                "name": "wrong-field",
+                "app_id": "cli_pilot",
+                "tenant_key": "tenant_pilot",
+                "expires_in_days": "1",
+            },
+            status=422,
+        )
+        resp = client.post(
+            "/api/admin/execution-tokens",
+            headers={"Origin": ORIGIN},
+            json={
+                "name": "agent",
+                "app_id": "cli_pilot",
+                "tenant_key": "tenant_pilot",
+                "expires_in_days": 1,
+            },
+        )
+        assert resp.status_code == 403 and resp.json()["error"]["code"] == "invalid_csrf_token"
+        resp = client.patch(
+            f"/api/admin/administrators/{owner['id']}",
+            headers={
+                "Cookie": f"{pilot.cookie}={pilot.owner_cookie}",
+                "Origin": ORIGIN,
+                "X-CSRF-Token": pilot.owner_csrf,
+            },
+            json={"enabled": False},
+        )
+        assert resp.status_code == 409 and resp.json()["error"]["code"] == "last_owner"
+        approver_record = pilot.post(
+            "administrators", {"username": env.approver_username, "role": "approver"}
+        ).json()
+        approver, pilot.approver_cookie = pilot.login(env.approver_username, env.approver_password)
+        pilot.approver_csrf = approver["csrf_token"]
+        assert approver_record["id"] == approver["id"]
+
+        token = pilot.post(
+            "execution-tokens",
+            {
+                "name": "department-agent",
+                "app_id": "cli_pilot",
+                "tenant_key": "tenant_pilot",
+                "expires_in_days": 1,
+            },
+        ).json()
+        pilot.agent_token = token["token"]
+        token_page = pilot.get("execution-tokens")
+        assert token["id"] == token_page["items"][0]["id"]
+        assert "token" not in token_page["items"][0] and pilot.agent_token not in str(token_page)
+        group = pilot.post(
+            "groups",
+            {
+                "app_id": "cli_pilot",
+                "tenant_key": "tenant_pilot",
+                "chat_id": "oc_pilot_group",
+                "name": "Pilot group",
+            },
+        ).json()
+        assert group["enabled"] is False
+        pilot.execute(token="not a credential", expected=401, code="invalid_execution_token")
+        pilot.execute(context={"tenant_key": "outside"}, expected=403, code="source_scope_mismatch")
+        pilot.execute(expected=403, code="group_disabled")
+
+        pending = pilot.application("group", "oc_pilot_group", ["orders", "order_summary"])
+        assert pending["status"] == "pending"
+        with pilot.as_role("owner") as headers:
+            enabled = client.patch(
+                f"/api/admin/groups/{group['id']}", headers=headers, json={"enabled": True}
+            )
+            assert enabled.status_code == 200
+        pilot.execute(expected=403, code="object_not_granted")
+        pilot.post(
+            f"approvals/{pending['id']}/decisions",
+            {"decision": "approved", "reason": "self"},
+            status=403,
+        )
+        with psycopg.connect(env.business_owner_dsn) as business:
+            count = business.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE usename='gw_reader'"
+            ).fetchone()
+            assert count == (0,), "a denied query should not even open the execution pool"
+
+        decision = {"decision": "approved", "reason": "reviewed pilot tables"}
+        route = f"/api/admin/approvals/{pending['id']}/decisions"
+        with pilot.as_role("approver") as headers, ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = tuple(
+                pool.map(lambda _: client.post(route, headers=headers, json=decision), range(2))
+            )
+        assert sorted(response.status_code for response in outcomes) == [201, 409]
+        assert len(pilot.get("permissions")["items"]) == 2
+        response = pilot.execute(
+            "SELECT id,label FROM pilot.orders WHERE id >= $1 ORDER BY id", parameters=[1]
+        )
+        result = response.json()
+        assert (
+            result["columns"] == ["id", "label"]
+            and result["row_count"] == 2
+            and result["truncated"]
+        )
+        assert [row[0] for row in result["rows"]] == [1, 2]
+        rid = response.headers["x-request-id"]
+        detail = pilot.get(f"sql-requests/{rid}")
+        assert detail["status"] == "succeeded" and len(detail["grant_ids"]) == 1
+        assert "sql" not in detail and "parameters" not in detail
+        assert {
+            event["action"] for event in pilot.get(f"audit-events?request_id={rid}")["items"]
+        } == {"sql.admitted", "sql.succeeded"}
+        pilot.execute("SELECT * FROM pilot.order_summary")
+        pilot.execute(
+            "SELECT o.id FROM pilot.orders o CROSS JOIN pilot.denied d",
+            expected=403,
+            code="object_not_granted",
+        )
+        pilot.execute("SELECT id FROM orders", expected=422, code="unsupported_sql")
+
+        person = {"chat_type": "p2p", "chat_id": "oc_direct", "sender_open_id": "ou_direct"}
+        pilot.execute(context=person, expected=403, code="object_not_granted")
+        req = pilot.application("person", "ou_direct", ["orders"])
+        pilot.post(f"approvals/{req['id']}/decisions", decision, who="approver")
+        pilot.execute(context=person)
+        pilot.execute(
+            context={**person, "chat_type": "group", "chat_id": "oc_unregistered"},
+            expected=403,
+            code="group_disabled",
+        )
+        denied_scope = pilot.application("person", "ou_declined", ["orders"])
+        pilot.post(
+            f"approvals/{denied_scope['id']}/decisions",
+            {"decision": "rejected", "reason": "not needed"},
+            who="approver",
+        )
+        pilot.execute(
+            context={**person, "sender_open_id": "ou_declined"},
+            expected=403,
+            code="object_not_granted",
+        )
+        personal_grant = next(
+            row for row in pilot.get("permissions")["items"] if row["subject_type"] == "person"
+        )
+        pilot.delete(f"object-grants/{personal_grant['id']}")
+        pilot.execute(context=person, expected=403, code="object_not_granted")
+
+        with psycopg.connect(env.migration_dsn, autocommit=True) as management:
+            management.execute("ALTER TABLE gateway.audit_events RENAME TO audit_unavailable")
+            try:
+                pilot.execute(expected=503, code="audit_unavailable")
+            finally:
+                management.execute("ALTER TABLE gateway.audit_unavailable RENAME TO audit_events")
+        with psycopg.connect(env.migration_dsn, autocommit=True) as management:
+            management.execute(
+                "ALTER TABLE gateway.audit_events ADD CONSTRAINT test_completion_unavailable "
+                "CHECK (action <> 'sql.succeeded') NOT VALID"
+            )
+            try:
+                response = pilot.execute(expected=503, code="execution_outcome_pending")
+                pending_id = response.headers["x-request-id"]
+                assert "rows" not in response.json()
+                assert pilot.get(f"sql-requests/{pending_id}")["status"] == "executing"
+                assert [
+                    row["action"]
+                    for row in pilot.get(f"audit-events?request_id={pending_id}")["items"]
+                ] == ["sql.admitted"]
+            finally:
+                management.execute(
+                    "ALTER TABLE gateway.audit_events DROP CONSTRAINT test_completion_unavailable"
+                )
+
+        # Real row payload and lock behavior verify byte limits and cancellation clean-up.
+        with psycopg.connect(env.business_owner_dsn, autocommit=True) as business:
+            business.execute("UPDATE pilot.orders SET label=repeat('x', 3000) WHERE id=1")
+            response = pilot.execute("SELECT label FROM pilot.orders WHERE id=1")
+            assert response.json()["rows"] == [] and response.json()["truncated"]
+            assert len(response.content) <= env.settings.max_result_bytes
+        with psycopg.connect(env.business_owner_dsn) as blocker:
+            blocker.execute("LOCK TABLE pilot.orders IN ACCESS EXCLUSIVE MODE")
+            pilot.execute(expected=504, code="execution_timed_out")
+        pilot.execute()
+
+        with pilot.as_role("owner") as headers:
+            resp = client.patch(
+                f"/api/admin/administrators/{approver['id']}",
+                headers=headers,
+                json={"enabled": False},
+            )
+        assert resp.status_code == 200
+        with pilot.as_role("approver") as headers:
+            assert client.get("/api/admin/auth/me", headers=headers).status_code == 401
+        pilot.delete(f"execution-tokens/{token['id']}")
+        pilot.execute(expected=401, code="invalid_execution_token")
+
+
+@pytest.mark.integration
+def test_invalid_ldap_certificate_fails_closed(env: Environment) -> None:
+    with TestClient(
+        create_app(replace(env.settings, ldap_ca_file=None)), base_url="http://127.0.0.1:8000"
+    ) as client:
+        response = client.post(
+            "/api/admin/auth/login",
+            headers={"Origin": ORIGIN},
+            json={"username": env.owner_username, "password": env.owner_password},
+        )
+        assert response.status_code == 503, response.text
+        assert response.json()["error"]["code"] == "directory_unavailable"
+        assert not response.cookies

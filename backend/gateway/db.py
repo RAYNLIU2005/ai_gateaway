@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+import psycopg
+from psycopg import sql
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool, ConnectionPool
+
+from .config import Settings
+
+if TYPE_CHECKING:
+    from .identity import Directory
+
+ManagementPool = ConnectionPool[psycopg.Connection[dict[str, Any]]]
+ExecutionPool = AsyncConnectionPool[psycopg.AsyncConnection[tuple[Any, ...]]]
+
+
+@dataclass(slots=True)
+class Services:
+    settings: Settings
+    directory: Directory
+    management: ManagementPool
+    execution: ExecutionPool
+    execution_slots: asyncio.Semaphore
+
+
+MANAGEMENT_OPTIONS = "-c search_path=pg_catalog,gateway -c statement_timeout=4000"
+
+
+def management_pool(settings: Settings) -> ManagementPool:
+    pool = ConnectionPool(
+        settings.management_dsn,
+        kwargs={"row_factory": dict_row, "options": MANAGEMENT_OPTIONS, "connect_timeout": 3},
+        name="gateway-management",
+        min_size=1,
+        max_size=settings.management_pool_size,
+        max_waiting=24,
+        timeout=2,
+        open=False,
+    )
+    return cast(ManagementPool, pool)
+
+
+def execution_pool(settings: Settings) -> ExecutionPool:
+    pool = AsyncConnectionPool(
+        settings.execution_dsn,
+        kwargs={
+            "options": (
+                "-c search_path=pg_catalog -c default_transaction_read_only=on "
+                "-c standard_conforming_strings=on -c client_encoding=UTF8 "
+                f"-c statement_timeout={settings.execution_timeout_ms} "
+                f"-c lock_timeout={settings.execution_timeout_ms}"
+            ),
+            "connect_timeout": 3,
+        },
+        name="gateway-business",
+        min_size=0,
+        max_size=settings.execution_concurrency,
+        max_waiting=settings.execution_concurrency,
+        timeout=2,
+        open=False,
+    )
+    return pool
+
+
+def migrate(dsn: str, *, expected_database: str, app_role: str) -> None:
+    """Only called by the explicit migration command, using separate owner credentials."""
+    with psycopg.connect(dsn, connect_timeout=3) as conn:
+        identity = conn.execute("SELECT current_database(), current_user").fetchone()
+        if identity is None or identity[0] != expected_database or identity[1] == app_role:
+            raise ValueError("Migration must use the configured management database and owner role")
+        conn.execute("SELECT pg_advisory_xact_lock(740617091)")
+        conn.execute("CREATE SCHEMA IF NOT EXISTS gateway")
+        conn.execute("SET LOCAL search_path TO gateway, pg_catalog")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS gateway.schema_migrations (
+              version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now()
+            )
+        """)
+        directory = Path(__file__).resolve().parents[1] / "migrations"
+        for path in sorted(directory.glob("[0-9]*.sql")):
+            already = conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = %s", (path.stem,)
+            ).fetchone()
+            if not already:
+                conn.execute(path.read_text(encoding="utf-8"))
+                conn.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (path.stem,))
+        role = sql.Identifier(app_role)
+        conn.execute(sql.SQL("REVOKE ALL ON SCHEMA gateway FROM PUBLIC"))
+        conn.execute(sql.SQL("GRANT USAGE ON SCHEMA gateway TO {}").format(role))
+        conn.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA gateway TO {}").format(role))
+        conn.execute(
+            sql.SQL("""
+                GRANT INSERT, UPDATE ON administrators, execution_tokens, chat_groups,
+                  approvals, object_grants, sql_requests TO {}
+            """).format(role)
+        )
+        conn.execute(
+            sql.SQL(
+                "GRANT INSERT, UPDATE, DELETE ON admin_sessions, login_rate_limits TO {}"
+            ).format(role)
+        )
+        conn.execute(sql.SQL("GRANT INSERT ON audit_events TO {}").format(role))
+        conn.execute(
+            sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA gateway TO {}").format(role)
+        )

@@ -1,0 +1,373 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import logging
+import math
+import re
+import time
+from collections.abc import Awaitable
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from datetime import time as sql_time
+from decimal import Decimal
+from typing import Any, cast
+from uuid import UUID, uuid4
+
+import psycopg
+from fastapi import APIRouter, Request
+from pglast import fingerprint
+from psycopg import AsyncRawServerCursor, Connection
+from psycopg.errors import QueryCanceled
+from psycopg.types.json import Jsonb
+from psycopg_pool import PoolTimeout, TooManyRequests
+from starlette.concurrency import run_in_threadpool
+
+from .audit import record
+from .db import Services
+from .errors import ApiError
+from .schemas import ExecutionCreate, ExecutionResult, FeishuContext
+from .sql_policy import SqlPolicyError, inspect_sql
+
+router = APIRouter(tags=["agent execution"])
+EXECUTION_PATH = "/api/sql-executions"
+POLICY_VERSION = "postgres17-mvp-1"
+TOKEN = re.compile(r"(?i:Bearer) (qgw_[A-Za-z0-9_-]{43})\Z")
+log = logging.getLogger("gateway.execution")
+Conn = Connection[dict[str, Any]]
+
+
+@dataclass(slots=True)
+class Admission:
+    token_id: str
+
+    @property
+    def actor(self) -> str:
+        return f"agent:{self.token_id}"
+
+
+def audit_denial(sv: Services, request_id: str, code: str) -> None:
+    with sv.management.connection() as conn:
+        conn.execute(
+            "INSERT INTO sql_requests (request_id,status,error_code,finished_at) "
+            "VALUES (%s,'denied',%s,now())",
+            (request_id, code),
+        )
+        record(
+            conn,
+            request_id=request_id,
+            actor="unknown",
+            action="sql.denied",
+            resource=request_id,
+            details={"reason": code},
+        )
+
+
+def write_admission(
+    conn: Conn,
+    rid: str,
+    token: dict[str, Any] | None,
+    ctx: FeishuContext | None,
+    source: str | None,
+    shape: str | None,
+    grants: list[str],
+    error: ApiError | None,
+) -> None:
+    token_id = token["id"] if token else None
+    conn.execute(
+        """
+        INSERT INTO sql_requests (request_id, agent_name, token_id, app_id, tenant_key, chat_type,
+                                  chat_id, sender_open_id, message_id, source_id, sql_fingerprint,
+                                  policy_version, grant_ids, status, error_code, finished_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                CASE WHEN %s::boolean THEN now() ELSE NULL END)
+        """,
+        (
+            rid,
+            token["name"] if token else None,
+            token_id,
+            ctx.app_id if ctx else None,
+            ctx.tenant_key if ctx else None,
+            ctx.chat_type if ctx else None,
+            ctx.chat_id if ctx else None,
+            ctx.sender_open_id if ctx else None,
+            ctx.message_id if ctx else None,
+            source,
+            shape,
+            POLICY_VERSION,
+            Jsonb(grants),
+            "denied" if error else "executing",
+            error.code if error else None,
+            error is not None,
+        ),
+    )
+    details: dict[str, Any] = {"policy_version": POLICY_VERSION}
+    if error:
+        details["reason"] = error.code
+    if ctx is not None:
+        subject_type, subject_id = ctx.subject()
+        details.update({"subject_type": subject_type, "subject_id": subject_id})
+    if grants:
+        details["grant_ids"] = grants
+    record(
+        conn,
+        request_id=rid,
+        actor=f"agent:{token_id}" if token_id else "unknown",
+        action="sql.denied" if error else "sql.admitted",
+        resource=rid,
+        details=details,
+    )
+
+
+def resolve_grants(conn: Conn, ctx: FeishuContext, refs: frozenset[tuple[str, str]]) -> list[str]:
+    subject_type, subject_id = ctx.subject()
+    if (
+        subject_type == "group"
+        and not conn.execute(
+            "SELECT 1 FROM chat_groups WHERE app_id=%s AND tenant_key=%s AND chat_id=%s AND enabled",
+            (ctx.app_id, ctx.tenant_key, ctx.chat_id),
+        ).fetchone()
+    ):
+        raise ApiError(403, "group_disabled", "This chat is not configured for SQL execution")
+    ids: list[str] = []
+    for schema, name in sorted(refs):
+        row = conn.execute(
+            """
+            SELECT g.id FROM object_grants g
+            JOIN approved_objects o ON o.schema=g.schema AND o.object_name=g.object_name
+            WHERE g.subject_type=%s AND g.app_id=%s AND g.tenant_key=%s AND g.subject_id=%s
+              AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
+            """,
+            (subject_type, ctx.app_id, ctx.tenant_key, subject_id, schema, name),
+        ).fetchone()
+        if row is None:
+            raise ApiError(
+                403, "object_not_granted", "At least one referenced object is not authorized"
+            )
+        ids.append(row["id"])
+    return ids
+
+
+def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCreate) -> Admission:
+    token: dict[str, Any] | None = None
+    trusted_context: FeishuContext | None = None
+    shape: str | None = None
+    source: str | None = None
+    grants: list[str] = []
+    error: ApiError | None = None
+    with sv.management.connection() as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        match = TOKEN.fullmatch(authorization[0]) if len(authorization) == 1 else None
+        if match:
+            digest = hashlib.sha256(match[1].encode("ascii")).hexdigest()
+            token = conn.execute(
+                "SELECT id,name,app_id,tenant_key FROM execution_tokens "
+                "WHERE token_hash=%s AND revoked_at IS NULL AND expires_at > now()",
+                (digest,),
+            ).fetchone()
+        try:
+            if token is None:
+                raise ApiError(
+                    401, "invalid_execution_token", "A valid execution token is required"
+                )
+            ctx = payload.feishu_context
+            if (ctx.app_id, ctx.tenant_key) != (token["app_id"], token["tenant_key"]):
+                raise ApiError(403, "source_scope_mismatch", "Source is outside the token scope")
+            trusted_context = ctx
+            if payload.data_source_id != sv.settings.source_id:
+                raise ApiError(403, "data_source_not_allowed", "Data source is not available")
+            source = sv.settings.source_id
+            try:
+                refs = inspect_sql(payload.sql, len(payload.parameters))
+                if len(refs) > 64:
+                    raise SqlPolicyError("Too many referenced objects")
+                shape = fingerprint(payload.sql)
+            except (SqlPolicyError, ValueError, UnicodeError, RecursionError):
+                raise ApiError(
+                    422, "unsupported_sql", "SQL is outside the supported read-only subset"
+                ) from None
+            grants = resolve_grants(conn, ctx, refs)
+        except ApiError as exc:
+            error = exc
+        write_admission(conn, rid, token, trusted_context, source, shape, grants, error)
+    # The connection context above committed the decision and audit.
+    if error:
+        raise error
+    assert token is not None
+    return Admission(token["id"])
+
+
+def finish(
+    sv: Services,
+    rid: str,
+    admission: Admission,
+    status: str,
+    code: str | None,
+    row_count: int | None,
+    elapsed: int,
+) -> None:
+    with sv.management.connection() as conn:
+        conn.execute(
+            "UPDATE sql_requests SET status=%s,error_code=%s,row_count=%s,elapsed_ms=%s,"
+            "finished_at=now() WHERE request_id=%s AND status='executing'",
+            (status, code, row_count, elapsed, rid),
+        )
+        record(
+            conn,
+            request_id=rid,
+            actor=admission.actor,
+            action=f"sql.{status}",
+            resource=rid,
+            details={"reason": code, "row_count": row_count, "elapsed_ms": elapsed},
+        )
+
+
+def json_cell(value: Any, depth: int = 0) -> Any:
+    if depth > 32:
+        raise ApiError(422, "unsupported_result", "Database value exceeds the serialization depth")
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, (datetime, date, sql_time)):
+        return value.isoformat()
+    if isinstance(value, (Decimal, UUID, timedelta)):
+        return str(value)
+    if isinstance(value, (bytes, memoryview)):
+        return base64.b64encode(value).decode("ascii")
+    if isinstance(value, (tuple, list)):
+        return [json_cell(element, depth + 1) for element in value]
+    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        return {key: json_cell(element, depth + 1) for key, element in value.items()}
+    raise ApiError(422, "unsupported_result", "Database value has an unsupported result type")
+
+
+def json_size(value: Any) -> int:
+    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+
+async def read_business(sv: Services, rid: str, payload: ExecutionCreate) -> ExecutionResult:
+    settings = sv.settings
+    async with asyncio.timeout(settings.execution_timeout_ms / 1000):
+        async with sv.execution.connection() as conn, conn.transaction():
+            if conn.info.server_version // 10000 != 17:
+                raise ApiError(
+                    503, "execution_version_unsupported", "Business database must use PostgreSQL 17"
+                )
+            await conn.execute("SET TRANSACTION READ ONLY")
+            async with AsyncRawServerCursor(conn, f"gw_{uuid4().hex}") as cursor:
+                await cursor.execute(payload.sql, payload.parameters or None)
+                columns = [column.name for column in cursor.description or ()]
+                base = ExecutionResult(
+                    request_id=rid, columns=columns, rows=[], row_count=0, truncated=False
+                )
+                used = json_size(base.model_dump()) + 12  # room for row-count digits and flags
+                if used > settings.max_result_bytes:
+                    raise ApiError(
+                        422, "result_columns_too_large", "Result columns exceed the response limit"
+                    )
+                for _ in range(settings.max_rows + 1):
+                    row = await cursor.fetchone()
+                    if row is None:
+                        break
+                    if len(base.rows) >= settings.max_rows:
+                        base.truncated = True
+                        break
+                    encoded = [json_cell(cell) for cell in row]
+                    used += json_size(encoded) + 1
+                    if used > settings.max_result_bytes:
+                        base.truncated = True
+                        break
+                    base.rows.append(encoded)
+                base.row_count = len(base.rows)
+                return base
+
+
+async def wait_for_disconnect(request: Request) -> None:
+    while not await request.is_disconnected():
+        await asyncio.sleep(0.08)
+
+
+async def with_disconnect(request: Request, work: Awaitable[ExecutionResult]) -> ExecutionResult:
+    worker = asyncio.ensure_future(work)
+    watcher = asyncio.create_task(wait_for_disconnect(request))
+    try:
+        done, _ = await asyncio.wait((worker, watcher), return_when=asyncio.FIRST_COMPLETED)
+        if worker in done:
+            return await worker
+        raise ApiError(499, "request_cancelled", "Request disconnected")
+    finally:
+        watcher.cancel()
+        worker.cancel()
+        await asyncio.gather(watcher, worker, return_exceptions=True)
+
+
+@router.post(EXECUTION_PATH, response_model=ExecutionResult)
+async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult:
+    sv = cast(Services, request.app.state.services)
+    rid: str = request.state.request_id
+    started = time.monotonic()
+    try:
+        admission = await run_in_threadpool(
+            admit, sv, rid, request.headers.getlist("authorization"), payload
+        )
+    except (psycopg.Error, PoolTimeout, TooManyRequests):
+        log.warning("admission audit unavailable request_id=%s", rid)
+        raise ApiError(
+            503, "audit_unavailable", "The request was not sent to the business database"
+        ) from None
+    status = "failed"
+    error: ApiError | None = None
+    result: ExecutionResult | None = None
+    try:
+        if sv.execution_slots.locked():
+            raise ApiError(429, "execution_busy", "Execution capacity reached")
+        async with sv.execution_slots:
+            result = await with_disconnect(request, read_business(sv, rid, payload))
+            status = "succeeded"
+    except ApiError as exc:
+        status = "cancelled" if exc.status == 499 else "failed"
+        error = exc
+    except (TimeoutError, QueryCanceled):
+        status = "timed_out"
+        error = ApiError(504, "execution_timed_out", "The business query timed out")
+    except (psycopg.OperationalError, PoolTimeout, TooManyRequests):
+        error = ApiError(503, "execution_unavailable", "The business database is unavailable")
+    except (psycopg.Error, ValueError, UnicodeError, OverflowError):
+        error = ApiError(422, "query_failed", "The business database could not run this query")
+    except asyncio.CancelledError:
+        with suppress(psycopg.Error, PoolTimeout, TooManyRequests):
+            await run_in_threadpool(
+                finish,
+                sv,
+                rid,
+                admission,
+                "cancelled",
+                "request_cancelled",
+                None,
+                int((time.monotonic() - started) * 1000),
+            )
+        raise
+    try:
+        await run_in_threadpool(
+            finish,
+            sv,
+            rid,
+            admission,
+            status,
+            error.code if error else None,
+            result.row_count if result else None,
+            int((time.monotonic() - started) * 1000),
+        )
+    except (psycopg.Error, PoolTimeout, TooManyRequests):
+        log.error("execution outcome requires reconciliation request_id=%s", rid)
+        raise ApiError(
+            503, "execution_outcome_pending", "Execution outcome requires reconciliation"
+        ) from None
+    if error:
+        raise error
+    assert result is not None
+    return result
