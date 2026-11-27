@@ -9,8 +9,7 @@ import math
 import re
 import time
 from collections.abc import Awaitable
-from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from datetime import time as sql_time
 from decimal import Decimal
@@ -18,7 +17,8 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 import psycopg
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
+from fastapi.security import HTTPBearer
 from pglast import fingerprint
 from psycopg import AsyncRawServerCursor, Connection
 from psycopg.errors import QueryCanceled
@@ -30,11 +30,12 @@ from .audit import record
 from .db import Services
 from .errors import ApiError
 from .schemas import ExecutionCreate, ExecutionResult, FeishuContext
-from .sql_policy import SqlPolicyError, inspect_sql
+from .sql_policy import SqlPolicyError, prepare_sql
 
 router = APIRouter(tags=["agent execution"])
 EXECUTION_PATH = "/api/sql-executions"
-POLICY_VERSION = "postgres17-mvp-1"
+POLICY_VERSION = "postgres17-mvp-2"
+agent_bearer = HTTPBearer(auto_error=False, scheme_name="AgentExecutionToken")
 TOKEN = re.compile(r"(?i:Bearer) (qgw_[A-Za-z0-9_-]{43})\Z")
 log = logging.getLogger("gateway.execution")
 Conn = Connection[dict[str, Any]]
@@ -43,6 +44,7 @@ Conn = Connection[dict[str, Any]]
 @dataclass(slots=True)
 class Admission:
     token_id: str
+    statement: str = field(repr=False)
 
     @property
     def actor(self) -> str:
@@ -158,6 +160,7 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
     source: str | None = None
     grants: list[str] = []
     error: ApiError | None = None
+    statement: str | None = None
     with sv.management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         match = TOKEN.fullmatch(authorization[0]) if len(authorization) == 1 else None
@@ -181,23 +184,24 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
                 raise ApiError(403, "data_source_not_allowed", "Data source is not available")
             source = sv.settings.source_id
             try:
-                refs = inspect_sql(payload.sql, len(payload.parameters))
-                if len(refs) > 64:
+                prepared = prepare_sql(payload.sql, len(payload.parameters))
+                if len(prepared.references) > 64:
                     raise SqlPolicyError("Too many referenced objects")
                 shape = fingerprint(payload.sql)
+                statement = prepared.statement
             except (SqlPolicyError, ValueError, UnicodeError, RecursionError):
                 raise ApiError(
                     422, "unsupported_sql", "SQL is outside the supported read-only subset"
                 ) from None
-            grants = resolve_grants(conn, ctx, refs)
+            grants = resolve_grants(conn, ctx, prepared.references)
         except ApiError as exc:
             error = exc
         write_admission(conn, rid, token, trusted_context, source, shape, grants, error)
     # The connection context above committed the decision and audit.
     if error:
         raise error
-    assert token is not None
-    return Admission(token["id"])
+    assert token is not None and statement is not None
+    return Admission(token["id"], statement)
 
 
 def finish(
@@ -249,7 +253,9 @@ def json_size(value: Any) -> int:
     return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
 
-async def read_business(sv: Services, rid: str, payload: ExecutionCreate) -> ExecutionResult:
+async def read_business(
+    sv: Services, rid: str, admission: Admission, payload: ExecutionCreate
+) -> ExecutionResult:
     settings = sv.settings
     async with asyncio.timeout(settings.execution_timeout_ms / 1000):
         async with sv.execution.connection() as conn, conn.transaction():
@@ -259,7 +265,7 @@ async def read_business(sv: Services, rid: str, payload: ExecutionCreate) -> Exe
                 )
             await conn.execute("SET TRANSACTION READ ONLY")
             async with AsyncRawServerCursor(conn, f"gw_{uuid4().hex}") as cursor:
-                await cursor.execute(payload.sql, payload.parameters or None)
+                await cursor.execute(admission.statement, payload.parameters or None)
                 columns = [column.name for column in cursor.description or ()]
                 base = ExecutionResult(
                     request_id=rid, columns=columns, rows=[], row_count=0, truncated=False
@@ -305,7 +311,8 @@ async def with_disconnect(request: Request, work: Awaitable[ExecutionResult]) ->
         await asyncio.gather(watcher, worker, return_exceptions=True)
 
 
-@router.post(EXECUTION_PATH, response_model=ExecutionResult)
+# Document the scheme in OpenAPI; admission checks raw headers and audits failures.
+@router.post(EXECUTION_PATH, response_model=ExecutionResult, dependencies=[Depends(agent_bearer)])
 async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult:
     sv = cast(Services, request.app.state.services)
     rid: str = request.state.request_id
@@ -326,7 +333,7 @@ async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult
         if sv.execution_slots.locked():
             raise ApiError(429, "execution_busy", "Execution capacity reached")
         async with sv.execution_slots:
-            result = await with_disconnect(request, read_business(sv, rid, payload))
+            result = await with_disconnect(request, read_business(sv, rid, admission, payload))
             status = "succeeded"
     except ApiError as exc:
         status = "cancelled" if exc.status == 499 else "failed"
@@ -339,17 +346,22 @@ async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult
     except (psycopg.Error, ValueError, UnicodeError, OverflowError):
         error = ApiError(422, "query_failed", "The business database could not run this query")
     except asyncio.CancelledError:
-        with suppress(psycopg.Error, PoolTimeout, TooManyRequests):
-            await run_in_threadpool(
-                finish,
-                sv,
-                rid,
-                admission,
-                "cancelled",
-                "request_cancelled",
-                None,
-                int((time.monotonic() - started) * 1000),
+        try:
+            await asyncio.wait_for(
+                run_in_threadpool(
+                    finish,
+                    sv,
+                    rid,
+                    admission,
+                    "cancelled",
+                    "request_cancelled",
+                    None,
+                    int((time.monotonic() - started) * 1000),
+                ),
+                timeout=6,
             )
+        except (asyncio.CancelledError, TimeoutError, psycopg.Error, PoolTimeout, TooManyRequests):
+            log.error("cancelled execution outcome requires reconciliation request_id=%s", rid)
         raise
     try:
         await run_in_threadpool(

@@ -2,14 +2,17 @@
 
 The executor must bind parameters out of band and parse the same SQL under the
 same lexer settings (UTF-8, standard_conforming_strings=on), with search_path
-fixed to pg_catalog. This is not PostgreSQL name/type resolution: only directly
-named relations are returned. Approved objects and the execution database must
-be trusted, including relation kind, view dependencies, inheritance/partitions,
-column types, and any implicit behavior from casts, operators or extensions.
+fixed to pg_catalog. Direct relation scans are restricted to ONLY the named
+relation. This is not PostgreSQL name/type resolution: approved objects and the
+execution database must still be trusted, including view dependencies, column
+types, and implicit behavior from casts, operators or extensions.
 """
+
+from dataclasses import dataclass, field
 
 from pglast import ast, enums, get_postgresql_version, parse_sql
 from pglast.parser import ParseError
+from pglast.stream import RawStream
 
 
 class SqlPolicyError(ValueError):
@@ -178,6 +181,7 @@ class _Inspector:
         self.parameter_count = parameter_count
         self.parameters: set[int] = set()
         self.relations: set[tuple[str, str]] = set()
+        self.range_vars: list[ast.RangeVar] = []
 
     def _cte_scope(self, with_clause: ast.WithClause, visible: frozenset[str]) -> frozenset[str]:
         _check_fields(with_clause)
@@ -228,6 +232,7 @@ class _Inspector:
                     raise SqlPolicyError("System schemas are not permitted")
                 else:
                     self.relations.add((schema, value.relname))
+                    self.range_vars.append(value)
             case ast.RangeSubselect():
                 if type(value.subquery) is not ast.SelectStmt:
                     raise SqlPolicyError("Only SELECT subqueries are permitted")
@@ -254,17 +259,17 @@ class _Inspector:
                 if len(names) != 2 or names[0] != "pg_catalog" or names[1] not in _CAST_TYPES:
                     raise SqlPolicyError("Unsupported SQL cast type")
 
-        for field in _FIELDS[type(value)]:
-            if field != "withClause":  # Traversed separately in declaration order above.
+        for field_name in _FIELDS[type(value)]:
+            if field_name != "withClause":  # Traversed separately in declaration order above.
                 self.walk(
-                    getattr(value, field),
+                    getattr(value, field_name),
                     visible,
-                    projection=type(value) is ast.ResTarget and field == "val",
+                    projection=type(value) is ast.ResTarget and field_name == "val",
                 )
 
 
-def inspect_sql(sql: str, parameter_count: int) -> frozenset[tuple[str, str]]:
-    """Return all direct table/view references in one supported read-only SELECT.
+def _parse(sql: str, parameter_count: int) -> tuple[ast.SelectStmt, _Inspector]:
+    """Validate all direct table/view references in one supported read-only SELECT.
 
     Every supplied parameter slot must appear at least once; slots may be
     repeated and appear in any order. Rejection messages omit SQL and values.
@@ -290,4 +295,31 @@ def inspect_sql(sql: str, parameter_count: int) -> frozenset[tuple[str, str]]:
         raise SqlPolicyError("SQL parameter references do not match the supplied count")
     if not inspector.relations:
         raise SqlPolicyError("At least one schema-qualified table or view is required")
+    return statements[0].stmt, inspector
+
+
+def inspect_sql(sql: str, parameter_count: int) -> frozenset[tuple[str, str]]:
+    """Return all direct table/view references in one supported read-only SELECT."""
+    _, inspector = _parse(sql, parameter_count)
     return frozenset(inspector.relations)
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedQuery:
+    references: frozenset[tuple[str, str]]
+    statement: str = field(repr=False)
+
+
+def prepare_sql(sql: str, parameter_count: int) -> PreparedQuery:
+    """Disable inherited scans and execute only a round-trip-equivalent query."""
+    query, inspector = _parse(sql, parameter_count)
+    for relation in inspector.range_vars:
+        relation.inh = False
+    try:
+        statement = RawStream()(query)
+        rendered = parse_sql(statement)
+        if len(rendered) != 1 or rendered[0].stmt != query:
+            raise SqlPolicyError("SQL cannot be safely normalized")
+    except (ParseError, UnicodeError, RecursionError, NotImplementedError, TypeError):
+        raise SqlPolicyError("SQL cannot be safely normalized") from None
+    return PreparedQuery(frozenset(inspector.relations), statement)

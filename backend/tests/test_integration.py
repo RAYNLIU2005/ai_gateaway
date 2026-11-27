@@ -229,7 +229,11 @@ def test_department_pilot(env: Environment) -> None:
         pilot.owner_csrf = owner["csrf_token"]
         assert owner["role"] == "owner"
         assert client.get("/readyz").json() == {"ok": True}
-        assert "post" in client.get("/openapi.json").json()["paths"]["/api/sql-executions"]
+        api = client.get("/openapi.json").json()
+        assert {"AgentExecutionToken": []} in api["paths"]["/api/sql-executions"]["post"][
+            "security"
+        ]
+        assert api["components"]["securitySchemes"]["AgentExecutionToken"]["scheme"] == "bearer"
 
         pilot.post(
             "execution-tokens",
@@ -298,6 +302,8 @@ def test_department_pilot(env: Environment) -> None:
 
         pending = pilot.application("group", "oc_pilot_group", ["orders", "order_summary"])
         assert pending["status"] == "pending"
+        assert "reason" not in pilot.get("approvals")["items"][0]
+        assert pilot.get(f"approvals/{pending['id']}")["reason"] == "department pilot"
         with pilot.as_role("owner") as headers:
             enabled = client.patch(
                 f"/api/admin/groups/{group['id']}", headers=headers, json={"enabled": True}
@@ -337,10 +343,34 @@ def test_department_pilot(env: Environment) -> None:
         detail = pilot.get(f"sql-requests/{rid}")
         assert detail["status"] == "succeeded" and len(detail["grant_ids"]) == 1
         assert "sql" not in detail and "parameters" not in detail
-        assert {
-            event["action"] for event in pilot.get(f"audit-events?request_id={rid}")["items"]
-        } == {"sql.admitted", "sql.succeeded"}
+        summaries = pilot.get(f"sql-requests?request_id={rid}")["items"]
+        assert len(summaries) == 1 and "sender_open_id" not in summaries[0]
+        assert "sql_fingerprint" not in summaries[0] and "grant_ids" not in summaries[0]
+        audits = pilot.get(f"audit-events?request_id={rid}")["items"]
+        assert {event["action"] for event in audits} == {"sql.admitted", "sql.succeeded"}
+        assert all("details" not in event for event in audits)
+        assert "details" in pilot.get(f"audit-events/{audits[0]['id']}")
+        audit_id = audits[0]["id"]
+        with pilot.as_role("owner") as headers:
+            assert (
+                client.get(f"/api/admin/permission-changes/{audit_id}", headers=headers).status_code
+                == 404
+            )
+        # Details still require an administrator session.
+        client.cookies.clear()
+        assert client.get(f"/api/admin/audit-events/{audit_id}").status_code == 401
         pilot.execute("SELECT * FROM pilot.order_summary")
+        # A named table grant must not silently expand to newly attached descendants.
+        with psycopg.connect(env.business_owner_dsn, autocommit=True) as business:
+            business.execute("CREATE TABLE pilot.extra_orders () INHERITS (pilot.orders)")
+            try:
+                business.execute("INSERT INTO pilot.extra_orders (id,label) VALUES (0,'extra')")
+                assert pilot.execute().json()["rows"] == [[1], [2]]
+                pilot.execute(
+                    "SELECT id FROM pilot.extra_orders", expected=403, code="object_not_granted"
+                )
+            finally:
+                business.execute("DROP TABLE pilot.extra_orders")
         pilot.execute(
             "SELECT o.id FROM pilot.orders o CROSS JOIN pilot.denied d",
             expected=403,

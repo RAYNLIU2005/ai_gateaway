@@ -195,3 +195,22 @@ def test_rejection_does_not_echo_input():
         inspect_sql(sql, 0)
     assert "sample_parse_error" not in str(exc.value)
     assert exc.value.__suppress_context__
+
+
+def test_prepared_query_disables_inheritance_without_renaming_ctes():
+    from pglast import parse_sql
+
+    from gateway.sql_policy import prepare_sql
+
+    result = prepare_sql(
+        "WITH x AS (SELECT '部门', id FROM sales.orders WHERE id = $1) "
+        "SELECT * FROM x JOIN sales.locations l ON l.id = x.id",
+        1,
+    )
+    query = parse_sql(result.statement)[0].stmt
+    assert result.references == {("sales", "orders"), ("sales", "locations")}
+    assert not query.withClause.ctes[0].ctequery.fromClause[0].inh
+    assert query.fromClause[0].larg.inh  # CTE references are unchanged.
+    assert not query.fromClause[0].rarg.inh
+    assert "部门" in result.statement and "$1" in result.statement
+    assert "部门" not in repr(result)

@@ -23,10 +23,13 @@ router = APIRouter(prefix="/api/admin", tags=["administration"])
 User = Annotated[Admin, Depends(current_admin)]
 Editor = Annotated[Admin, Depends(mutating_admin)]
 ID = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
+EventID = Annotated[int, Path(gt=0, le=2**63 - 1)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=100000)]
 RequestFilter = Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")]
 Conn = Connection[dict[str, Any]]
+RECORD_READ_ROLES = ("owner", "operator", "approver", "auditor")
+PERMISSION_ACTIONS = "action IN ('approval.approved', 'grant.revoked')"
 
 
 def services(request: Request) -> Services:
@@ -85,9 +88,18 @@ LISTS = {
     "chat_groups": ("id, app_id, tenant_key, chat_id, name, enabled", "name, id"),
     "approved_objects": ("schema, object_name, kind", "schema, object_name"),
     "object_grants": ("*", "created_at DESC, id DESC"),
-    "approvals": ("*", "created_at DESC, id DESC"),
-    "sql_requests": ("*", "created_at DESC, request_id DESC"),
-    "audit_events": ("*", "created_at DESC, id DESC"),
+    "approvals": (
+        "id, subject_type, app_id, tenant_key, subject_id, status, requested_by, created_at, decided_at",
+        "created_at DESC, id DESC",
+    ),
+    "sql_requests": (
+        "request_id, agent_name, chat_type, status, error_code, row_count, elapsed_ms, created_at",
+        "created_at DESC, request_id DESC",
+    ),
+    "audit_events": (
+        "id, request_id, actor, action, resource, created_at",
+        "created_at DESC, id DESC",
+    ),
 }
 
 
@@ -107,7 +119,7 @@ def list_page(
         condition = sql.SQL(" WHERE request_id = %s")
         params.append(request_id)
     if permission_changes:
-        condition = sql.SQL(" WHERE action IN ('approval.approved', 'grant.revoked')")
+        condition = sql.SQL(f" WHERE {PERMISSION_ACTIONS}")
     with services(request).management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         total = conn.execute(
@@ -311,13 +323,24 @@ def objects(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 
 
 
 @router.get("/permissions", response_model=s.Page[s.Grant])
-def grants(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
+def grants(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+    require(admin, *RECORD_READ_ROLES)
     return list_page(request, "object_grants", limit, offset)
 
 
-@router.get("/permission-changes", response_model=s.Page[s.AuditEvent])
-def permission_changes(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
+@router.get("/permission-changes", response_model=s.Page[s.AuditSummary])
+def permission_changes(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+    require(admin, *RECORD_READ_ROLES)
     return list_page(request, "audit_events", limit, offset, permission_changes=True)
+
+
+@router.get("/permission-changes/{event_id}", response_model=s.AuditEvent)
+def get_permission_change(event_id: EventID, request: Request, admin: User):
+    require(admin, *RECORD_READ_ROLES)
+    with services(request).management.connection() as conn:
+        return fetch_one(
+            conn, f"SELECT * FROM audit_events WHERE id=%s AND {PERMISSION_ACTIONS}", (event_id,)
+        )
 
 
 @router.delete("/object-grants/{entry_id}", status_code=204)
@@ -331,13 +354,15 @@ def revoke_grant(entry_id: ID, request: Request, admin: Editor) -> Response:
     return Response(status_code=204)
 
 
-@router.get("/approvals", response_model=s.Page[s.Approval])
-def approvals(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
+@router.get("/approvals", response_model=s.Page[s.ApprovalSummary])
+def approvals(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+    require(admin, *RECORD_READ_ROLES)
     return list_page(request, "approvals", limit, offset)
 
 
 @router.get("/approvals/{entry_id}", response_model=s.Approval)
-def get_approval(entry_id: ID, request: Request, _admin: User):
+def get_approval(entry_id: ID, request: Request, admin: User):
+    require(admin, *RECORD_READ_ROLES)
     with services(request).management.connection() as conn:
         return fetch_one(conn, "SELECT * FROM approvals WHERE id=%s", (entry_id,))
 
@@ -436,29 +461,39 @@ def decide_approval(entry_id: ID, payload: s.DecisionCreate, request: Request, a
     return row
 
 
-@router.get("/sql-requests", response_model=s.Page[s.SqlRecord])
+@router.get("/sql-requests", response_model=s.Page[s.SqlSummary])
 def sql_requests(
     request: Request,
-    _admin: User,
+    admin: User,
     limit: Limit = 25,
     offset: Offset = 0,
     request_id: RequestFilter = None,
 ):
+    require(admin, *RECORD_READ_ROLES)
     return list_page(request, "sql_requests", limit, offset, request_id)
 
 
 @router.get("/sql-requests/{entry_id}", response_model=s.SqlRecord)
-def get_sql_request(entry_id: ID, request: Request, _admin: User):
+def get_sql_request(entry_id: ID, request: Request, admin: User):
+    require(admin, *RECORD_READ_ROLES)
     with services(request).management.connection() as conn:
         return fetch_one(conn, "SELECT * FROM sql_requests WHERE request_id=%s", (entry_id,))
 
 
-@router.get("/audit-events", response_model=s.Page[s.AuditEvent])
+@router.get("/audit-events", response_model=s.Page[s.AuditSummary])
 def audit_events(
     request: Request,
-    _admin: User,
+    admin: User,
     limit: Limit = 25,
     offset: Offset = 0,
     request_id: RequestFilter = None,
 ):
+    require(admin, *RECORD_READ_ROLES)
     return list_page(request, "audit_events", limit, offset, request_id)
+
+
+@router.get("/audit-events/{event_id}", response_model=s.AuditEvent)
+def get_audit_event(event_id: EventID, request: Request, admin: User):
+    require(admin, *RECORD_READ_ROLES)
+    with services(request).management.connection() as conn:
+        return fetch_one(conn, "SELECT * FROM audit_events WHERE id=%s", (event_id,))

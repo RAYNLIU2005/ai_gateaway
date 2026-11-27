@@ -96,7 +96,15 @@ def migrate(dsn: str, *, expected_database: str, app_role: str) -> None:
         conn.execute(
             sql.SQL("""
                 GRANT INSERT, UPDATE ON administrators, execution_tokens, chat_groups,
-                  approvals, object_grants, sql_requests TO {}
+                  approvals, object_grants TO {}
+            """).format(role)
+        )
+        # Reconcile the ACL even when all schema migrations were already applied.
+        conn.execute(sql.SQL("REVOKE UPDATE ON TABLE gateway.sql_requests FROM {}").format(role))
+        conn.execute(
+            sql.SQL("""
+                GRANT INSERT, UPDATE (status, error_code, row_count, elapsed_ms, finished_at)
+                ON TABLE gateway.sql_requests TO {}
             """).format(role)
         )
         conn.execute(

@@ -129,20 +129,23 @@ class DecisionCreate(Input):
     reason: Reason
 
 
-class Approval(Output):
+class ApprovalSummary(Output):
     id: str
     subject_type: SubjectType
     app_id: str
     tenant_key: str
     subject_id: str
-    objects: list[ObjectRef]
-    reason: str
     status: Literal["pending", "approved", "rejected"]
     requested_by: str
-    decided_by: str | None
-    decision_reason: str | None
     created_at: datetime
     decided_at: datetime | None
+
+
+class Approval(ApprovalSummary):
+    objects: list[ObjectRef]
+    reason: str
+    decided_by: str | None
+    decision_reason: str | None
 
 
 class Grant(Output):
@@ -158,35 +161,41 @@ class Grant(Output):
     revoked_at: datetime | None
 
 
-class SqlRecord(Output):
+class SqlSummary(Output):
     request_id: str
     agent_name: str | None
+    chat_type: ChatType | None
+    status: str
+    error_code: str | None
+    row_count: int | None
+    elapsed_ms: int | None
+    created_at: datetime
+
+
+class SqlRecord(SqlSummary):
     app_id: str | None
     tenant_key: str | None
-    chat_type: ChatType | None
     chat_id: str | None
     sender_open_id: str | None
     message_id: str | None
     source_id: str | None
     grant_ids: list[str]
-    status: str
-    error_code: str | None
     sql_fingerprint: str | None
     policy_version: str | None
-    row_count: int | None
-    elapsed_ms: int | None
-    created_at: datetime
     finished_at: datetime | None
 
 
-class AuditEvent(Output):
+class AuditSummary(Output):
     id: int
     request_id: str | None
     actor: str
     action: str
     resource: str
-    details: dict[str, Any]
     created_at: datetime
+
+
+class AuditEvent(AuditSummary):
+    details: dict[str, Any]
 
 
 class FeishuContext(Input):
