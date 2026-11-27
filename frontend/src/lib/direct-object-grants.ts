@@ -1,4 +1,4 @@
-import type { GrantScope, ObjectRef } from './contracts'
+import type { CatalogObject, DirectGrantInput, GrantScope } from './contracts'
 import { limits, objectKey } from './validation'
 
 export const grantScopeKey = (scope: GrantScope) => JSON.stringify([scope.app_id, scope.tenant_key])
@@ -8,13 +8,34 @@ export function initialGrantScope(scopes: readonly GrantScope[]) {
 }
 
 export function updateGrantSelection(
-  selected: ReadonlyMap<string, ObjectRef>,
-  { schema, object_name }: ObjectRef,
+  selected: ReadonlyMap<string, CatalogObject>,
+  item: CatalogObject,
   checked: boolean,
 ) {
-  const key = objectKey({ schema, object_name })
+  const key = objectKey(item)
   const next = new Map(selected)
   if (!checked) next.delete(key)
-  else if (next.size < limits.objects) next.set(key, { schema, object_name })
+  else if (next.size < limits.objects && item.direct_grant_state !== 'unsupported')
+    next.set(key, item)
   return next
+}
+
+export function grantReviewCount(selected: ReadonlyMap<string, CatalogObject>) {
+  return [...selected.values()].filter((item) => item.direct_grant_state === 'review_required')
+    .length
+}
+
+export function buildDirectGrantInput(
+  scope: GrantScope | undefined,
+  selected: ReadonlyMap<string, CatalogObject>,
+  confirmed: boolean,
+): DirectGrantInput | undefined {
+  if (!scope || !selected.size || selected.size > limits.objects) return
+  const requiresReview = grantReviewCount(selected) > 0
+  if (requiresReview && !confirmed) return
+  return {
+    ...scope,
+    objects: [...selected.values()].map(({ schema, object_name }) => ({ schema, object_name })),
+    ...(requiresReview ? { confirm_catalog_review: true } : {}),
+  }
 }

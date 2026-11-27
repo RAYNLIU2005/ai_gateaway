@@ -7,14 +7,14 @@ import FieldControl from '@/components/FieldControl.vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { adminApi } from '@/lib/api'
-import type {
-  DirectGrantResult,
-  FeishuSubject,
-  GrantScope,
-  ObjectRef,
-  RegistryObject,
-} from '@/lib/contracts'
-import { grantScopeKey, initialGrantScope, updateGrantSelection } from '@/lib/direct-object-grants'
+import type { DirectGrantResult, FeishuSubject, GrantScope, CatalogObject } from '@/lib/contracts'
+import {
+  buildDirectGrantInput,
+  grantReviewCount,
+  grantScopeKey,
+  initialGrantScope,
+  updateGrantSelection,
+} from '@/lib/direct-object-grants'
 import { kindLabel, subjectLabels } from '@/lib/display'
 import { session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
@@ -28,17 +28,29 @@ const scopeKey = ref('')
 const loading = ref(false)
 const scopeError = shallowRef<unknown>(null)
 const reload = ref(0)
-const selection = shallowRef(new Map<string, ObjectRef>())
+const selection = shallowRef(new Map<string, CatalogObject>())
+const searchInput = ref('')
+const search = ref('')
+const confirmed = ref(false)
 const savedResult = shallowRef<DirectGrantResult>()
 const scope = computed(() => scopes.value.find((item) => grantScopeKey(item) === scopeKey.value))
-const registry = usePage('objects', {
+const catalog = usePage('object-catalog', {
   limit: 10,
+  catalogSearch: search,
   enabled: computed(() => open.value && !!scope.value),
 })
-const columns: Column<RegistryObject>[] = [
+const reviewCount = computed(() => grantReviewCount(selection.value))
+const body = computed(() => buildDirectGrantInput(scope.value, selection.value, confirmed.value))
+const grantState: Record<CatalogObject['direct_grant_state'], string> = {
+  registered: '已登记',
+  review_required: '待复核登记',
+  unsupported: '不可授权：不支持的类型或名称',
+}
+const columns: Column<CatalogObject>[] = [
   { key: 'schema', title: 'Schema', mono: true, value: (row) => row.schema },
   { key: 'object_name', title: '对象名', mono: true, value: (row) => row.object_name },
   { key: 'kind', title: '类型', value: (row) => kindLabel(row.kind) },
+  { key: 'status', title: '授权状态', value: (row) => grantState[row.direct_grant_state] },
 ]
 
 watch(
@@ -46,6 +58,8 @@ watch(
   (visible) => {
     if (visible) {
       selection.value = new Map()
+      searchInput.value = search.value = ''
+      confirmed.value = false
       savedResult.value = undefined
     }
   },
@@ -79,16 +93,23 @@ watch(
   { immediate: true },
 )
 
-function choose(item: ObjectRef, checked: boolean) {
+watch([searchInput, open], ([value, visible], _previous, onCleanup) => {
+  if (!visible) return
+  const timer = setTimeout(() => (search.value = value.trim()), 250)
+  onCleanup(() => clearTimeout(timer))
+})
+watch(scopeKey, () => (confirmed.value = false))
+
+function choose(item: CatalogObject, checked: boolean) {
+  confirmed.value = false
   selection.value = updateGrantSelection(selection.value, item, checked)
 }
 async function save(signal: AbortSignal) {
-  const selectedScope = scope.value
-  if (!selectedScope || !selection.value.size || selection.value.size > limits.objects) return false
+  const input = body.value
+  if (!input) return false
   const { subject_type, subject_id } = props.subject
-  const body = { ...selectedScope, objects: [...selection.value.values()] }
   savedResult.value = await session.change(
-    (csrf) => adminApi.createDirectGrants(subject_type, subject_id, body, csrf, signal),
+    (csrf) => adminApi.createDirectGrants(subject_type, subject_id, input, csrf, signal),
     signal,
     'directGrant',
   )
@@ -105,7 +126,7 @@ function saved() {
     :description="`${subjectLabels[subject.subject_type]} · ${subject.name}（${subject.subject_id}）。保存后立即生效，无需审批。`"
     submit-label="保存授权"
     :submit="save"
-    :submit-disabled="!scope || !selection.size"
+    :submit-disabled="!body"
     @saved="saved"
   >
     <p v-if="loading" role="status" class="text-sm text-muted-foreground">正在读取可用授权范围…</p>
@@ -136,6 +157,15 @@ function saved() {
           已选择 {{ selection.size }} / {{ limits.objects }} 项
         </p>
       </div>
+      <FieldControl
+        v-model="searchInput"
+        name="direct-grant-search"
+        label="搜索对象目录"
+        type="search"
+        placeholder="输入 Schema、对象名或 schema.对象名"
+        :maxlength="127"
+        @keydown.enter.prevent
+      />
       <div v-if="selection.size" class="flex flex-wrap gap-1.5" aria-label="已选对象">
         <Button
           v-for="[key, item] in selection"
@@ -146,25 +176,40 @@ function saved() {
           class="h-auto max-w-full whitespace-normal break-all"
           :aria-label="`移除对象 ${objectLabel(item)}`"
           @click="choose(item, false)"
-          >{{ objectLabel(item) }} ×</Button
+          >{{ objectLabel(item)
+          }}{{ item.direct_grant_state === 'review_required' ? '（待复核）' : '' }} ×</Button
         >
       </div>
       <DataTable
-        :source="registry"
+        :source="catalog"
         :columns="columns"
         :item-key="objectKey"
-        label="已登记对象"
-        empty="没有可授予的对象。"
+        label="对象目录"
+        empty="没有找到匹配的对象。"
       >
         <template #actions="{ item }">
           <Checkbox
             :model-value="selection.has(objectKey(item))"
-            :disabled="selection.size >= limits.objects && !selection.has(objectKey(item))"
+            :disabled="
+              item.direct_grant_state === 'unsupported' ||
+              (selection.size >= limits.objects && !selection.has(objectKey(item)))
+            "
             :aria-label="`选择对象 ${objectLabel(item)}`"
             @update:model-value="(value) => choose(item, value === true)"
           />
         </template>
       </DataTable>
+      <label v-if="reviewCount" class="flex items-start gap-2 rounded-md border px-3 py-2 text-sm">
+        <Checkbox
+          class="mt-0.5"
+          :model-value="confirmed"
+          @update:model-value="(value) => (confirmed = value === true)"
+        />
+        <span
+          >我已复核所选对象及其数据，确认可授予该主体。保存时将登记选中的
+          {{ reviewCount }} 个未登记对象，并立即授权。</span
+        >
+      </label>
     </div>
   </ActionDialog>
 </template>

@@ -1,10 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { can } from '@/lib/access'
-import { adminApi } from '@/lib/api'
-import { grantScopeKey, initialGrantScope, updateGrantSelection } from '@/lib/direct-object-grants'
+import { adminApi, list } from '@/lib/api'
+import {
+  buildDirectGrantInput,
+  grantScopeKey,
+  initialGrantScope,
+  updateGrantSelection,
+} from '@/lib/direct-object-grants'
 
 const scope = { app_id: 'fixture:app', tenant_key: 'fixture-tenant' }
 const other = { app_id: 'fixture:app', tenant_key: 'other-tenant' }
+
+const item = (
+  object_name: string,
+  direct_grant_state: 'registered' | 'review_required' | 'unsupported' = 'registered',
+) => ({
+  schema: 'pilot',
+  object_name,
+  kind: 'table',
+  direct_grant_state,
+  registered: direct_grant_state === 'registered',
+  discovered: true,
+})
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -19,12 +36,12 @@ describe('飞书主体批量授权', () => {
   it('跨页保留选择，限制为 50 个对象且移除时不影响其他选择', () => {
     let selected = new Map()
     for (let row = 0; row < 51; row++) {
-      selected = updateGrantSelection(selected, { schema: 'pilot', object_name: `t${row}` }, true)
+      selected = updateGrantSelection(selected, item(`t${row}`), true)
     }
     expect([...selected.values()].map((row) => row.object_name)).toEqual(
       Array.from({ length: 50 }, (_, row) => `t${row}`),
     )
-    selected = updateGrantSelection(selected, { schema: 'pilot', object_name: 't0' }, false)
+    selected = updateGrantSelection(selected, item('t0'), false)
     expect([...selected.values()].map((row) => row.object_name)).toEqual(
       Array.from({ length: 49 }, (_, row) => `t${row + 1}`),
     )
@@ -54,6 +71,40 @@ describe('飞书主体批量授权', () => {
     )
     expect(JSON.parse(fetch.mock.calls[1]?.[1]?.body)).toEqual(body)
     expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('X-CSRF-Token')).toBe('fixture-csrf')
+  })
+
+  it('不允许勾选不支持的对象，未登记对象需要明确确认才可提交', () => {
+    const blocked = updateGrantSelection(new Map(), item('blocked', 'unsupported'), true)
+    expect(blocked.size).toBe(0)
+    const selected = updateGrantSelection(blocked, item('candidate', 'review_required'), true)
+    expect(buildDirectGrantInput(scope, selected, false)).toBeUndefined()
+    expect(buildDirectGrantInput(scope, selected, true)).toEqual({
+      ...scope,
+      objects: [{ schema: 'pilot', object_name: 'candidate' }],
+      confirm_catalog_review: true,
+    })
+    const registered = updateGrantSelection(blocked, item('orders'), true)
+    expect(buildDirectGrantInput(scope, registered, false)).toEqual({
+      ...scope,
+      objects: [{ schema: 'pilot', object_name: 'orders' }],
+    })
+  })
+
+  it('从发现目录请求分页和搜索，而非只查询登记清单', async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      Response.json({
+        items: [],
+        total: 0,
+        limit: 10,
+        offset: 0,
+        sync: { status: 'pending' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetch)
+    await list('object-catalog', { limit: 10, offset: 0, catalog_search: 'pilot.order_' })
+    const url = new URL(fetch.mock.calls[0]?.[0], 'http://localhost')
+    expect(url.pathname).toBe('/api/admin/object-catalog')
+    expect(url.searchParams.get('search')).toBe('pilot.order_')
   })
 
   it('只向所有者开放直接授权', () => {

@@ -147,6 +147,8 @@ export function list<K extends Collection>(
 ): Promise<CollectionPage<K>> {
   const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) })
   if (query.request_id) params.set('request_id', query.request_id)
+  if (collection === 'object-catalog' && query.catalog_search)
+    params.set('search', query.catalog_search)
   if (collection === 'feishu-subjects' && query.subject_type)
     params.set('subject_type', query.subject_type)
   if (collection === 'object-catalog/grants' && query.object_grants) {
