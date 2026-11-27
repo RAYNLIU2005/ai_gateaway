@@ -39,7 +39,6 @@ export const sqlExecutionIdentifiers = [
   ['chat_id', '飞书会话 ID'],
   ['sender_open_id', '发起用户 Open ID'],
   ['app_id', '飞书应用 ID'],
-  ['tenant_key', '飞书租户标识'],
   ['message_id', '飞书消息 ID'],
 ] as const
 
@@ -76,7 +75,6 @@ export function validateSqlExecutionDraft(
         chat_id: fields.chat_id.trim(),
         sender_open_id: fields.sender_open_id.trim(),
         app_id: fields.app_id.trim(),
-        tenant_key: fields.tenant_key.trim(),
         message_id: fields.message_id.trim(),
       },
     },

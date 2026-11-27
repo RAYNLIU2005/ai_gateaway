@@ -28,7 +28,6 @@ describe('角色与表单边界', () => {
     const input = {
       subject_type: 'person' as const,
       app_id: 'app',
-      tenant_key: 'tenant',
       subject_id: 'user',
       objects: [a, b],
       reason: '报表核对',

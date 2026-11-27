@@ -42,7 +42,6 @@ const context = reactive<SqlExecutionDraftFields>({
   chat_id: '',
   sender_open_id: '',
   app_id: '',
-  tenant_key: '',
   message_id: '',
 })
 type DraftMode = 'full' | 'sql'

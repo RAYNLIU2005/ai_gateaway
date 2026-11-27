@@ -176,9 +176,8 @@ export function list<K extends Collection>(
     path = `feishu-subjects/${subject_type}/${part(subject_id)}/${catalog ? 'object-catalog' : 'object-grants'}`
     if (catalog) {
       if (!query.grant_catalog) throw new Error('A grant scope is required')
-      const { app_id, tenant_key, grant_status } = query.grant_catalog
+      const { app_id, grant_status } = query.grant_catalog
       params.set('app_id', app_id)
-      params.set('tenant_key', tenant_key)
       params.set('grant_status', grant_status)
     }
   }

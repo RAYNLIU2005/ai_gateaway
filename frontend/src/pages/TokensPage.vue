@@ -40,7 +40,7 @@ const writable = computed(() => may('manageTokens'))
 const issueOpen = ref(false)
 const revokeOpen = ref(false)
 const revoking = shallowRef<ExecutionToken | null>(null)
-const form = reactive({ name: '', app_id: '', tenant_key: '', expires_in_days: '30' })
+const form = reactive({ name: '', app_id: '', expires_in_days: '30' })
 const errors = ref<FieldErrors>({})
 const notice = ref('')
 const revealOpen = ref(false)
@@ -76,16 +76,16 @@ onScopeDispose(() => {
 
 function startIssue() {
   forget()
-  Object.assign(form, { name: '', app_id: '', tenant_key: '', expires_in_days: '30' })
+  Object.assign(form, { name: '', app_id: '', expires_in_days: '30' })
   errors.value = {}
   notice.value = ''
   issueOpen.value = true
 }
 async function issue(signal: AbortSignal) {
-  const { name, app_id, tenant_key, expires_in_days } = form
+  const { name, app_id, expires_in_days } = form
   errors.value = {
     ...requiredFields({ name: [name, '令牌名称', limits.name] }),
-    ...scopeErrors({ app_id: [app_id, '应用 ID'], tenant_key: [tenant_key, '租户标识'] }),
+    ...scopeErrors({ app_id: [app_id, '应用 ID'] }),
   }
   const days = parseDays(expires_in_days)
   if (days === null) errors.value.expires_in_days = `请输入 1–${limits.days} 之间的整数。`
@@ -96,7 +96,6 @@ async function issue(signal: AbortSignal) {
         {
           name: name.trim(),
           app_id: app_id.trim(),
-          tenant_key: tenant_key.trim(),
           expires_in_days: days,
         },
         csrf,
@@ -200,22 +199,13 @@ function revoked() {
         :error="errors.name"
         required
       />
-      <div class="grid gap-4 sm:grid-cols-2">
-        <FieldControl
-          v-model="form.app_id"
-          name="token-app"
-          label="应用 ID"
-          :error="errors.app_id"
-          required
-        />
-        <FieldControl
-          v-model="form.tenant_key"
-          name="token-tenant"
-          label="租户标识"
-          :error="errors.tenant_key"
-          required
-        />
-      </div>
+      <FieldControl
+        v-model="form.app_id"
+        name="token-app"
+        label="应用 ID"
+        :error="errors.app_id"
+        required
+      />
       <FieldControl
         v-model="form.expires_in_days"
         name="token-days"

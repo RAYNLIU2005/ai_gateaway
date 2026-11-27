@@ -52,7 +52,7 @@ export interface ExecutionToken extends UpdatedRecord {
   revoked_at: string | null
   created_at: string
 }
-export interface IssueToken extends Pick<ExecutionToken, 'name' | 'app_id' | 'tenant_key'> {
+export interface IssueToken extends Pick<ExecutionToken, 'name' | 'app_id'> {
   expires_in_days: number
 }
 export interface IssuedToken extends ExecutionToken {
@@ -106,11 +106,10 @@ export interface Permission extends Subject, ObjectRef, UpdatedRecord {
 }
 export interface CatalogGrant extends Permission {
   subject_name: string
-  status: 'effective' | 'revoked' | 'object_unregistered'
+  status: 'effective' | 'revoked' | 'object_unregistered' | 'other_tenant'
 }
 export interface GrantScope {
   app_id: string
-  tenant_key: string
 }
 export type GrantSubject = Pick<FeishuSubject, 'subject_type' | 'subject_id'>
 export type CatalogGrantStatus = 'all' | 'granted' | 'ungranted'
@@ -128,7 +127,7 @@ export interface DirectGrantResult {
   created: number
   existing: number
 }
-export interface Application extends Subject {
+export interface Application extends Pick<Subject, 'subject_type' | 'subject_id' | 'app_id'> {
   objects: ObjectRef[]
   reason: string
 }

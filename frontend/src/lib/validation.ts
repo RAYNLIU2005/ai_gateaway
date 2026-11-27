@@ -50,7 +50,6 @@ export function validateApplication(input: Application): FieldErrors {
   const errors = {
     ...scopeErrors({
       app_id: [input.app_id, '应用 ID'],
-      tenant_key: [input.tenant_key, '租户标识'],
       subject_id: [input.subject_id, '授权主体'],
     }),
     ...requiredFields({ reason: [input.reason, '申请理由', limits.reason] }),

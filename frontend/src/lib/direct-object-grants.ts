@@ -1,7 +1,7 @@
 import type { CatalogObject, DirectGrantInput, GrantScope } from './contracts'
 import { limits, objectKey } from './validation'
 
-export const grantScopeKey = (scope: GrantScope) => JSON.stringify([scope.app_id, scope.tenant_key])
+export const grantScopeKey = (scope: GrantScope) => scope.app_id
 
 export function initialGrantScope(scopes: readonly GrantScope[]) {
   return scopes.length === 1 && scopes[0] ? grantScopeKey(scopes[0]) : ''
@@ -56,7 +56,7 @@ export function buildDirectGrantInput(
   const requiresReview = grantReviewCount(selected) > 0
   if (requiresReview && !confirmed) return
   return {
-    ...scope,
+    app_id: scope.app_id,
     objects: [...selected.values()].map(({ schema, object_name }) => ({ schema, object_name })),
     ...(requiresReview ? { confirm_catalog_review: true } : {}),
   }

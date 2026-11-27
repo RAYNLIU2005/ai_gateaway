@@ -48,7 +48,8 @@ const savedResult = shallowRef<DirectGrantResult>()
 const scope = computed(() => scopes.value.find((item) => grantScopeKey(item) === scopeKey.value))
 const catalog = usePage('subject-object-catalog', {
   grantSubject: () => props.subject,
-  grantCatalog: () => (scope.value ? { ...scope.value, grant_status: status.value } : undefined),
+  grantCatalog: () =>
+    scope.value ? { app_id: scope.value.app_id, grant_status: status.value } : undefined,
   limit: pageSize,
   catalogSearch: () => filters.value.search,
   catalogSchema: () => filters.value.schema,
@@ -209,20 +210,20 @@ function saved() {
     <p v-if="loading" role="status" class="text-sm text-muted-foreground">正在读取可用授权范围…</p>
     <ErrorNotice v-else-if="scopeError" :error="scopeError" />
     <p v-else-if="!scopes.length" role="status" class="text-sm text-muted-foreground">
-      没有可用的授权范围。请先为目标应用和租户签发执行令牌。
+      没有可用的应用。请先为目标应用签发执行令牌。
     </p>
-    <FieldControl v-else-if="scopes.length > 1" name="direct-grant-scope" label="授权范围" required>
+    <FieldControl v-else-if="scopes.length > 1" name="direct-grant-scope" label="授权应用" required>
       <template #default="{ id }">
         <select :id="id" v-model="scopeKey" class="field-select">
-          <option disabled value="">请选择应用和租户</option>
+          <option disabled value="">请选择应用</option>
           <option v-for="item in scopes" :key="grantScopeKey(item)" :value="grantScopeKey(item)">
-            {{ item.app_id }} · {{ item.tenant_key }}
+            {{ item.app_id }}
           </option>
         </select>
       </template>
     </FieldControl>
     <p v-else-if="scope" class="rounded-md border px-3 py-2 text-sm break-all">
-      授权范围：{{ scope.app_id }} · {{ scope.tenant_key }}（已自动选择）
+      授权应用：{{ scope.app_id }}（已自动选择）
     </p>
     <div v-if="!loading">
       <Button size="sm" variant="outline" type="button" @click="reload++">刷新授权范围</Button>

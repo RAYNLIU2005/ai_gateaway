@@ -22,7 +22,6 @@ const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ saved: [] }>()
 const form = reactive({
   app_id: '',
-  tenant_key: '',
   reason: '',
 })
 const subject = shallowRef<FeishuSubject | null>(null)
@@ -47,7 +46,6 @@ const objectColumns: Column<RegistryObject>[] = [
 function reset() {
   Object.assign(form, {
     app_id: '',
-    tenant_key: '',
     reason: '',
   })
   subject.value = null
@@ -75,7 +73,6 @@ async function save(signal: AbortSignal) {
   const payload: Application = {
     subject_type: 'person',
     app_id: form.app_id.trim(),
-    tenant_key: form.tenant_key.trim(),
     subject_id: subject.value?.subject_id ?? '',
     objects: objects.value.map(({ schema, object_name }) => ({ schema, object_name })),
     reason: form.reason.trim(),
@@ -143,23 +140,14 @@ async function save(signal: AbortSignal) {
         </template>
       </DataTable>
     </div>
-    <div class="grid gap-4 sm:grid-cols-2">
-      <FieldControl
-        v-model="form.app_id"
-        name="approval-app"
-        label="应用 ID"
-        :error="errors.app_id"
-        hint="使用后端配置的飞书 OA 应用。"
-        required
-      />
-      <FieldControl
-        v-model="form.tenant_key"
-        name="approval-tenant"
-        label="租户标识"
-        :error="errors.tenant_key"
-        required
-      />
-    </div>
+    <FieldControl
+      v-model="form.app_id"
+      name="approval-app"
+      label="应用 ID"
+      :error="errors.app_id"
+      hint="使用后端配置的飞书 OA 应用。"
+      required
+    />
     <div
       class="grid gap-2"
       role="group"

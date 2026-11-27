@@ -107,7 +107,7 @@ const revokeDescription = computed(() => {
     v-model:open="open"
     wide
     title="已授权对象"
-    :description="`${subjectLabels[subject.subject_type]} · ${subject.name}。按应用和租户列出未撤销且仍在登记清单中的授权。`"
+    :description="`${subjectLabels[subject.subject_type]} · ${subject.name}。按应用列出当前租户未撤销且仍在登记清单中的授权。`"
   >
     <p
       v-if="notice"

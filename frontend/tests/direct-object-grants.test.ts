@@ -10,7 +10,7 @@ import {
 } from '@/lib/direct-object-grants'
 
 const scope = { app_id: 'fixture:app', tenant_key: 'fixture-tenant' }
-const other = { app_id: 'fixture:app', tenant_key: 'other-tenant' }
+const other = { app_id: 'other:app' }
 
 const item = (
   object_name: string,
@@ -82,13 +82,13 @@ describe('飞书主体批量授权', () => {
     const selected = updateGrantSelection(blocked, item('candidate', 'review_required'), true)
     expect(buildDirectGrantInput(scope, selected, false)).toBeUndefined()
     expect(buildDirectGrantInput(scope, selected, true)).toEqual({
-      ...scope,
+      app_id: scope.app_id,
       objects: [{ schema: 'pilot', object_name: 'candidate' }],
       confirm_catalog_review: true,
     })
     const registered = updateGrantSelection(blocked, item('orders'), true)
     expect(buildDirectGrantInput(scope, registered, false)).toEqual({
-      ...scope,
+      app_id: scope.app_id,
       objects: [{ schema: 'pilot', object_name: 'orders' }],
     })
   })
@@ -171,9 +171,10 @@ describe('飞书主体批量授权', () => {
       '/api/admin/feishu-subjects/person/ou%3Aabc/object-grants',
       '/api/admin/feishu-subjects/person/ou%3Aabc/object-catalog',
     ])
-    expect(Object.fromEntries(urls[1]!.searchParams)).toMatchObject({
+    expect(Object.fromEntries(urls[1]!.searchParams)).toEqual({
+      limit: '20',
+      offset: '0',
       app_id: scope.app_id,
-      tenant_key: scope.tenant_key,
       grant_status: 'granted',
       schema: 'pilot',
     })

@@ -52,7 +52,6 @@ describe('现有执行接口的飞书参数', () => {
     chat_id: 'oc_fixture_chat',
     sender_open_id: 'ou_fixture_sender',
     app_id: 'cli_fixture_app',
-    tenant_key: 'fixture_tenant',
     message_id: 'om_fixture_message',
   }
 
@@ -69,7 +68,6 @@ describe('现有执行接口的飞书参数', () => {
           chat_id: 'oc_fixture_chat',
           sender_open_id: 'ou_fixture_sender',
           app_id: 'cli_fixture_app',
-          tenant_key: 'fixture_tenant',
           message_id: 'om_fixture_message',
         },
       },
