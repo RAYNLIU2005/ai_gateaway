@@ -153,6 +153,8 @@ export interface SqlRequestSummary {
   created_at: string
 }
 export interface SqlRequest extends SqlRequestSummary {
+  column_count: number | null
+  truncated: boolean | null
   chat_id: string | null
   sender_open_id: string | null
   app_id: string | null

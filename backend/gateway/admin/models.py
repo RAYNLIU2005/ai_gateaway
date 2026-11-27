@@ -106,6 +106,8 @@ class SqlRequest(Base):
     sql_fingerprint: Mapped[str | None]
     policy_version: Mapped[str | None]
     row_count: Mapped[int | None]
+    column_count: Mapped[int | None]
+    truncated: Mapped[bool | None]
     elapsed_ms: Mapped[int | None]
     created_at: Mapped[datetime]
     finished_at: Mapped[datetime | None]

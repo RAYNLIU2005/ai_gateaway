@@ -12,6 +12,7 @@ const abilities = {
   manageTokens: ['owner'],
   manageCatalogSettings: ['owner'],
   useSqlTestConsole: ['owner'],
+  readSqlOriginal: ['owner'],
   manageFeishuSubjects: ['owner', 'operator'],
   directGrant: ['owner'],
   applyGrant: ['owner', 'operator'],

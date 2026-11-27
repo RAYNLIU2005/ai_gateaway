@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from cryptography.fernet import Fernet
 from psycopg import Error as PsycopgError
 from psycopg.conninfo import conninfo_to_dict
 
@@ -18,6 +19,8 @@ class Settings:
     ldap_base_dn: str
     ldap_bind_dn: str
     ldap_bind_password: str = field(repr=False)
+    sql_original_key: str = field(repr=False)
+    sql_original_cipher: Fernet = field(init=False, repr=False, compare=False)
     ldap_ca_file: str | None = None
     ldap_allow_plaintext: bool = False
     ldap_login_attribute: str = "uid"
@@ -37,6 +40,10 @@ class Settings:
     catalog_sync_interval_seconds: int = 900
 
     def __post_init__(self) -> None:
+        try:
+            object.__setattr__(self, "sql_original_cipher", Fernet(self.sql_original_key))
+        except (ValueError, TypeError):
+            raise ValueError("Invalid GATEWAY_SQL_ORIGINAL_KEY") from None
         try:
             management = conninfo_to_dict(self.management_dsn)
             execution = conninfo_to_dict(self.execution_dsn)
@@ -125,6 +132,7 @@ class Settings:
             ldap_base_dn=require("GATEWAY_LDAP_BASE_DN"),
             ldap_bind_dn=require("GATEWAY_LDAP_BIND_DN"),
             ldap_bind_password=require("GATEWAY_LDAP_BIND_PASSWORD"),
+            sql_original_key=require("GATEWAY_SQL_ORIGINAL_KEY"),
             ldap_ca_file=os.getenv("GATEWAY_LDAP_CA_FILE"),
             ldap_login_attribute=os.getenv("GATEWAY_LDAP_LOGIN_ATTRIBUTE", "uid"),
             ldap_directory_id=os.getenv("GATEWAY_LDAP_DIRECTORY_ID", "department"),

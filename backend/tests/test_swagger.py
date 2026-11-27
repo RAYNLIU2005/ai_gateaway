@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from gateway.config import Settings
@@ -10,6 +11,7 @@ from gateway.main import create_app
 @pytest.fixture
 def gateway_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key, value in {
+        "SQL_ORIGINAL_KEY": Fernet.generate_key().decode(),
         "MANAGEMENT_DSN": "dbname=management user=management_app",
         "EXECUTION_DSN": "dbname=business user=business_reader",
         "ADMIN_ORIGIN": "https://admin.example.invalid",

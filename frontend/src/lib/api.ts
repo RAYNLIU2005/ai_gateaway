@@ -222,6 +222,8 @@ export function mutate<T = void>(
 }
 
 export const adminApi = {
+  sqlOriginal: (id: Identifier, signal?: AbortSignal) =>
+    request<{ sql: string }>(`/sql-requests/${part(id)}/sql`, { signal }),
   me: (signal?: AbortSignal) => request<SessionResponse>('/auth/me', { signal }),
   login: (body: LoginInput, signal?: AbortSignal) =>
     request<SessionResponse>('/auth/login', { method: 'POST', body, signal }),

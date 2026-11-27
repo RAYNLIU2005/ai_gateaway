@@ -148,7 +148,8 @@ def migrate(dsn: str, *, expected_database: str, app_role: str) -> None:
         conn.execute(sql.SQL("REVOKE UPDATE ON TABLE gateway.sql_requests FROM {}").format(role))
         conn.execute(
             sql.SQL("""
-                GRANT INSERT, UPDATE (status, error_code, row_count, elapsed_ms, finished_at)
+                GRANT INSERT, UPDATE (status, error_code, row_count, column_count, truncated,
+                                      elapsed_ms, finished_at)
                 ON TABLE gateway.sql_requests TO {}
             """).format(role)
         )
@@ -174,6 +175,16 @@ def migrate(dsn: str, *, expected_database: str, app_role: str) -> None:
                 "GRANT UPDATE (excluded_schemas, excluded_prefixes, revision) "
                 "ON catalog_settings TO {}"
             ).format(role)
+        )
+        conn.execute(
+            sql.SQL("GRANT INSERT (request_id, ciphertext) ON sql_request_originals TO {}").format(
+                role
+            )
+        )
+        conn.execute(
+            sql.SQL("GRANT EXECUTE ON FUNCTION gateway.purge_expired_sql_originals() TO {}").format(
+                role
+            )
         )
         conn.execute(sql.SQL("GRANT INSERT ON audit_events TO {}").format(role))
         conn.execute(

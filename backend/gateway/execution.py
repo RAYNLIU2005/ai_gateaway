@@ -295,6 +295,12 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
         write_admission(
             conn, rid, token, trusted_context, source, shape, grants, metadata_views, error
         )
+        if source is not None:
+            ciphertext = sv.settings.sql_original_cipher.encrypt((rid + payload.sql).encode())
+            conn.execute(
+                "INSERT INTO sql_request_originals (request_id,ciphertext) VALUES (%s,%s)",
+                (rid, ciphertext),
+            )
     # The connection context above committed the decision and audit.
     if error:
         raise error
@@ -308,14 +314,17 @@ def finish(
     admission: Admission,
     status: str,
     code: str | None,
-    row_count: int | None,
+    result: ExecutionResult | None,
     elapsed: int,
 ) -> None:
+    row_count = result.row_count if result else None
+    column_count = len(result.columns) if result else None
+    truncated = result.truncated if result else None
     with sv.management.connection() as conn:
         conn.execute(
-            "UPDATE sql_requests SET status=%s,error_code=%s,row_count=%s,elapsed_ms=%s,"
-            "finished_at=now() WHERE request_id=%s AND status='executing'",
-            (status, code, row_count, elapsed, rid),
+            "UPDATE sql_requests SET status=%s,error_code=%s,row_count=%s,column_count=%s,"
+            "truncated=%s,elapsed_ms=%s,finished_at=now() WHERE request_id=%s AND status='executing'",
+            (status, code, row_count, column_count, truncated, elapsed, rid),
         )
         record(
             conn,
@@ -510,7 +519,7 @@ async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult
             admission,
             status,
             error.code if error else None,
-            result.row_count if result else None,
+            result,
             int((time.monotonic() - started) * 1000),
         )
     except (psycopg.Error, PoolTimeout, TooManyRequests):

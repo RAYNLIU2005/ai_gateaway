@@ -53,12 +53,19 @@ def mutation(request: Request, admin: Admin) -> Iterator[Session]:
 
 
 def event(
-    session: Session, request: Request, admin: Admin, action: str, resource: str, **details: Any
+    session: Session,
+    request: Request,
+    admin: Admin,
+    action: str,
+    resource: str,
+    *,
+    related_request_id: str | None = None,
+    **details: Any,
 ) -> None:
     session.flush()
     session.execute(
         insert(AuditEvent).values(
-            request_id=request.state.request_id,
+            request_id=related_request_id or request.state.request_id,
             actor=f"administrator:{admin.id}",
             action=action,
             resource=resource,

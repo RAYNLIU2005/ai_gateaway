@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
@@ -118,6 +119,7 @@ def test_ldaps_uses_verified_tls_without_starttls(settings, ldap):
 @pytest.fixture
 def plaintext_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key, value in {
+        "SQL_ORIGINAL_KEY": Fernet.generate_key().decode(),
         "MANAGEMENT_DSN": "dbname=management user=manager",
         "EXECUTION_DSN": "dbname=business user=reader",
         "ADMIN_ORIGIN": "http://127.0.0.1:5173",

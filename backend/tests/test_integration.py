@@ -16,6 +16,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.errors import ForeignKeyViolation, InsufficientPrivilege
@@ -60,6 +61,7 @@ def env() -> Environment:
 
     settings = Settings(
         management_dsn=setting("MANAGEMENT_DSN"),
+        sql_original_key=Fernet.generate_key().decode(),
         execution_dsn=setting("EXECUTION_DSN"),
         admin_origin=ORIGIN,
         secure_cookie=False,
@@ -84,6 +86,7 @@ def env() -> Environment:
     # Do not pass unrelated local credentials or configuration into the child process.
     setup_env = {
         "GATEWAY_MANAGEMENT_DSN": settings.management_dsn,
+        "GATEWAY_SQL_ORIGINAL_KEY": settings.sql_original_key,
         "GATEWAY_MANAGEMENT_MIGRATION_DSN": output.migration_dsn,
         "GATEWAY_EXECUTION_DSN": settings.execution_dsn,
         "GATEWAY_ADMIN_ORIGIN": settings.admin_origin,
@@ -635,7 +638,23 @@ def test_department_pilot(env: Environment) -> None:
         pilot.execute(
             "SELECT * FROM information_schema.views", expected=422, code="unsupported_sql"
         )
-        pilot.execute("SELECT * FROM pg_catalog.pg_class", expected=422, code="unsupported_sql")
+        unsupported = "SELECT * FROM pg_catalog.pg_class"
+        denied = pilot.execute(unsupported, expected=422, code="unsupported_sql")
+        denied_rid = denied.headers["x-request-id"]
+        assert pilot.get(f"sql-requests/{denied_rid}/sql")["sql"] == unsupported
+        denied_detail = pilot.get(f"sql-requests/{denied_rid}")
+        assert denied_detail["column_count"] is None and denied_detail["truncated"] is None
+        untrusted = pilot.execute(
+            unsupported, token="invalid", expected=401, code="invalid_execution_token"
+        )
+        with pilot.as_role("owner") as headers:
+            untrusted_rid = untrusted.headers["x-request-id"]
+            assert (
+                client.get(
+                    f"/api/admin/sql-requests/{untrusted_rid}/sql", headers=headers
+                ).status_code
+                == 404
+            )
         pilot.execute(
             "SELECT t.table_name FROM information_schema.tables t, pilot.denied d",
             expected=403,
@@ -644,9 +663,8 @@ def test_department_pilot(env: Environment) -> None:
         duplicate = pilot.application("group", "oc_pilot_group", ["orders", "order_summary"])
         pilot.post(f"approvals/{duplicate['id']}/decisions", decision, who="approver")
         assert pilot.get("permissions")["items"] == grants
-        response = pilot.execute(
-            "SELECT id,label FROM pilot.orders WHERE id >= $1 ORDER BY id", parameters=[1]
-        )
+        original = "-- synthetic audit fixture\nSELECT id,label FROM pilot.orders WHERE id >= $1 ORDER BY id  "
+        response = pilot.execute(original, parameters=[1])
         result = response.json()
         assert (
             result["columns"] == ["id", "label"]
@@ -658,6 +676,8 @@ def test_department_pilot(env: Environment) -> None:
         detail = pilot.get(f"sql-requests/{rid}")
         assert detail["status"] == "succeeded" and len(detail["grant_ids"]) == 1
         assert "sql" not in detail and "parameters" not in detail
+        assert detail["row_count"] == 2 and detail["column_count"] == 2
+        assert detail["truncated"] is True and "rows" not in detail
         summaries = pilot.get(f"sql-requests?request_id={rid}")["items"]
         assert len(summaries) == 1 and "sender_open_id" not in summaries[0]
         assert "sql_fingerprint" not in summaries[0] and "grant_ids" not in summaries[0]
@@ -666,6 +686,54 @@ def test_department_pilot(env: Environment) -> None:
         assert all("details" not in event for event in audits)
         assert "details" in pilot.get(f"audit-events/{audits[0]['id']}")
         audit_id = audits[0]["id"]
+        path = f"/api/admin/sql-requests/{rid}/sql"
+        with pilot.as_role("approver") as headers:
+            assert client.get(path, headers=headers).status_code == 403
+        with (
+            pilot.as_role("owner") as headers,
+            psycopg.connect(env.migration_dsn, autocommit=True) as management,
+        ):
+            management.execute("""
+                ALTER TABLE gateway.audit_events ADD CONSTRAINT test_sql_read_audit_unavailable
+                CHECK (action <> 'sql.original_read') NOT VALID
+            """)
+            try:
+                unavailable = client.get(path, headers=headers)
+                assert unavailable.status_code == 503 and original not in unavailable.text
+            finally:
+                management.execute(
+                    "ALTER TABLE gateway.audit_events DROP CONSTRAINT test_sql_read_audit_unavailable"
+                )
+            raw = client.get(path, headers=headers)
+            assert raw.status_code == 200 and raw.json() == {"sql": original}
+            assert raw.headers["cache-control"] == "no-store"
+            assert any(
+                event["action"] == "sql.original_read"
+                for event in pilot.get(f"audit-events?request_id={rid}")["items"]
+            )
+            with psycopg.connect(env.migration_dsn) as management:
+                stored = management.execute(
+                    "SELECT ciphertext, expires_at - created_at "
+                    "FROM gateway.sql_request_originals JOIN gateway.sql_requests USING (request_id) "
+                    "WHERE request_id=%s",
+                    (rid,),
+                ).fetchone()
+                assert stored is not None and original.encode() not in stored[0]
+                assert stored[1].days == 90
+                management.execute(
+                    "UPDATE gateway.sql_request_originals SET expires_at=now() WHERE request_id=%s",
+                    (rid,),
+                )
+            assert client.get(path, headers=headers).status_code == 404
+            with psycopg.connect(env.settings.management_dsn) as management:
+                management.execute("SELECT gateway.purge_expired_sql_originals()")
+                assert (
+                    management.execute(
+                        "SELECT 1 FROM gateway.sql_request_originals WHERE request_id=%s", (rid,)
+                    ).fetchone()
+                    is None
+                )
+            assert pilot.get(f"sql-requests/{rid}")["row_count"] == 2
         with pilot.as_role("owner") as headers:
             assert (
                 client.get(f"/api/admin/permission-changes/{audit_id}", headers=headers).status_code

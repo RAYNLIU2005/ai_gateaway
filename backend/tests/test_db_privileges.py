@@ -43,6 +43,8 @@ def test_sql_request_acl_is_restricted_for_new_and_upgraded_databases() -> None:
                 "status",
                 "error_code",
                 "row_count",
+                "column_count",
+                "truncated",
                 "elapsed_ms",
                 "finished_at",
             }
@@ -62,6 +64,20 @@ def test_sql_request_acl_is_restricted_for_new_and_upgraded_databases() -> None:
                     (request_id,),
                 )
                 assert updated.rowcount == 1
+                app.execute(
+                    "INSERT INTO gateway.sql_request_originals (request_id,ciphertext) VALUES (%s,%s)",
+                    (request_id, b"synthetic ciphertext"),
+                )
+                for statement in (
+                    "UPDATE gateway.sql_request_originals SET expires_at = now()",
+                    "DELETE FROM gateway.sql_request_originals",
+                ):
+                    with pytest.raises(InsufficientPrivilege), app.transaction():
+                        app.execute(statement)
+                app.execute("SELECT gateway.purge_expired_sql_originals()")
+                assert app.execute(
+                    "SELECT 1 FROM gateway.sql_request_originals WHERE request_id=%s", (request_id,)
+                ).fetchone() == (1,)
                 with pytest.raises(InsufficientPrivilege), app.transaction():
                     app.execute(
                         "UPDATE gateway.sql_requests SET policy_version = 'fixture' "

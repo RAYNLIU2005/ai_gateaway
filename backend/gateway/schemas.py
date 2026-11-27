@@ -248,6 +248,8 @@ class SqlSummary(Output):
 
 
 class SqlRecord(SqlSummary):
+    column_count: int | None
+    truncated: bool | None
     app_id: str | None
     tenant_key: str | None
     chat_id: str | None
@@ -258,6 +260,10 @@ class SqlRecord(SqlSummary):
     sql_fingerprint: str | None
     policy_version: str | None
     finished_at: datetime | None
+
+
+class SqlOriginal(Output):
+    sql: str
 
 
 class AuditSummary(Output):
