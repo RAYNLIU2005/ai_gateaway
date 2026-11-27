@@ -19,7 +19,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import admin, auth, execution, swagger
+from . import admin, auth, catalog, execution, swagger
 from .audit import record
 from .config import Settings
 from .db import Services, execution_pool, management_engine, management_pool
@@ -200,7 +200,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 asyncio.Semaphore(config.execution_concurrency),
                 orm,
             )
-            yield
+            stop_catalog = asyncio.Event()
+            catalog_task = asyncio.create_task(catalog.run(config, management, stop_catalog))
+            try:
+                yield
+            finally:
+                stop_catalog.set()
+                await catalog_task
         finally:
             await business.close()
             await run_in_threadpool(orm.dispose)

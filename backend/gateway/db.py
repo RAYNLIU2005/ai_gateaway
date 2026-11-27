@@ -157,6 +157,12 @@ def migrate(dsn: str, *, expected_database: str, app_role: str) -> None:
                 "GRANT INSERT, UPDATE, DELETE ON admin_sessions, login_rate_limits TO {}"
             ).format(role)
         )
+        conn.execute(sql.SQL("GRANT INSERT, DELETE ON catalog_objects TO {}").format(role))
+        conn.execute(
+            sql.SQL(
+                "GRANT UPDATE (last_attempt_at, last_success_at, status) ON catalog_sync_state TO {}"
+            ).format(role)
+        )
         conn.execute(sql.SQL("GRANT INSERT ON audit_events TO {}").format(role))
         conn.execute(
             sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA gateway TO {}").format(role)

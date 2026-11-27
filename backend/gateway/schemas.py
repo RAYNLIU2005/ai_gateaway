@@ -115,6 +115,24 @@ class ApprovedObject(Output):
     kind: Literal["table", "view"]
 
 
+class CatalogObject(Output):
+    schema_name: str = Field(alias="schema")
+    object_name: str
+    kind: Literal["table", "partitioned_table", "view", "materialized_view", "foreign_table"]
+    registered: bool
+    discovered: bool
+
+
+class CatalogSync(Output):
+    status: Literal["pending", "ok", "failed"]
+    last_attempt_at: datetime | None
+    last_success_at: datetime | None
+
+
+class CatalogPage(Page[CatalogObject]):
+    sync: CatalogSync
+
+
 class ApprovalCreate(Input):
     subject_type: SubjectType
     app_id: Identifier
