@@ -12,9 +12,11 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
@@ -1119,6 +1121,80 @@ def test_direct_object_grants(env: Environment) -> None:
         pilot.delete(f"execution-tokens/{second['id']}")
         assert scope not in pilot.get(scopes)
         pilot.post(route, payload, status=409)
+
+        assert_dashboard(pilot, active)
+
+
+def assert_dashboard(pilot: Pilot, grants: list[dict[str, Any]]) -> None:
+    path = "/api/admin/dashboard"
+    pilot.cli.cookies.clear()
+    assert pilot.cli.get(path, headers={"Origin": ORIGIN}).status_code == 401
+    with pilot.as_role("approver") as headers:
+        assert pilot.cli.get(path + "?range=invalid", headers=headers).status_code == 422
+
+    midnight = datetime.now(ZoneInfo("Asia/Hong_Kong")).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    yesterday = midnight - timedelta(days=1)
+    grant_ids = [g["id"] for g in grants]
+    samples = [
+        ("succeeded", yesterday, [*grant_ids, grant_ids[0]]),
+        ("failed", yesterday + timedelta(hours=1), grant_ids[:1]),
+        ("denied", yesterday + timedelta(hours=1), grant_ids),
+        ("executing", yesterday + timedelta(hours=1), []),
+        ("timed_out", yesterday + timedelta(hours=1), []),
+        ("cancelled", yesterday + timedelta(hours=1), []),
+        ("succeeded", midnight - timedelta(days=7), []),
+        ("succeeded", midnight - timedelta(days=30), []),
+    ]
+    with psycopg.connect(pilot.env.migration_dsn) as conn:
+        request_ids = [uuid4().hex for _ in samples]
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO gateway.sql_requests (request_id, status, created_at, grant_ids) "
+                "VALUES (%s, %s, %s, %s)",
+                [
+                    (rid, status, ts, Jsonb(ids))
+                    for rid, (status, ts, ids) in zip(request_ids, samples, strict=True)
+                ],
+            )
+        conn.commit()
+        try:
+            with pilot.as_role("approver") as headers:
+                response = pilot.cli.get(path + "?range=yesterday", headers=headers)
+            assert response.status_code == 200, response.text
+            assert response.headers["cache-control"] == "no-store"
+            data = response.json()
+            assert data["timezone"] == "Asia/Hong_Kong"
+            assert data["granularity"] == "hour"
+            assert data["counts"] == {
+                "total": 6,
+                "succeeded": 1,
+                "failed": 1,
+                "denied": 1,
+                "executing": 1,
+                "timed_out": 1,
+                "cancelled": 1,
+            }
+            assert [bucket["total"] for bucket in data["trend"]] == [1, 5] + [0] * 22
+            assert datetime.fromisoformat(data["trend"][0]["start"]) == yesterday
+            assert data["objects"] == [
+                {"schema": g["schema"], "object_name": g["object_name"], "request_count": count}
+                for g, count in zip(grants, (2, 1), strict=True)
+            ]
+            today = pilot.get("dashboard?range=today")
+            weekly = pilot.get("dashboard")
+            monthly = pilot.get("dashboard?range=last_30_days")
+            assert weekly["granularity"] == monthly["granularity"] == "day"
+            assert len(weekly["trend"]) == 7 and len(monthly["trend"]) == 30
+            assert len(today["trend"]) == 24
+            assert weekly["counts"]["total"] == today["counts"]["total"] + 6
+            assert monthly["counts"]["total"] == weekly["counts"]["total"] + 1
+            assert today["pending_approvals"] == data["pending_approvals"]
+        finally:
+            conn.execute(
+                "DELETE FROM gateway.sql_requests WHERE request_id = ANY(%s)", (request_ids,)
+            )
 
 
 @pytest.mark.integration

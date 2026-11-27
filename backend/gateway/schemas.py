@@ -355,3 +355,37 @@ class ExecutionResult(Output):
     rows: list[list[Any]]
     row_count: int
     truncated: bool
+
+
+DashboardRange = Literal["today", "yesterday", "last_7_days", "last_30_days"]
+DashboardGranularity = Literal["hour", "day"]
+
+
+class DashboardCounts(BaseModel):
+    total: int
+    succeeded: int = 0
+    failed: int = 0
+    denied: int = 0
+    executing: int = 0
+    timed_out: int = 0
+    cancelled: int = 0
+
+
+class DashboardBucket(BaseModel):
+    start: datetime
+    total: int
+
+
+class DashboardObject(BaseModel):
+    object_schema: str = Field(alias="schema")
+    object_name: str
+    request_count: int
+
+
+class Dashboard(BaseModel):
+    timezone: str
+    granularity: DashboardGranularity
+    counts: DashboardCounts
+    pending_approvals: int
+    trend: list[DashboardBucket]
+    objects: list[DashboardObject]
