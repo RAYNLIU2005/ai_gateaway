@@ -150,6 +150,20 @@ class CatalogPage(Page[CatalogObject]):
     sync: CatalogSync
 
 
+class GrantScope(Input):
+    app_id: Identifier
+    tenant_key: Identifier
+
+
+class DirectGrantCreate(GrantScope):
+    objects: Annotated[list[ObjectRef], Field(min_length=1, max_length=50)]
+
+
+class DirectGrantResult(Output):
+    created: int
+    existing: int
+
+
 class ApprovalCreate(Input):
     subject_type: SubjectType
     app_id: Identifier
@@ -191,7 +205,7 @@ class Grant(Output):
     subject_id: str
     schema_name: str = Field(alias="schema")
     object_name: str
-    approval_id: str
+    approval_id: str | None
     created_at: datetime
     revoked_at: datetime | None
 

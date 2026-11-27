@@ -4,6 +4,7 @@ from fastapi import APIRouter, Request, Response
 from sqlalchemy import func, select, update
 
 from .. import schemas as s
+from ..errors import ApiError
 from .common import (
     ID,
     RECORD_READ_ROLES,
@@ -11,6 +12,7 @@ from .common import (
     EventID,
     Limit,
     Offset,
+    SubjectID,
     User,
     event,
     found,
@@ -19,10 +21,11 @@ from .common import (
     mutation,
     require,
 )
-from .models import ApprovedObject, AuditEvent, ObjectGrant
+from .grant_service import grant_objects
+from .models import ApprovedObject, AuditEvent, ExecutionToken, FeishuSubject, ObjectGrant
 from .records import audit_summary_query
 
-PERMISSION_ACTIONS = ("approval.approved", "grant.revoked")
+PERMISSION_ACTIONS = ("approval.approved", "grant.direct_created", "grant.revoked")
 
 router = APIRouter()
 
@@ -63,6 +66,78 @@ def get_permission_change(event_id: EventID, request: Request, admin: User):
                 )
             )
         )
+
+
+def active_scopes():
+    return select(ExecutionToken.app_id, ExecutionToken.tenant_key).where(
+        ExecutionToken.revoked_at.is_(None),
+        ExecutionToken.expires_at > func.statement_timestamp(),
+    )
+
+
+@router.get("/object-grants/scopes", response_model=list[s.GrantScope])
+def grant_scopes(request: Request, admin: User):
+    require(admin, "owner")
+    with management_session(request) as session:
+        return (
+            session.execute(
+                active_scopes()
+                .distinct()
+                .order_by(ExecutionToken.app_id, ExecutionToken.tenant_key)
+            )
+            .mappings()
+            .all()
+        )
+
+
+@router.post(
+    "/feishu-subjects/{subject_type}/{subject_id}/object-grants",
+    status_code=201,
+    response_model=s.DirectGrantResult,
+)
+def create_direct_grants(
+    subject_type: s.SubjectType,
+    subject_id: SubjectID,
+    payload: s.DirectGrantCreate,
+    request: Request,
+    admin: Editor,
+) -> s.DirectGrantResult:
+    require(admin, "owner")
+    with mutation(request, admin) as session:
+        found(session.get(FeishuSubject, (subject_type, subject_id)))
+        scope_exists = (
+            active_scopes()
+            .where(
+                ExecutionToken.app_id == payload.app_id,
+                ExecutionToken.tenant_key == payload.tenant_key,
+            )
+            .exists()
+        )
+        if not session.scalar(select(scope_exists)):
+            raise ApiError(
+                409, "grant_scope_unavailable", "This scope has no active execution token"
+            )
+        ids = grant_objects(
+            session,
+            subject_type=subject_type,
+            subject_id=subject_id,
+            scope=payload,
+            refs=payload.objects,
+            approval_id=None,
+        )
+        if ids:
+            event(
+                session,
+                request,
+                admin,
+                "grant.direct_created",
+                subject_id,
+                subject_type=subject_type,
+                app_id=payload.app_id,
+                tenant_key=payload.tenant_key,
+                grant_ids=ids,
+            )
+    return s.DirectGrantResult(created=len(ids), existing=len(payload.objects) - len(ids))
 
 
 @router.delete("/object-grants/{entry_id}", status_code=204)

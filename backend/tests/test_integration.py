@@ -755,6 +755,127 @@ def test_department_pilot(env: Environment) -> None:
 
 
 @pytest.mark.integration
+def test_direct_object_grants(env: Environment) -> None:
+    with TestClient(create_app(env.settings), base_url="http://127.0.0.1:8000") as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        existing = next(
+            (
+                row
+                for row in pilot.get("administrators")["items"]
+                if row["username"] == env.approver_username
+            ),
+            None,
+        )
+        if existing is None:
+            pilot.post("administrators", {"username": env.approver_username, "role": "approver"})
+        elif not existing["enabled"]:
+            with pilot.as_role("owner") as headers:
+                assert (
+                    client.patch(
+                        f"/api/admin/administrators/{existing['id']}",
+                        headers=headers,
+                        json={"enabled": True},
+                    ).status_code
+                    == 200
+                )
+        approver, pilot.approver_cookie = pilot.login(env.approver_username, env.approver_password)
+        pilot.approver_csrf = approver["csrf_token"]
+        approvals = pilot.get("approvals")["total"]
+        subject = "fixture_direct_grant"
+        scope = {"app_id": "direct_fixture", "tenant_key": "direct_tenant"}
+        route = f"feishu-subjects/person/{subject}/object-grants"
+        scopes = "object-grants/scopes"
+        token_body = {"name": "direct fixture", "expires_in_days": 1, **scope}
+        refs = [{"schema": "pilot", "object_name": value} for value in ("orders", "order_summary")]
+        payload = {**scope, "objects": refs}
+        pilot.post(
+            "feishu-subjects",
+            {"subject_type": "person", "subject_id": subject, "name": "Direct fixture"},
+        )
+        assert scope not in pilot.get(scopes)
+        pilot.post(route, payload, status=409)
+        token = pilot.post("execution-tokens", token_body).json()
+        second = pilot.post("execution-tokens", token_body).json()
+        assert pilot.get(scopes).count(scope) == 1
+        with pilot.as_role("approver") as headers:
+            assert client.get(f"/api/admin/{scopes}", headers=headers).status_code == 403
+        pilot.post(route, payload, who="approver", status=403)
+        with pilot.as_role("owner") as headers:
+            del headers["X-CSRF-Token"]
+            assert (
+                client.post(f"/api/admin/{route}", headers=headers, json=payload).status_code == 403
+            )
+        pilot.post(f"feishu-subjects/group/{subject}/object-grants", payload, status=404)
+        pilot.post(
+            route,
+            {**payload, "objects": [refs[0], {"schema": "pilot", "object_name": "missing"}]},
+            status=422,
+        )
+        pilot.post(route, {**payload, "objects": [refs[0], refs[0]]}, status=422)
+
+        def grants():
+            return [
+                row for row in pilot.get("permissions")["items"] if row["subject_id"] == subject
+            ]
+
+        with psycopg.connect(env.migration_dsn, autocommit=True) as conn:
+            conn.execute(
+                "ALTER TABLE gateway.audit_events ADD CONSTRAINT direct_test_audit_block "
+                "CHECK (action <> 'grant.direct_created') NOT VALID"
+            )
+            try:
+                pilot.post(route, payload, status=503)
+                assert grants() == []
+            finally:
+                conn.execute(
+                    "ALTER TABLE gateway.audit_events DROP CONSTRAINT direct_test_audit_block"
+                )
+        assert pilot.post(route, payload).json() == {"created": 2, "existing": 0}
+        assert pilot.post(route, payload).json() == {"created": 0, "existing": 2}
+        active = grants()
+        assert len(active) == 2 and all(g["approval_id"] is None for g in active)
+        assert pilot.get("approvals")["total"] == approvals
+        change = pilot.get("permission-changes")["items"][0]
+        assert change["action"] == "grant.direct_created"
+        assert set(pilot.get(f"permission-changes/{change['id']}")["details"]["grant_ids"]) == {
+            g["id"] for g in active
+        }
+        context = {**scope, "chat_type": "p2p", "sender_open_id": subject}
+        pilot.execute(context=context, token=token["token"])
+        pilot.execute(
+            context={**context, "chat_type": "group", "chat_id": subject},
+            token=token["token"],
+            expected=403,
+            code="object_not_granted",
+        )
+        for scope_delta in (
+            {"tenant_key": "another_direct_tenant"},
+            {"app_id": "another_direct_app"},
+        ):
+            other_token = pilot.post("execution-tokens", {**token_body, **scope_delta}).json()
+            pilot.execute(
+                context={**context, **scope_delta},
+                token=other_token["token"],
+                expected=403,
+                code="object_not_granted",
+            )
+            pilot.delete(f"execution-tokens/{other_token['id']}")
+        orders = next(g for g in active if g["object_name"] == "orders")
+        pilot.delete(f"object-grants/{orders['id']}")
+        pilot.execute(
+            context=context, token=token["token"], expected=403, code="object_not_granted"
+        )
+        assert pilot.post(route, payload).json() == {"created": 1, "existing": 1}
+        pilot.delete(f"execution-tokens/{token['id']}")
+        pilot.execute(context=context, token=second["token"])
+        pilot.delete(f"execution-tokens/{second['id']}")
+        assert scope not in pilot.get(scopes)
+        pilot.post(route, payload, status=409)
+
+
+@pytest.mark.integration
 def test_invalid_ldap_certificate_fails_closed(env: Environment) -> None:
     with TestClient(
         create_app(replace(env.settings, ldap_ca_file=None)), base_url="http://127.0.0.1:8000"

@@ -1,26 +1,13 @@
 from uuid import uuid4
 
-from sqlalchemy import func, select, tuple_, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
 from .common import found
-from .models import Approval, ApprovedObject, FeishuSubject, ObjectGrant
-
-
-def ensure_objects(session: Session, refs: list[s.ObjectRef]) -> None:
-    pairs = {(ref.schema_name, ref.object_name) for ref in refs}
-    if len(pairs) != len(refs):
-        raise ApiError(422, "duplicate_object", "Object names must be unique in an application")
-    count = session.scalar(
-        select(func.count())
-        .select_from(ApprovedObject)
-        .where(tuple_(ApprovedObject.schema, ApprovedObject.object_name).in_(pairs))
-    )
-    if count != len(pairs):
-        raise ApiError(422, "unregistered_object", "An object is not in the reviewed registry")
+from .grant_service import ensure_objects, grant_objects
+from .models import Approval, FeishuSubject
 
 
 def submit(session: Session, payload: s.ApprovalCreate, actor_id: str) -> Approval:
@@ -32,39 +19,14 @@ def submit(session: Session, payload: s.ApprovalCreate, actor_id: str) -> Approv
 
 
 def activate_grants(session: Session, approval: Approval) -> list[str]:
-    refs = [s.ObjectRef.model_validate(ref) for ref in approval.objects]
-    ensure_objects(session, refs)
-    grant_ids: list[str] = []
-    for ref in refs:
-        statement = (
-            insert(ObjectGrant)
-            .values(
-                id=uuid4().hex,
-                subject_type=approval.subject_type,
-                app_id=approval.app_id,
-                tenant_key=approval.tenant_key,
-                subject_id=approval.subject_id,
-                schema=ref.schema_name,
-                object_name=ref.object_name,
-                approval_id=approval.id,
-            )
-            .on_conflict_do_nothing(
-                index_elements=[
-                    ObjectGrant.subject_type,
-                    ObjectGrant.app_id,
-                    ObjectGrant.tenant_key,
-                    ObjectGrant.subject_id,
-                    ObjectGrant.schema,
-                    ObjectGrant.object_name,
-                ],
-                index_where=ObjectGrant.revoked_at.is_(None),
-            )
-            .returning(ObjectGrant.id)
-        )
-        grant_id = session.scalar(statement)
-        if grant_id is not None:
-            grant_ids.append(grant_id)
-    return grant_ids
+    return grant_objects(
+        session,
+        subject_type=approval.subject_type,
+        subject_id=approval.subject_id,
+        scope=s.GrantScope(app_id=approval.app_id, tenant_key=approval.tenant_key),
+        refs=[s.ObjectRef.model_validate(ref) for ref in approval.objects],
+        approval_id=approval.id,
+    )
 
 
 def decide(

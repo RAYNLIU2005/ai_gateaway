@@ -84,7 +84,7 @@ class ObjectGrant(Base):
     subject_id: Mapped[str]
     schema: Mapped[str]
     object_name: Mapped[str]
-    approval_id: Mapped[str]
+    approval_id: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
     revoked_at: Mapped[datetime | None]
 

@@ -11,11 +11,13 @@ from sqlalchemy.orm import Session
 from ..auth import Admin, current_admin, mutating_admin
 from ..db import Services
 from ..errors import ApiError
+from ..schemas import IDENTIFIER_PATTERN
 from .models import Administrator, AuditEvent
 
 User = Annotated[Admin, Depends(current_admin)]
 Editor = Annotated[Admin, Depends(mutating_admin)]
 ID = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
+SubjectID = Annotated[str, Path(pattern=IDENTIFIER_PATTERN)]
 EventID = Annotated[int, Path(gt=0, le=2**63 - 1)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=100000)]

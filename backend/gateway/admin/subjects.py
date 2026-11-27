@@ -1,17 +1,25 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Path, Request
+from fastapi import APIRouter, Request
 from psycopg.errors import UniqueViolation
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .. import schemas as s
 from ..errors import ApiError
-from .common import Editor, Limit, Offset, User, event, found, list_page, mutation, require
+from .common import (
+    Editor,
+    Limit,
+    Offset,
+    SubjectID,
+    User,
+    event,
+    found,
+    list_page,
+    mutation,
+    require,
+)
 from .models import FeishuSubject
 
 router = APIRouter(prefix="/feishu-subjects")
-SubjectID = Annotated[str, Path(pattern=s.IDENTIFIER_PATTERN)]
 
 
 @router.get("", response_model=s.Page[s.FeishuSubject])
