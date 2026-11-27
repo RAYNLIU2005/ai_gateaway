@@ -43,6 +43,7 @@ const columns: Column<CatalogObject>[] = [
   { key: 'schema', title: 'Schema', mono: true, value: (row) => row.schema },
   { key: 'object_name', title: '对象名称', mono: true, value: (row) => row.object_name },
   { key: 'kind', title: '类型', value: (row) => kindLabel(row.kind) },
+  { key: 'usage_count', title: '累计使用次数', value: (row) => row.usage_count },
   { key: 'registered', title: '登记状态', value: (row) => (row.registered ? '已登记' : '未登记') },
   {
     key: 'discovered',

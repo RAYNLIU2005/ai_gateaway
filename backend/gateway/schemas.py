@@ -136,6 +136,7 @@ class CatalogObject(Output):
     kind: Literal["table", "partitioned_table", "view", "materialized_view", "foreign_table"]
     registered: bool
     discovered: bool
+    usage_count: int = Field(ge=0)
     direct_grant_state: Literal["registered", "review_required", "unsupported"]
 
 

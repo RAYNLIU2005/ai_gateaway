@@ -100,10 +100,17 @@ def read_catalog(
             ).fetchone()
         )
         rows = conn.execute(
-            sql.SQL("SELECT * FROM ")
+            sql.SQL("""
+                SELECT page.*, coalesce(usage.usage_count, 0) AS usage_count
+                FROM (SELECT * FROM
+                """)
             + source
             + where
-            + sql.SQL(" ORDER BY schema, object_name LIMIT %s OFFSET %s"),
+            + sql.SQL("""
+                  ORDER BY schema, object_name LIMIT %s OFFSET %s) AS page
+                LEFT JOIN object_usage_counts AS usage USING (schema, object_name)
+                ORDER BY page.schema, page.object_name
+                """),
             (*params, limit, offset),
         ).fetchall()
     return {"items": rows, "total": count["total"], "limit": limit, "offset": offset, "sync": sync}

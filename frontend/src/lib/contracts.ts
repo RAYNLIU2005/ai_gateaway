@@ -75,6 +75,7 @@ export interface RegistryObject extends ObjectRef {
 export interface CatalogObject extends RegistryObject {
   registered: boolean
   discovered: boolean
+  usage_count: number
   granted?: boolean
   direct_grant_state?: 'registered' | 'review_required' | 'unsupported'
 }

@@ -20,6 +20,7 @@ const item = (
   object_name,
   kind: 'table',
   direct_grant_state,
+  usage_count: 0,
   registered: direct_grant_state === 'registered',
   discovered: true,
 })

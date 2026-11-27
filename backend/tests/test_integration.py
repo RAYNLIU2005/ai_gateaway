@@ -824,7 +824,7 @@ def test_department_pilot(env: Environment) -> None:
         def catalog_usage() -> dict[str, int]:
             return {
                 row["object_name"]: row["usage_count"]
-                for row in pilot.get("objects?schema=pilot")["items"]
+                for row in pilot.get("object-catalog?schema=pilot")["items"]
             }
 
         assert catalog_usage()["orders"] == catalog_usage()["order_summary"] == 0
@@ -842,6 +842,21 @@ def test_department_pilot(env: Environment) -> None:
                 (successes[0].headers["x-request-id"],),
             )
         assert catalog_usage()["orders"] == catalog_usage()["order_summary"] == 2
+
+        # Replay the migration against real historical requests, then roll it back.
+        migration = Path(__file__).resolve().parents[1] / "migrations/019_object_usage_counts.sql"
+        with psycopg.connect(env.migration_dsn) as management:
+            with management.transaction(force_rollback=True):
+                management.execute("""
+                    DROP TRIGGER count_successful_object_usage ON gateway.sql_requests;
+                    DROP FUNCTION gateway.count_successful_object_usage();
+                    DROP TABLE gateway.object_usage_counts;
+                    """)
+                management.execute(migration.read_text(encoding="utf-8"))
+                assert management.execute("""
+                    SELECT object_name, usage_count FROM gateway.object_usage_counts
+                    WHERE schema='pilot' ORDER BY object_name
+                    """).fetchall() == [("order_summary", 2), ("orders", 2)]
 
         original = "-- synthetic audit fixture\nSELECT id,label FROM pilot.orders WHERE id >= $1 ORDER BY id  "
         response = pilot.execute(original, parameters=[1])
@@ -1082,7 +1097,9 @@ def test_department_pilot(env: Environment) -> None:
                 "CHECK (action <> 'sql.succeeded') NOT VALID"
             )
             try:
+                before_usage = catalog_usage()
                 response = pilot.execute(expected=503, code="execution_outcome_pending")
+                assert catalog_usage() == before_usage
                 pending_id = response.headers["x-request-id"]
                 assert "rows" not in response.json()
                 assert pilot.get(f"sql-requests/{pending_id}")["status"] == "executing"
@@ -1813,6 +1830,7 @@ def test_periodic_catalog_preserves_registration_and_last_good_snapshot(env: Env
                     "direct_grant_state": "unsupported",
                     "registered": False,
                     "discovered": True,
+                    "usage_count": 0,
                 }
                 assert find(first["items"], "catalog_fixture", "mv")["kind"] == "materialized_view"
                 assert (
