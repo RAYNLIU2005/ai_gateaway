@@ -2,6 +2,7 @@
 
 install:
 	cd backend && uv sync --locked
+	npm ci --prefix backend/swagger --ignore-scripts
 	cd frontend && npm ci
 
 hooks:

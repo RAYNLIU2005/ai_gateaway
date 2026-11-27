@@ -19,7 +19,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import admin, auth, execution
+from . import admin, auth, execution, swagger
 from .audit import record
 from .config import Settings
 from .db import Services, execution_pool, management_engine, management_pool
@@ -217,6 +217,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(admin.router)
     app.include_router(execution.router)
+    app.include_router(swagger.router)
 
     @app.get("/healthz", include_in_schema=False)
     def live() -> dict[str, bool]:

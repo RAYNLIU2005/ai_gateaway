@@ -76,6 +76,10 @@ GATEWAY_LDAP_ALLOW_PLAINTEXT=true
 
 保持前后端只监听回环地址，不对外代理。将目录地址、Base DN 和只读查询账号配置写入本机未跟踪的 `.env`，无需填写 `GATEWAY_LDAP_CA_FILE`。此模式不使用 LDAPS 或 StartTLS，查询账号和登录用户的 Bind 密码均不加密；来源 IP 白名单不能替代链路加密。关闭该开关或不设置它时，`ldap://` 仍强制 StartTLS，且失败不会降级。生产保留证书校验，不得启用此例外。
 
+## API 文档
+
+Swagger UI 默认关闭。需要浏览接口时，可在后端环境中设置 `GATEWAY_SWAGGER_UI_ENABLED=true`，重启后访问 `/docs`。页面使用同源的 `/openapi.json` 和本地静态资源，不提供「Try it out」，也不持久化授权信息。`make install` 会安装锁定的资源；如果仅安装了 Python 依赖，请从仓库根目录执行 `npm ci --prefix backend/swagger --ignore-scripts`。不需要文档页的部署可以不安装这组资源；对公网部署建议保留默认关闭状态。
+
 ## Agent 调用契约
 
 以运行中的 `/openapi.json` 为接口契约。`POST /api/sql-executions` 接受 HTTPS `Authorization: Bearer <后台签发的执行令牌>`，`Content-Type: application/json`。下面完全是虚构输入：

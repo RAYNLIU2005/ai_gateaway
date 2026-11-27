@@ -33,6 +33,7 @@ class Settings:
     execution_timeout_ms: int = 3000
     execution_concurrency: int = 4
     management_pool_size: int = 6
+    swagger_ui_enabled: bool = False
 
     def __post_init__(self) -> None:
         try:
@@ -127,6 +128,7 @@ class Settings:
             ldap_directory_id=os.getenv("GATEWAY_LDAP_DIRECTORY_ID", "department"),
             source_id=os.getenv("GATEWAY_SOURCE_ID", "department"),
             secure_cookie=boolean("GATEWAY_SECURE_COOKIE", "true"),
+            swagger_ui_enabled=boolean("GATEWAY_SWAGGER_UI_ENABLED", "false"),
             ldap_allow_plaintext=boolean("GATEWAY_LDAP_ALLOW_PLAINTEXT", "false"),
             ldap_timeout_seconds=number("GATEWAY_LDAP_TIMEOUT_SECONDS", 3),
             session_ttl_seconds=number("GATEWAY_SESSION_TTL_SECONDS", 3600),

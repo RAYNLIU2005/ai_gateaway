@@ -1,0 +1,82 @@
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from gateway.config import Settings
+from gateway.main import create_app
+
+
+@pytest.fixture
+def gateway_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key, value in {
+        "MANAGEMENT_DSN": "dbname=management user=management_app",
+        "EXECUTION_DSN": "dbname=business user=business_reader",
+        "ADMIN_ORIGIN": "https://admin.example.invalid",
+        "SECURE_COOKIE": "true",
+        "LDAP_URI": "ldaps://ldap.example.invalid",
+        "LDAP_ALLOW_PLAINTEXT": "false",
+        "LDAP_BASE_DN": "dc=example,dc=invalid",
+        "LDAP_BIND_DN": "cn=reader,dc=example,dc=invalid",
+        "LDAP_BIND_PASSWORD": "example-only",
+    }.items():
+        monkeypatch.setenv(f"GATEWAY_{key}", value)
+    monkeypatch.delenv("GATEWAY_SWAGGER_UI_ENABLED", raising=False)
+
+
+def make_client(root_path: str = "") -> TestClient:
+    settings = Settings.from_env()
+    app = create_app(settings)
+    # Exercise documentation without opening LDAP or database connections.
+    app.state.services = SimpleNamespace(settings=settings)
+    return TestClient(app, root_path=root_path)
+
+
+def test_swagger_disabled_by_default_preserves_openapi(gateway_env: None) -> None:
+    client = make_client()
+    assert client.get("/docs").status_code == 404
+    assert client.get("/docs/assets/swagger-ui-bundle.js").status_code == 404
+    assert client.get("/openapi.json").status_code == 200
+
+
+def test_enabled_swagger_uses_only_local_assets_and_disables_submissions(
+    gateway_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    baseline = make_client().get("/openapi.json").json()
+    monkeypatch.setenv("GATEWAY_SWAGGER_UI_ENABLED", "true")
+    client = make_client(root_path="/gateway")
+    page = client.get("/gateway/docs")
+    assert page.status_code == 200
+    assert "url: '/gateway/openapi.json'" in page.text
+    assert '"supportedSubmitMethods": []' in page.text
+    assert '"persistAuthorization": false' in page.text
+    assert '"validatorUrl": null' in page.text
+    assert "http://" not in page.text and "https://" not in page.text
+    for asset, media_type in (
+        ("swagger-ui-bundle.js", "text/javascript"),
+        ("swagger-ui.css", "text/css"),
+        ("favicon-32x32.png", "image/png"),
+    ):
+        path = f"/gateway/docs/assets/{asset}"
+        assert path in page.text
+        resource = client.get(path)
+        assert resource.status_code == 200
+        assert resource.headers["content-type"].startswith(media_type)
+        assert resource.content
+    assert client.get("/gateway/docs/assets/package.json").status_code == 404
+    assert client.get("/gateway/docs/oauth2-redirect").status_code == 404
+    # FastAPI can add a deployment prefix to `servers`; operations and schemas are unchanged.
+    schema_response = client.get("/gateway/openapi.json")
+    assert schema_response.status_code == 200
+    schema = schema_response.json()
+    assert schema["paths"] == baseline["paths"]
+    assert schema["components"] == baseline["components"]
+    assert make_client().get("/openapi.json").json() == baseline
+
+
+def test_invalid_swagger_switch_is_rejected(
+    gateway_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GATEWAY_SWAGGER_UI_ENABLED", "yes")
+    with pytest.raises(ValueError, match="GATEWAY_SWAGGER_UI_ENABLED must be true or false"):
+        Settings.from_env()

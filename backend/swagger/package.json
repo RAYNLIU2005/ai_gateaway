@@ -1,0 +1,7 @@
+{
+  "name": "ai-chat-gateway-swagger-assets",
+  "private": true,
+  "dependencies": {
+    "swagger-ui-dist": "5.36.0"
+  }
+}
