@@ -14,12 +14,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.errors import ForeignKeyViolation, InsufficientPrivilege
+from psycopg.types.json import Jsonb
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -446,18 +448,34 @@ class Pilot:
             assert resp.headers["x-request-id"] == resp.json()["error"]["request_id"]
         return resp
 
-    def application(self, kind: str, sub: str, objects: list[str]) -> dict[str, Any]:
-        return self.post(
-            "approvals",
-            {
-                "subject_type": kind,
-                "subject_id": sub,
-                "app_id": "cli_pilot",
-                "tenant_key": "tenant_pilot",
-                "reason": "department pilot",
-                "objects": [{"schema": "pilot", "object_name": obj} for obj in objects],
-            },
-        ).json()
+    def legacy_application(
+        self,
+        kind: str,
+        sub: str,
+        objects: list[str],
+        *,
+        requested_by: str,
+        app_id: str = "cli_pilot",
+        tenant_key: str = "tenant_pilot",
+    ) -> dict[str, Any]:
+        # Pre-upgrade manual applications still exercise the real decision and grant APIs.
+        entry_id = uuid4().hex
+        with psycopg.connect(self.env.settings.management_dsn) as conn:
+            conn.execute(
+                """INSERT INTO gateway.approvals
+                (id, subject_type, app_id, tenant_key, subject_id, objects, reason, requested_by)
+                VALUES (%s, %s, %s, %s, %s, %s, 'department pilot', %s)""",
+                (
+                    entry_id,
+                    kind,
+                    app_id,
+                    tenant_key,
+                    sub,
+                    Jsonb([{"schema": "pilot", "object_name": obj} for obj in objects]),
+                    requested_by,
+                ),
+            )
+        return self.get(f"approvals/{entry_id}")
 
 
 TABLE_METADATA = """
@@ -571,7 +589,9 @@ def test_department_pilot(env: Environment) -> None:
             code="source_scope_mismatch",
         )
 
-        pending = pilot.application("group", "oc_pilot_group", ["orders", "order_summary"])
+        pending = pilot.legacy_application(
+            "group", "oc_pilot_group", ["orders", "order_summary"], requested_by=owner["id"]
+        )
         assert pending["status"] == "pending"
         assert "reason" not in pilot.get("approvals")["items"][0]
         assert pilot.get(f"approvals/{pending['id']}")["reason"] == "department pilot"
@@ -644,7 +664,9 @@ def test_department_pilot(env: Environment) -> None:
             expected=403,
             code="object_not_granted",
         )
-        duplicate = pilot.application("group", "oc_pilot_group", ["orders", "order_summary"])
+        duplicate = pilot.legacy_application(
+            "group", "oc_pilot_group", ["orders", "order_summary"], requested_by=owner["id"]
+        )
         pilot.post(f"approvals/{duplicate['id']}/decisions", decision, who="approver")
         assert pilot.get("permissions")["items"] == grants
         response = pilot.execute(
@@ -698,23 +720,26 @@ def test_department_pilot(env: Environment) -> None:
 
         person = {"chat_type": "p2p", "chat_id": "oc_direct", "sender_open_id": "ou_direct"}
         pilot.execute(context=person, expected=403, code="object_not_granted")
-        pilot.post(
+        before_oa_disabled = pilot.get("approvals")["total"]
+        disabled = pilot.post(
             "approvals",
             {
                 "subject_type": "person",
                 "subject_id": "ou_direct",
                 "app_id": "cli_pilot",
                 "tenant_key": "tenant_pilot",
-                "reason": "unregistered person",
+                "reason": "OA disabled",
                 "objects": [{"schema": "pilot", "object_name": "orders"}],
             },
-            status=404,
+            status=503,
         )
+        assert disabled.json()["error"]["code"] == "oa_disabled"
+        assert pilot.get("approvals")["total"] == before_oa_disabled
         direct = {"subject_type": "person", "subject_id": "ou_direct", "name": "Direct user"}
         assert pilot.post("feishu-subjects", direct).json() == direct
         assert pilot.get("feishu-subjects?subject_type=person")["items"] == [direct]
         assert len(pilot.get("feishu-subjects")["items"]) == 2
-        req = pilot.application("person", "ou_direct", ["orders"])
+        req = pilot.legacy_application("person", "ou_direct", ["orders"], requested_by=owner["id"])
         pilot.post(f"approvals/{req['id']}/decisions", decision, who="approver")
         pilot.execute(context=person)
         assert pilot.execute(ALL_TABLE_METADATA, context=person).json()["rows"] == [
@@ -735,7 +760,9 @@ def test_department_pilot(env: Environment) -> None:
             "feishu-subjects",
             {"subject_type": "person", "subject_id": "ou_declined", "name": "Declined user"},
         )
-        denied_scope = pilot.application("person", "ou_declined", ["orders"])
+        denied_scope = pilot.legacy_application(
+            "person", "ou_declined", ["orders"], requested_by=owner["id"]
+        )
         pilot.post(
             f"approvals/{denied_scope['id']}/decisions",
             {"decision": "rejected", "reason": "not needed"},
@@ -750,17 +777,13 @@ def test_department_pilot(env: Environment) -> None:
             row for row in pilot.get("permissions")["items"] if row["subject_type"] == "person"
         )
         grant_route = "object-catalog/grants?schema=pilot&object_name=orders"
-        scoped_app = pilot.post(
-            "approvals",
-            {
-                "subject_type": "group",
-                "app_id": "cli_pilot",
-                "tenant_key": "second_tenant",
-                "subject_id": "oc_pilot_group",
-                "objects": [{"schema": "pilot", "object_name": "orders"}],
-                "reason": "check tenant isolation",
-            },
-        ).json()
+        scoped_app = pilot.legacy_application(
+            "group",
+            "oc_pilot_group",
+            ["orders"],
+            requested_by=owner["id"],
+            tenant_key="second_tenant",
+        )
         pilot.post(f"approvals/{scoped_app['id']}/decisions", decision, who="approver")
         for scope in ({"tenant_key": "third_tenant"}, {"app_id": "other_app"}):
             other_token = pilot.post(
@@ -1141,16 +1164,9 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
                 {**scope, "objects": [{"schema": "pilot", "object_name": object_name}]},
             )
 
-        pending = pilot.post(
-            "approvals",
-            {
-                **scope,
-                "subject_type": "group",
-                "subject_id": subject_id,
-                "reason": "Discovery fixture",
-                "objects": [{"schema": "pilot", "object_name": "order_summary"}],
-            },
-        ).json()
+        pending = pilot.legacy_application(
+            "group", subject_id, ["order_summary"], requested_by=owner["id"], **scope
+        )
         assert pending["status"] == "pending"
 
         def business_connection_forbidden() -> None:
@@ -1303,16 +1319,6 @@ def test_direct_grant_reviewed_catalog_objects(env: Environment) -> None:
         )
         assert pilot.post(route, {**payload, "confirm_catalog_review": "true"}, status=422)
         approvals = pilot.get("approvals")["total"]
-        pilot.post(
-            "approvals",
-            {
-                **payload,
-                "subject_type": "person",
-                "subject_id": subject,
-                "reason": "The candidate is not yet registered.",
-            },
-            status=422,
-        )
         context = {**scope, "chat_type": "p2p", "sender_open_id": subject}
         query = "SELECT id FROM pilot.review_candidate"
         pilot.execute(
@@ -1708,6 +1714,143 @@ def test_oa_route_requires_agent_authentication(env: Environment) -> None:
         }
         response = client.post("/api/agent/approvals", json=body)
         assert response.status_code == 401, response.text
+
+
+@pytest.mark.integration
+def test_admin_approval_uses_registered_person_for_oa(
+    env: Environment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = FeishuOASettings(
+        "cli_admin_oa_fixture",
+        "synthetic-secret",
+        "tenant_admin_oa_fixture",
+        "239BD14D-5C03-4EF3-9C90-B55F325614CB",
+        "reason",
+        "details",
+        "object",
+    )
+    person = "ou_00000000000000000000000000000008"
+    instance = "4FC6DCB3-D83F-4ECC-B8E1-CC9B6CE64A8A"
+
+    class StubOA(FeishuOAClient):
+        remote: dict[str, Any]
+
+        def create(
+            self, definition: str, applicant: str, uuid: str, form: list[dict[str, Any]]
+        ) -> str:
+            assert applicant == person
+            assert form[0]["value"] == f"授权主体（个人）：{person}\n申请原因：OA admin fixture"
+            self.remote = {
+                "approval_code": definition,
+                "open_id": applicant,
+                "uuid": uuid,
+                "form": json.dumps(form),
+                "status": "APPROVED",
+                "instance_code": instance,
+            }
+            return instance
+
+        def get(self, instance_or_uuid: str) -> dict[str, Any]:
+            assert instance_or_uuid == instance
+            return self.remote
+
+    async def manual_worker(*args: Any) -> None:
+        pass
+
+    monkeypatch.setattr(oa_approvals, "run", manual_worker)
+    app = create_app(replace(env.settings, feishu_oa=config))
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.14", 50000)) as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        scope = {"app_id": config.app_id, "tenant_key": config.tenant_key}
+        pilot.post(
+            "feishu-subjects", {"subject_type": "person", "subject_id": person, "name": "OA person"}
+        )
+        group = {"subject_type": "group", "subject_id": "oc_admin_oa_fixture"}
+        pilot.post("feishu-subjects", {**group, "name": "OA group"})
+        payload = {
+            **scope,
+            "subject_type": "person",
+            "subject_id": person,
+            "objects": [{"schema": "pilot", "object_name": "orders"}],
+            "reason": "OA admin fixture",
+        }
+        created = pilot.post("approvals", payload)
+        row = created.json()
+        entry_id = row["id"]
+        assert row["requested_by"] == owner["id"]
+        assert row["oa_status"] == "queued" and row["oa_applicant_open_id"] == person
+        assert row["status"] == "pending" and row["oa_instance_code"] is None
+        audits = pilot.get(f"audit-events?request_id={created.headers['x-request-id']}")["items"]
+        assert [(event["action"], event["actor"], event["resource"]) for event in audits] == [
+            ("oa.requested", f"administrator:{owner['id']}", entry_id)
+        ]
+        assert (
+            pilot.post(
+                f"approvals/{entry_id}/decisions",
+                {"decision": "approved", "reason": "Bypass"},
+                status=409,
+            ).json()["error"]["code"]
+            == "oa_decision_required"
+        )
+        before = pilot.get("approvals")["total"]
+        invalid = {
+            "subject_type": "person",
+            "subject_id": "legacy_no_open_id",
+            "name": "Legacy person",
+        }
+        pilot.post("feishu-subjects", invalid)
+        for body, status, code in (
+            ({**payload, "subject_id": "ou_00000000000000000000000000000009"}, 404, "not_found"),
+            ({**payload, "subject_id": invalid["subject_id"]}, 422, "invalid_oa_applicant"),
+            ({**payload, "tenant_key": "wrong_tenant"}, 403, "oa_scope_not_enabled"),
+            ({**payload, **group}, 422, "oa_group_requires_agent"),
+            ({**payload, "oa_applicant_open_id": "override"}, 422, "invalid_request"),
+            (
+                {**payload, "objects": [{"schema": "pilot", "object_name": "not_registered"}]},
+                422,
+                "unregistered_object",
+            ),
+        ):
+            assert pilot.post("approvals", body, status=status).json()["error"]["code"] == code
+        with psycopg.connect(env.migration_dsn, autocommit=True) as management:
+            management.execute(
+                "ALTER TABLE gateway.audit_events ADD CONSTRAINT test_oa_admin_audit_unavailable "
+                "CHECK (action <> 'oa.requested') NOT VALID"
+            )
+            try:
+                failed = pilot.post("approvals", payload, status=503)
+                assert failed.json()["error"]["code"] == "management_unavailable"
+            finally:
+                management.execute(
+                    "ALTER TABLE gateway.audit_events DROP CONSTRAINT test_oa_admin_audit_unavailable"
+                )
+        assert pilot.get("approvals")["total"] == before
+        agent = pilot.post(
+            "execution-tokens", {**scope, "name": "Admin OA fixture", "expires_in_days": 1}
+        ).json()["token"]
+        assert (
+            client.get(
+                f"/api/agent/approvals/{entry_id}", headers={"Authorization": f"Bearer {agent}"}
+            ).status_code
+            == 404
+        )
+        context = {**scope, "chat_type": "p2p", "chat_id": "oc_admin_p2p", "sender_open_id": person}
+        pilot.execute(context=context, token=agent, expected=403, code="object_not_granted")
+        remote = StubOA(config)
+        assert oa_approvals.advance(app.state.services, remote)
+        row = pilot.get(f"approvals/{entry_id}")
+        assert row["oa_status"] == "pending" and row["oa_instance_code"] == instance
+        pilot.execute(context=context, token=agent, expected=403, code="object_not_granted")
+        with psycopg.connect(env.settings.management_dsn) as conn:
+            conn.execute(
+                "UPDATE gateway.approvals SET oa_next_attempt_at = now() WHERE id = %s", (entry_id,)
+            )
+        assert oa_approvals.advance(app.state.services, remote)
+        row = pilot.get(f"approvals/{entry_id}")
+        assert row["oa_status"] == row["status"] == "approved"
+        pilot.execute(context=context, token=agent)
 
 
 @pytest.mark.integration

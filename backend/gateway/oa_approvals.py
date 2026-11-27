@@ -3,10 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 from datetime import datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, Depends, Request
@@ -17,9 +16,8 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from . import schemas as s
-from .admin.approval_service import activate_grants
+from .admin.approval_service import activate_grants, oa_object_snapshot, queue_oa, require_oa_scope
 from .admin.common import ID, found, management_session, services
-from .admin.grant_service import ensure_objects
 from .admin.models import Approval, AuditEvent, FeishuSubject
 from .config import FeishuOASettings
 from .db import Services
@@ -30,7 +28,6 @@ from .feishu_oa import INSTANCE_ID, FeishuError, FeishuOAClient
 router = APIRouter(prefix="/api/agent/approvals", tags=["agent approvals"])
 log = logging.getLogger("gateway.oa")
 SUBJECT_LOCK = text("SELECT pg_advisory_xact_lock(740617092)")
-OPEN_ID = re.compile(r"ou_[0-9a-fA-F]{32}\Z")
 TERMINAL = {
     "APPROVED": "approved",
     "REJECTED": "rejected",
@@ -70,37 +67,6 @@ def agent_token(request: Request) -> dict[str, Any]:
     return token
 
 
-def build_form(
-    config: FeishuOASettings,
-    kind: str,
-    subject_id: str,
-    reason: str,
-    objects: list[dict[str, str]],
-) -> list[dict[str, Any]]:
-    # The current template has no explicit subject widget. Do not let the applicant set it.
-    return [
-        {
-            "id": config.reason_widget_id,
-            "type": "textarea",
-            "value": f"授权主体（{'群聊' if kind == 'group' else '个人'}）：{subject_id}\n申请原因：{reason}",
-        },
-        {
-            "id": config.details_widget_id,
-            "type": "fieldList",
-            "value": [
-                [
-                    {
-                        "id": config.object_widget_id,
-                        "type": "input",
-                        "value": f"{ref['schema']}.{ref['object_name']}",
-                    }
-                ]
-                for ref in objects
-            ],
-        },
-    ]
-
-
 @router.post(
     "",
     status_code=202,
@@ -122,18 +88,9 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval:
     ctx = payload.feishu_context
     require_agent_scope(token, ctx)
     require_data_source(sv, payload.data_source_id)
-    config = sv.settings.feishu_oa
-    if config is None:
-        raise ApiError(503, "oa_disabled", "Feishu OA is not configured")
-    if (ctx.app_id, ctx.tenant_key) != (config.app_id, config.tenant_key):
-        raise ApiError(403, "oa_scope_not_enabled", "Source is outside the Feishu OA scope")
-    if OPEN_ID.fullmatch(ctx.sender_open_id) is None:
-        raise ApiError(422, "invalid_oa_applicant", "An app-scoped Feishu open_id is required")
+    config = require_oa_scope(sv.settings.feishu_oa, ctx.app_id, ctx.tenant_key)
     kind, subject_id = ctx.subject()
-    objects = [
-        ref.model_dump(by_alias=True)
-        for ref in sorted(payload.objects, key=lambda ref: (ref.schema_name, ref.object_name))
-    ]
+    objects = oa_object_snapshot(payload.objects)
     with management_session(request) as session, session.begin():
         session.execute(SUBJECT_LOCK)
         existing = session.scalar(
@@ -156,26 +113,18 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval:
                     409, "oa_message_conflict", "This Feishu message already has an application"
                 )
             return existing
-        ensure_objects(session, payload.objects)
-        found(session.get(FeishuSubject, (kind, subject_id)))
-        row = Approval(
-            id=uuid4().hex,
-            subject_type=kind,
-            subject_id=subject_id,
-            app_id=ctx.app_id,
-            tenant_key=ctx.tenant_key,
-            objects=objects,
+        subject = found(session.get(FeishuSubject, (kind, subject_id)))
+        row = queue_oa(
+            session,
+            config,
+            subject=subject,
+            refs=payload.objects,
             reason=payload.reason,
-            oa_token_id=token["id"],
-            oa_applicant_open_id=ctx.sender_open_id,
-            oa_chat_id=ctx.chat_id,
-            oa_message_id=ctx.message_id,
-            oa_definition_code=config.approval_code,
-            oa_status="queued",
-            oa_form=build_form(config, kind, subject_id, payload.reason, objects),
-            oa_next_attempt_at=func.now(),
+            applicant=ctx.sender_open_id,
+            token_id=token["id"],
+            chat_id=ctx.chat_id,
+            message_id=ctx.message_id,
         )
-        session.add(row)
         audit(session, row, "oa.requested", request_id=request.state.request_id, subject_type=kind)
     return row
 
