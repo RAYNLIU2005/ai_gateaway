@@ -157,6 +157,18 @@ ORDER BY table_schema, table_name;
 
 要同时看到视图，可去掉 `table_type = 'BASE TABLE'`，或直接查询 `table_type`。查看列结构时可用 `SELECT column_name, ordinal_position, data_type, is_nullable FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position`，并把 Schema 和对象名作为请求参数传入。联表时使用别名限定列名，例如 `c.column_name`。其他系统目录、列默认表达式及额外元数据字段不开放。混合查询中的实际业务表或视图仍须逐个授权，元数据查询仍受审计、执行时间和结果限制。
 
+## Agent 发起飞书 OA
+
+先执行管理库迁移（包含 `014_feishu_oa`）。默认关闭；启用前在网关服务端配置：
+
+- `GATEWAY_FEISHU_OA_ENABLED=true`；`GATEWAY_FEISHU_APP_ID`、`GATEWAY_FEISHU_APP_SECRET`、`GATEWAY_FEISHU_TENANT_KEY` 与 Agent 已验证的飞书事件应用及租户一致。不要将密钥放在前端、Git 或模型上下文。读取自己应用的发起人 `open_id` 不需要开通网关的通讯录权限。
+- `GATEWAY_FEISHU_APPROVAL_CODE` 指向启用的原生模板；给 `GATEWAY_FEISHU_APPROVAL_REASON_WIDGET_ID`（`textarea`）、`GATEWAY_FEISHU_APPROVAL_DETAILS_WIDGET_ID`（`fieldList`）、`GATEWAY_FEISHU_APPROVAL_OBJECT_WIDGET_ID`（明细的 `input`）配置实际控件 ID。当前模板必须能自动确定审批人。应用需要创建及查询审批实例的权限。
+- `GATEWAY_FEISHU_OA_POLL_SECONDS` 默认 `30`（范围 `5`–`3600`）。每次最多处理 20 条到期记录，实例完成后停止轮询。变更应用或租户前先处理完未结单据，否则旧范围停止同步；同一范围的存量申请保留原定义和表单快照。
+
+Agent 使用执行令牌 `Authorization: Bearer …` 调用 `POST /api/agent/approvals`。请求在 `data_source_id` 和已核验的 `feishu_context` 之外传 `objects`（1–50 个已登记、去重的 `{"schema":"pilot","object_name":"orders"}`）及 `reason`（显式申请理由，不附 SQL 或聊天内容）。群聊只申请群授权，私聊只申请发起人授权；不接受手动指定主体、模板、审批人或状态。发送时使用稳定的 `feishu_context.message_id`；同内容同令牌重试返回原申请，冲突返回 `409`。`202` 表示已落库，**不是提单成功或授权成功**。
+
+用同一有效令牌 `GET /api/agent/approvals/{id}` 查询。`status` 表示网关授权决定，`oa_status` 表示提交／同步进度：`queued`、`pending`、`approved`、`rejected`、`canceled`、`deleted`、`blocked`；`oa_instance_code` 在确认提单后返回。`oa_error` 非空时查看后台审批记录；故障或一致性校验失败会保留待审并重试，`blocked` 表示已通过但因本地登记不再满足而未授权。模板回写与冻结表单、发起人和实例关联不一致时不会新授权。管理员仍可依现有权限手动撤销已生效的授权，不可在网关手工批准 OA 单。
+
 ## 审计和故障处理
 
 - 执行前 SQL 请求记录与放行审计同事务提交；失败直接返回 `audit_unavailable`，不会访问业务库。权限批准、令牌签发、撤销及相关审计也同事务提交。

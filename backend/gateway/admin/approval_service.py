@@ -33,6 +33,12 @@ def decide(
     session: Session, entry_id: str, payload: s.DecisionCreate, actor_id: str
 ) -> tuple[Approval, list[str]]:
     original = found(session.get(Approval, entry_id, with_for_update=True))
+    if original.oa_token_id is not None:
+        raise ApiError(
+            409,
+            "oa_decision_required",
+            "Only verified Feishu OA results can decide this application",
+        )
     if original.requested_by == actor_id:
         raise ApiError(
             403, "self_approval_forbidden", "The requester cannot decide this application"

@@ -35,6 +35,7 @@ def approvals(request: Request, admin: User, limit: Limit = 25, offset: Offset =
         Approval.subject_id,
         Approval.status,
         Approval.requested_by,
+        Approval.oa_status,
         Approval.created_at,
         Approval.decided_at,
     ).order_by(Approval.created_at.desc(), Approval.id.desc())

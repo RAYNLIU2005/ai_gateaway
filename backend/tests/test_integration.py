@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
@@ -23,8 +24,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from gateway.config import Settings
+from gateway import oa_approvals
+from gateway.config import FeishuOASettings, Settings
 from gateway.db import management_engine, management_pool
+from gateway.feishu_oa import FeishuError, FeishuOAClient
 from gateway.main import create_app
 
 ORIGIN = "http://127.0.0.1:5173"
@@ -1684,3 +1687,290 @@ def test_manual_revoke_keeps_registry_removal_audit_when_concurrent(env: Environ
                 "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='race'"
             )
             conn.execute("DELETE FROM feishu_subjects WHERE subject_id='revoke-race'")
+
+
+@pytest.mark.integration
+def test_oa_route_requires_agent_authentication(env: Environment) -> None:
+    app = create_app(env.settings)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        body = {
+            "data_source_id": "department",
+            "feishu_context": {
+                "app_id": "cli_oa_fixture",
+                "tenant_key": "tenant_oa_fixture",
+                "chat_type": "group",
+                "chat_id": "oc_oa_fixture",
+                "sender_open_id": "ou_00000000000000000000000000000001",
+                "message_id": "om_fixture",
+            },
+            "objects": [{"schema": "pilot", "object_name": "orders"}],
+            "reason": "Fixture reason",
+        }
+        response = client.post("/api/agent/approvals", json=body)
+        assert response.status_code == 401, response.text
+
+
+@pytest.mark.integration
+def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = FeishuOASettings(
+        "cli_oa_fixture",
+        "synthetic-secret",
+        "tenant_oa_fixture",
+        "5E33F525-CA1D-4B10-B658-98C827647701",
+        "reason",
+        "details",
+        "object",
+    )
+    instance = "169142D4-05AB-47EF-82AD-02DDAD9C6F10"
+
+    class StubOA(FeishuOAClient):
+        remote: dict[str, Any]
+        creates = 0
+        mismatch = False
+        fail_once = True
+
+        def create(
+            self, definition: str, applicant: str, uuid: str, form: list[dict[str, Any]]
+        ) -> str:
+            self.creates += 1
+            if self.fail_once:
+                self.fail_once = False
+                self.remote = {
+                    "approval_code": definition,
+                    "open_id": applicant,
+                    "uuid": uuid,
+                    "form": json.dumps(form),
+                    "status": "PENDING",
+                    "instance_code": instance,
+                }
+                assert form[1]["value"] == [
+                    [{"id": "object", "type": "input", "value": "pilot.orders"}]
+                ]
+                assert "oc_oa_fixture" in form[0]["value"]
+                raise FeishuError("oa_unreachable")
+            # The first request reached Feishu but its response was lost.
+            assert uuid == self.remote["uuid"]
+            raise FeishuError("feishu_60012")
+
+        def get(self, instance_or_uuid: str) -> dict[str, Any]:
+            assert instance_or_uuid in {self.remote["uuid"], instance}
+            # Feishu can return the same UUID in upper case.
+            result = {**self.remote, "uuid": self.remote["uuid"].upper()}
+            return {**result, "form": "[]"} if self.mismatch else result
+
+    async def manual_worker(*args: Any) -> None:
+        pass
+
+    monkeypatch.setattr(oa_approvals, "run", manual_worker)
+    app = create_app(replace(env.settings, feishu_oa=config))
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.13", 50000)) as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        token_body = {
+            "name": "OA fixture",
+            "app_id": config.app_id,
+            "tenant_key": config.tenant_key,
+            "expires_in_days": 1,
+        }
+        pilot.agent_token = pilot.post("execution-tokens", token_body).json()["token"]
+        other = pilot.post("execution-tokens", {**token_body, "tenant_key": "other_tenant"}).json()[
+            "token"
+        ]
+        same_scope = pilot.post("execution-tokens", token_body).json()["token"]
+        headers = {"Authorization": f"Bearer {pilot.agent_token}"}
+        scope = {"app_id": config.app_id, "tenant_key": config.tenant_key}
+        group = {"subject_type": "group", "subject_id": "oc_oa_fixture", "name": "OA fixture"}
+        pilot.post("feishu-subjects", group)
+        context = {
+            **scope,
+            "chat_type": "group",
+            "chat_id": group["subject_id"],
+            "sender_open_id": "ou_00000000000000000000000000000001",
+            "message_id": "om_oa_fixture",
+        }
+        body: dict[str, Any] = {
+            "data_source_id": "department",
+            "feishu_context": context,
+            "reason": "OA fixture reason",
+            "objects": [{"schema": "pilot", "object_name": "orders"}],
+        }
+        path = "/api/agent/approvals"
+        assert (
+            client.post(path, json=body, headers={"Authorization": f"Bearer {other}"}).status_code
+            == 403
+        )
+        unauthorized_app = {**body, "feishu_context": {**context, "tenant_key": "other_tenant"}}
+        disabled = client.post(
+            path, json=unauthorized_app, headers={"Authorization": f"Bearer {other}"}
+        )
+        assert (
+            disabled.status_code == 403
+            and disabled.json()["error"]["code"] == "oa_scope_not_enabled"
+        )
+        unknown_subject = {**body, "feishu_context": {**context, "chat_id": "oc_unregistered"}}
+        assert client.post(path, json=unknown_subject, headers=headers).status_code == 404
+        unknown_object = {**body, "objects": [{"schema": "pilot", "object_name": "unregistered"}]}
+        assert client.post(path, json=unknown_object, headers=headers).status_code == 422
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 202, response.text
+        initial = response.json()
+        entry_id = initial["id"]
+        assert initial["oa_status"] == "queued" and initial["status"] == "pending"
+        assert client.post(path, json=body, headers=headers).json() == initial
+        assert (
+            client.post(path, json={**body, "reason": "Different"}, headers=headers).status_code
+            == 409
+        )
+        path += f"/{entry_id}"
+        for token in (other, same_scope):
+            assert client.get(path, headers={"Authorization": f"Bearer {token}"}).status_code == 404
+        admin = pilot.get(f"approvals/{entry_id}")
+        assert (
+            admin["requested_by"] is None
+            and admin["oa_applicant_open_id"] == context["sender_open_id"]
+        )
+        assert any(
+            item["id"] == entry_id and item["oa_status"] == "queued"
+            for item in pilot.get("approvals")["items"]
+        )
+        manual = pilot.post(
+            f"approvals/{entry_id}/decisions",
+            {"decision": "approved", "reason": "Bypass"},
+            status=409,
+        )
+        assert manual.json()["error"]["code"] == "oa_decision_required"
+        pilot.execute(context=context, expected=403)
+        fake = StubOA(config)
+
+        def due(identifier: str = entry_id) -> None:
+            with psycopg.connect(env.migration_dsn) as conn:
+                conn.execute(
+                    "UPDATE gateway.approvals SET oa_next_attempt_at = now() WHERE id = %s",
+                    (identifier,),
+                )
+
+        def status() -> dict[str, Any]:
+            response = client.get(path, headers=headers)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        assert oa_approvals.advance(app.state.services, fake)
+        assert status()["oa_error"] == "oa_unreachable"
+        assert not oa_approvals.advance(app.state.services, fake)
+        due()
+        assert oa_approvals.advance(app.state.services, fake)
+        assert status()["oa_status"] == "pending" and status()["oa_instance_code"] == instance
+        assert not oa_approvals.advance(app.state.services, fake)
+        due()
+        assert oa_approvals.advance(app.state.services, fake)  # Routine pending poll.
+        assert status()["oa_status"] == "pending" and status()["oa_error"] is None
+        fake.remote["status"] = "APPROVED"
+        fake.mismatch = True
+        due()
+        assert oa_approvals.advance(app.state.services, fake)
+        assert status()["oa_error"] == "oa_instance_mismatch"
+        pilot.execute(context=context, expected=403)
+        fake.mismatch = False
+        due()
+        with psycopg.connect(env.migration_dsn, autocommit=True) as conn:
+            conn.execute(
+                "ALTER TABLE gateway.audit_events ADD CONSTRAINT oa_test_audit CHECK (action <> 'oa.approved') NOT VALID"
+            )
+            try:
+                with pytest.raises(DBAPIError):
+                    oa_approvals.advance(app.state.services, fake)
+                assert status()["status"] == "pending"
+                pilot.execute(context=context, expected=403)
+            finally:
+                conn.execute("ALTER TABLE gateway.audit_events DROP CONSTRAINT oa_test_audit")
+        due()
+        assert oa_approvals.advance(app.state.services, fake)
+        assert status()["status"] == status()["oa_status"] == "approved"
+        assert status()["oa_error"] is None
+        assert fake.creates == 2
+        assert not oa_approvals.advance(app.state.services, fake)
+        pilot.execute(context=context)
+        pilot.execute(context={**context, "chat_type": "p2p"}, expected=403)
+        with psycopg.connect(env.settings.management_dsn) as conn:
+            assert conn.execute(
+                "SELECT count(*) FROM gateway.object_grants WHERE approval_id = %s", (entry_id,)
+            ).fetchone() == (1,)
+            assert conn.execute(
+                "SELECT count(*) FROM gateway.audit_events WHERE resource = %s AND action = 'oa.approved'",
+                (entry_id,),
+            ).fetchone() == (1,)
+
+        # Another pending record may never grant when Feishu rejects or removes a request.
+        person_id = context["sender_open_id"]
+        pilot.post(
+            "feishu-subjects",
+            {"subject_type": "person", "subject_id": person_id, "name": "OA fixture person"},
+        )
+        person_context = {**context, "chat_type": "p2p", "message_id": "om_oa_person"}
+        second = client.post(
+            "/api/agent/approvals", json={**body, "feishu_context": person_context}, headers=headers
+        )
+        assert second.status_code == 202, second.text
+        second_id = second.json()["id"]
+        assert second.json()["subject_id"] == person_id
+
+        class RejectedOA(FeishuOAClient):
+            remote: dict[str, Any]
+            instance_code = "369142D4-05AB-47EF-82AD-02DDAD9C6F11"
+
+            def create(
+                self, definition: str, applicant: str, uuid: str, form: list[dict[str, Any]]
+            ) -> str:
+                self.remote = {
+                    "approval_code": definition,
+                    "open_id": applicant,
+                    "uuid": uuid,
+                    "form": json.dumps(form),
+                    "status": "REJECTED",
+                    "instance_code": self.instance_code,
+                }
+                return self.instance_code
+
+            def get(self, instance_or_uuid: str) -> dict[str, Any]:
+                return self.remote
+
+        rejected = RejectedOA(config)
+        assert oa_approvals.advance(app.state.services, rejected)
+        due(second_id)
+        assert oa_approvals.advance(app.state.services, rejected)
+        assert (
+            client.get(f"/api/agent/approvals/{second_id}", headers=headers).json()["oa_status"]
+            == "rejected"
+        )
+        pilot.execute(context=person_context, expected=403)
+
+        # If an object leaves the registry while the OA instance is pending, fail closed.
+        with psycopg.connect(env.migration_dsn) as conn:
+            conn.execute(
+                "INSERT INTO gateway.approved_objects VALUES ('pilot', 'oa_stale', 'table')"
+            )
+        stale = {
+            **body,
+            "feishu_context": {**context, "message_id": "om_oa_stale"},
+            "objects": [{"schema": "pilot", "object_name": "oa_stale"}],
+        }
+        third = client.post("/api/agent/approvals", json=stale, headers=headers)
+        assert third.status_code == 202, third.text
+        third_id = third.json()["id"]
+        rejected.instance_code = "469142D4-05AB-47EF-82AD-02DDAD9C6F12"
+        assert oa_approvals.advance(app.state.services, rejected)
+        with psycopg.connect(env.migration_dsn) as conn:
+            conn.execute(
+                "DELETE FROM gateway.approved_objects WHERE schema='pilot' AND object_name='oa_stale'"
+            )
+        rejected.remote["status"] = "APPROVED"
+        due(third_id)
+        assert oa_approvals.advance(app.state.services, rejected)
+        third_status = client.get(f"/api/agent/approvals/{third_id}", headers=headers).json()
+        assert third_status["oa_status"] == "blocked" and third_status["status"] == "rejected"
+        assert third_status["oa_error"] == "unregistered_object"
+        with psycopg.connect(env.settings.management_dsn) as conn:
+            assert conn.execute(
+                "SELECT count(*) FROM gateway.object_grants WHERE approval_id=%s", (third_id,)
+            ).fetchone() == (0,)

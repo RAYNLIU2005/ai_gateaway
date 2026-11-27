@@ -68,11 +68,23 @@ class Approval(Base):
     objects: Mapped[list[dict[str, str]]] = mapped_column(JSONB)
     reason: Mapped[str]
     status: Mapped[str] = mapped_column(server_default=FetchedValue())
-    requested_by: Mapped[str]
+    requested_by: Mapped[str | None]
     decided_by: Mapped[str | None]
     decision_reason: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
     decided_at: Mapped[datetime | None]
+
+    oa_token_id: Mapped[str | None]
+    oa_applicant_open_id: Mapped[str | None]
+    oa_chat_id: Mapped[str | None]
+    oa_message_id: Mapped[str | None]
+    oa_definition_code: Mapped[str | None]
+    oa_form: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
+    oa_instance_code: Mapped[str | None]
+    oa_status: Mapped[str | None]
+    oa_error: Mapped[str | None]
+    oa_next_attempt_at: Mapped[datetime | None]
+    oa_attempt: Mapped[int] = mapped_column(server_default=FetchedValue())
 
 
 class ObjectGrant(Base):
