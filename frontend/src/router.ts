@@ -1,7 +1,7 @@
 import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { AdminApiError, isAuthError } from '@/lib/api'
-import { session } from '@/lib/session'
+import { may, session } from '@/lib/session'
 import { startupError } from './router-state'
 
 export const router = createRouter({
@@ -13,6 +13,7 @@ export const router = createRouter({
       component: () => import('@/pages/AdminShell.vue'),
       children: [
         { path: '', redirect: { name: 'sql-requests' } },
+        { path: 'sql-test', name: 'sql-test', component: () => import('@/pages/SqlTestPage.vue') },
         {
           path: 'sql-requests',
           name: 'sql-requests',
@@ -73,7 +74,10 @@ router.beforeEach(async (to, from) => {
     }
   }
   if (to.name === 'login') return session.identity.value ? { name: 'sql-requests' } : true
-  if (session.identity.value) return true
+  if (session.identity.value) {
+    if (to.name === 'sql-test' && !may('useSqlTestConsole')) return { name: 'sql-requests' }
+    return true
+  }
   redirectingToLogin = true
   return { name: 'login', replace: true }
 })

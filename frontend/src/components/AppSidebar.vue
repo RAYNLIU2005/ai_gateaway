@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Database, ShieldCheck } from '@lucide/vue'
 import { useRoute, RouterLink } from 'vue-router'
+import { computed } from 'vue'
 import {
   Sidebar,
   SidebarContent,
@@ -14,9 +15,16 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar'
 import { navigation } from '@/lib/navigation'
+import { may } from '@/lib/session'
 
 const route = useRoute()
 const { setOpenMobile } = useSidebar()
+const visibleNavigation = computed(() =>
+  navigation.map((section) => ({
+    ...section,
+    links: section.links.filter((link) => !('ability' in link) || may(link.ability)),
+  })),
+)
 </script>
 
 <template>
@@ -36,7 +44,7 @@ const { setOpenMobile } = useSidebar()
     </SidebarHeader>
     <SidebarContent>
       <nav aria-label="管理后台导航">
-        <SidebarGroup v-for="section in navigation" :key="section.label" class="px-4 py-2">
+        <SidebarGroup v-for="section in visibleNavigation" :key="section.label" class="px-4 py-2">
           <SidebarGroupLabel class="text-xs tracking-wider text-teal-100/70">{{
             section.label
           }}</SidebarGroupLabel>
@@ -57,7 +65,9 @@ const { setOpenMobile } = useSidebar()
         <p class="flex items-center gap-2 text-xs font-semibold">
           <ShieldCheck class="size-4 text-teal-200" aria-hidden="true" />只读执行网关
         </p>
-        <p class="mt-1 text-xs leading-relaxed text-teal-100/70">此后台不提交或执行 SQL。</p>
+        <p class="mt-1 text-xs leading-relaxed text-teal-100/70">
+          SQL 由可信 Agent 提交，后台可核对运行记录。
+        </p>
       </div>
     </SidebarFooter>
   </Sidebar>

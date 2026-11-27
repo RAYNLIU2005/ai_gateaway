@@ -7,6 +7,7 @@ const roles: Role[] = ['owner', 'operator', 'approver', 'auditor']
 describe('角色与表单边界', () => {
   it('按角色区分操作权限，所有角色可读', () => {
     expect(roles.filter((role) => can(role, 'manageAdministrators'))).toEqual(['owner'])
+    expect(roles.filter((role) => can(role, 'useSqlTestConsole'))).toEqual(['owner'])
     expect(roles.filter((role) => can(role, 'manageTokens'))).toEqual(['owner'])
     expect(roles.filter((role) => can(role, 'manageGroups'))).toEqual(['owner', 'operator'])
     expect(roles.filter((role) => can(role, 'applyGrant'))).toEqual(['owner', 'operator'])
