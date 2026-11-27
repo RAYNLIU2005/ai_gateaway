@@ -179,6 +179,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config = settings or Settings.from_env()
+        if config.ldap_allow_plaintext:
+            logging.getLogger(__name__).warning(
+                "Development plaintext LDAP enabled: directory Bind credentials are not encrypted."
+            )
         # The driver does not control the public errors or application logs.
         logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
         management = management_pool(config)

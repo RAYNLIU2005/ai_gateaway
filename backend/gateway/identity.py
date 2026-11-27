@@ -51,7 +51,11 @@ class Directory:
             if host is None or uri.scheme not in {"ldaps", "ldap"} or not dn or not password:
                 raise _unavailable()
             secure = uri.scheme == "ldaps"
-            tls = Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=settings.ldap_ca_file, sni=host)
+            tls = (
+                None
+                if settings.ldap_allow_plaintext
+                else Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=settings.ldap_ca_file, sni=host)
+            )
             server = Server(
                 host=host,
                 port=uri.port,
@@ -71,7 +75,7 @@ class Directory:
                 receive_timeout=settings.ldap_timeout_seconds,
             )
             connection.open(read_server_info=False)
-            if not secure and not connection.start_tls(read_server_info=False):
+            if not secure and tls is not None and not connection.start_tls(read_server_info=False):
                 raise _unavailable()
             yield connection
         except (LDAPException, OSError, ValueError):

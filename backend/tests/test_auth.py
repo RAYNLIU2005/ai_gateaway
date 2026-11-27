@@ -21,6 +21,7 @@ def settings() -> Settings:
         SimpleNamespace(
             ldap_uri="ldap://ldap.example.invalid:1389",
             ldap_ca_file=None,
+            ldap_allow_plaintext=False,
             ldap_base_dn="ou=people,dc=example,dc=invalid",
             ldap_bind_dn="cn=lookup,dc=example,dc=invalid",
             ldap_bind_password=secrets.token_urlsafe(16),
@@ -112,6 +113,72 @@ def test_ldaps_uses_verified_tls_without_starttls(settings, ldap):
     assert server.ssl is True
     assert server.tls.validate == identity.ssl.CERT_REQUIRED
     assert service.calls == ["open", "bind", "search", "unbind"]
+
+
+@pytest.fixture
+def plaintext_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key, value in {
+        "MANAGEMENT_DSN": "dbname=management user=manager",
+        "EXECUTION_DSN": "dbname=business user=reader",
+        "ADMIN_ORIGIN": "http://127.0.0.1:5173",
+        "SECURE_COOKIE": "false",
+        "LDAP_URI": "ldap://ldap.example.invalid:389",
+        "LDAP_BASE_DN": "dc=example,dc=invalid",
+        "LDAP_BIND_DN": "cn=lookup,dc=example,dc=invalid",
+        "LDAP_BIND_PASSWORD": secrets.token_urlsafe(16),
+    }.items():
+        monkeypatch.setenv(f"GATEWAY_{key}", value)
+    monkeypatch.delenv("GATEWAY_LDAP_ALLOW_PLAINTEXT", raising=False)
+
+
+def test_plaintext_requires_explicit_opt_in(plaintext_env: None) -> None:
+    assert Settings.from_env().ldap_allow_plaintext is False
+
+
+def test_plaintext_skips_tls_for_both_binds(plaintext_env: None, monkeypatch, ldap):
+    monkeypatch.setenv("GATEWAY_LDAP_ALLOW_PLAINTEXT", "true")
+    service, user = LDAPConnection(), LDAPConnection()
+    ldap.extend((service, user))
+
+    assert identity.Directory(Settings.from_env()).authenticate(
+        "example", secrets.token_urlsafe(16)
+    ) == identity.DirectoryUser("7e26903c-1ae0-40e0-be8c-f0e03f9a4369", "Example")
+    assert service.calls == ["open", "bind", "search", "search", "unbind"]
+    assert user.calls == ["open", "bind", "unbind"]
+    for connection in (service, user):
+        server = connection.options["server"]
+        assert server.ssl is False
+        assert server.tls is None
+        assert connection.options["auto_referrals"] is False
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"LDAP_URI": "ldaps://ldap.example.invalid:636"},
+        {"SECURE_COOKIE": "true", "ADMIN_ORIGIN": "https://127.0.0.1:5173"},
+        {"SECURE_COOKIE": "true", "ADMIN_ORIGIN": "https://admin.example.invalid"},
+    ],
+)
+def test_plaintext_rejects_incompatible_configuration(plaintext_env: None, monkeypatch, overrides):
+    monkeypatch.setenv("GATEWAY_LDAP_ALLOW_PLAINTEXT", "true")
+    for key, value in overrides.items():
+        monkeypatch.setenv(f"GATEWAY_{key}", value)
+    with pytest.raises(ValueError, match="GATEWAY_LDAP_ALLOW_PLAINTEXT"):
+        Settings.from_env()
+
+
+def test_plaintext_rejects_non_loopback_admin_origin(plaintext_env: None, monkeypatch):
+    monkeypatch.setenv("GATEWAY_LDAP_ALLOW_PLAINTEXT", "true")
+    monkeypatch.setenv("GATEWAY_ADMIN_ORIGIN", "http://admin.example.invalid")
+    with pytest.raises(ValueError, match="loopback-only development"):
+        Settings.from_env()
+
+
+def test_plaintext_rejects_invalid_flag(plaintext_env: None, monkeypatch):
+    monkeypatch.setenv("GATEWAY_LDAP_ALLOW_PLAINTEXT", "yes")
+    with pytest.raises(ValueError, match="GATEWAY_LDAP_ALLOW_PLAINTEXT"):
+        Settings.from_env()
 
 
 def test_tls_failure_never_binds(settings, ldap):

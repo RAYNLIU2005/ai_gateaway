@@ -23,7 +23,7 @@
 
 - 进入开发阶段后，每完成一个可独立验证的模块，运行该模块适用的检查；通过后自动创建独立的本地 Git commit，无需人工审核、逐次确认或等待整体完成。检查失败先修复，不跳过门禁，不纳入无关改动或用户原有改动。此授权不包含推送、开 PR、合并或部署。
 - 提交消息使用 `type(scope): subject`，例如 `docs(gateway): clarify token lifecycle`。
-- 使用 `make install` 安装锁定的依赖，`make hooks` 安装本地提交检测，`make check` 执行前后端格式、静态、类型检查、测试和构建。`make integration` 使用临时 PostgreSQL 双库和 TLS OpenLDAP 验证集成。
+- 使用 `make install` 安装锁定的依赖，`make hooks` 安装本地提交检测，`make check` 执行前后端格式、静态、类型检查、测试和构建。`make integration` 使用临时 PostgreSQL 双库和 OpenLDAP 验证集成（含 LDAPS 与本机明文模式）。
 - 修改接口、授权、执行或审计时，补充失败回归测试并同步文档。双库隔离和只读权限必须在真实测试数据库验证，不能用 mock 代替。
 
 ## 依赖文档

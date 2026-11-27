@@ -19,6 +19,7 @@ class Settings:
     ldap_bind_dn: str
     ldap_bind_password: str = field(repr=False)
     ldap_ca_file: str | None = None
+    ldap_allow_plaintext: bool = False
     ldap_login_attribute: str = "uid"
     ldap_directory_id: str = "department"
     source_id: str = "department"
@@ -75,6 +76,11 @@ class Settings:
             or not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}", self.ldap_login_attribute)
         ):
             raise ValueError("Invalid OpenLDAP service configuration")
+        if self.ldap_allow_plaintext and (ldap.scheme != "ldap" or self.secure_cookie):
+            raise ValueError(
+                "GATEWAY_LDAP_ALLOW_PLAINTEXT requires ldap:// and loopback-only development "
+                "(GATEWAY_SECURE_COOKIE=false)"
+            )
         if not (
             1 <= self.ldap_timeout_seconds <= 10
             and 60 <= self.session_ttl_seconds <= 86400
@@ -102,9 +108,12 @@ class Settings:
             except ValueError:
                 raise ValueError(f"Invalid integer setting {name}") from None
 
-        secure = os.getenv("GATEWAY_SECURE_COOKIE", "true")
-        if secure not in {"true", "false"}:
-            raise ValueError("GATEWAY_SECURE_COOKIE must be true or false")
+        def boolean(name: str, default: str) -> bool:
+            value = os.getenv(name, default)
+            if value not in {"true", "false"}:
+                raise ValueError(f"{name} must be true or false")
+            return value == "true"
+
         return cls(
             management_dsn=require("GATEWAY_MANAGEMENT_DSN"),
             execution_dsn=require("GATEWAY_EXECUTION_DSN"),
@@ -117,7 +126,8 @@ class Settings:
             ldap_login_attribute=os.getenv("GATEWAY_LDAP_LOGIN_ATTRIBUTE", "uid"),
             ldap_directory_id=os.getenv("GATEWAY_LDAP_DIRECTORY_ID", "department"),
             source_id=os.getenv("GATEWAY_SOURCE_ID", "department"),
-            secure_cookie=secure == "true",
+            secure_cookie=boolean("GATEWAY_SECURE_COOKIE", "true"),
+            ldap_allow_plaintext=boolean("GATEWAY_LDAP_ALLOW_PLAINTEXT", "false"),
             ldap_timeout_seconds=number("GATEWAY_LDAP_TIMEOUT_SECONDS", 3),
             session_ttl_seconds=number("GATEWAY_SESSION_TTL_SECONDS", 3600),
             login_attempts_per_minute=number("GATEWAY_LOGIN_ATTEMPTS_PER_MINUTE", 12),

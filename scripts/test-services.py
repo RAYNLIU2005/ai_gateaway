@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a command with disposable PostgreSQL 17 and LDAPS test fixtures.
+"""Run a command with disposable PostgreSQL 17 and loopback LDAPS/LDAP test fixtures.
 
 Requires a non-root user, PostgreSQL 17, OpenLDAP (with MDB), and openssl.
 PG_BIN, SLAPD, and LDAP_SCHEMA_DIR override native installation discovery.
@@ -468,7 +468,11 @@ def password_hash(password: str) -> str:
 
 
 def start_ldap(
-    stack: ExitStack, root: Path, reservation: socket.socket, shutdown: Shutdown
+    stack: ExitStack,
+    root: Path,
+    reservation: socket.socket,
+    plaintext_reservation: socket.socket,
+    shutdown: Shutdown,
 ) -> dict[str, str]:
     slapd, schemas = ldap_paths()
     module = slapd_mdb(slapd)
@@ -532,13 +536,15 @@ userPassword: {password_hash(bind_password)}
         quiet_error=True,
     )
     port = reservation.getsockname()[1]
-    listen_uri = f"ldaps://{HOST}:{port}"
+    plaintext_uri = f"ldap://{HOST}:{plaintext_reservation.getsockname()[1]}"
+    listen_uris = f"ldaps://{HOST}:{port} {plaintext_uri}"
     # ldap3's hostname check on Python 3.12 accepts DNS SANs, not IP SANs.
     client_uri = f"ldaps://localhost:{port}"
     shutdown.check()
     log = directory / "slapd.log"
     reservation.close()
-    process = start_server([slapd, "-d", "0", "-f", config, "-h", listen_uri], log)
+    plaintext_reservation.close()
+    process = start_server([slapd, "-d", "0", "-f", config, "-h", listen_uris], log)
     stack.callback(stop_process, process)
     tls = ssl.create_default_context(cafile=str(ca))
     deadline = time.monotonic() + 15
@@ -555,6 +561,7 @@ userPassword: {password_hash(bind_password)}
 
     variables = {
         "URI": client_uri,
+        "PLAINTEXT_URI": plaintext_uri,
         "CA_FILE": str(ca),
         "BASE_DN": BASE_DN,
         "BIND_DN": BIND_DN,
@@ -601,9 +608,10 @@ def main() -> int:
             root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="gateway-tests-")))
             pg_port = stack.enter_context(closing(reserve_port()))
             ldap_port = stack.enter_context(closing(reserve_port()))
+            ldap_plaintext_port = stack.enter_context(closing(reserve_port()))
             env = dict(os.environ)
             env.update(start_postgres(stack, root, pg_port, shutdown))
-            env.update(start_ldap(stack, root, ldap_port, shutdown))
+            env.update(start_ldap(stack, root, ldap_port, ldap_plaintext_port, shutdown))
             code = run_command(command, env, shutdown)
             shutdown.check()
         shutdown.check()

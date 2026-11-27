@@ -34,7 +34,7 @@ make integration
 
 1. 建立**不同数据库、不同角色、不同连接池**。管理库需要迁移所有者及非所有者的应用账号；业务库需要只读执行账号。业务账号不授予 `TEMP`、写操作或管理库连接权限，仅授予测试对象所需的 `USAGE`/`SELECT`。同一实例也须显式撤销两库面向 `PUBLIC` 的连接权并分别授权。生产连接请配置 PostgreSQL TLS 证书校验。
 2. 由数据负责人核对候选对象和实际暴露数据。只登记明确批准的表/视图，不开放系统或外部表、未经复核的视图、需要但尚未实现行级隔离的对象。需要完整分区数据时登记经复核的业务视图；评估视图依赖、扩展和自定义类型或转换。执行库的对象定义及行为必须可信。对象定义变更前撤销相关授权并安排复核。SQL 语法检查**不能替代**业务库权限和这一步评审。
-3. 按 [.env.example](.env.example) 设置环境变量。LDAP 需要可信 CA 和只读查找账号；支持 LDAPS 或强制 StartTLS，不能使用明文 Bind。应用启动只注入运行凭证，迁移凭证只在受控初始化环境中使用。生产配置使用 HTTPS 管理后台源及 Secure Cookie。
+3. 按 [.env.example](.env.example) 设置环境变量。LDAP 需要只读查找账号，能查询登录属性和 `entryUUID`。默认只支持校验证书的 LDAPS 或强制 StartTLS；本机测试例外见下节。应用启动只注入运行凭证，迁移凭证只在受控初始化环境中使用。生产配置使用 HTTPS 管理后台源及 Secure Cookie。
 4. 在项目根目录加载配置后，显式执行管理库初始化（将示例用户名、对象替换成已审核测试值）：
 
    ```sh
@@ -62,6 +62,19 @@ make integration
 SQL、审计、权限变更和审批列表只返回摘要；点击后再通过详情接口读取相关飞书标识、审计内容与审批说明。试点的四个角色均属于获准查看记录的管理人员。
 
 本地停用或角色变更撤销该管理员已有会话。现有会话不实时查询 OpenLDAP 目录状态；有立即撤权要求时应在网关停用账号。定期在运行环境通过 `uv run --locked python -m gateway.cli cleanup-sessions` 清理过期会话和登录限流记录（在 `backend/` 运行）。
+
+### 本机测试直连明文 OpenLDAP（不使用证书）
+
+仅在明确允许明文 Bind 的受控测试环境中设置：
+
+```dotenv
+GATEWAY_ADMIN_ORIGIN=http://127.0.0.1:5173
+GATEWAY_SECURE_COOKIE=false
+GATEWAY_LDAP_URI=ldap://ldap.example.invalid:389
+GATEWAY_LDAP_ALLOW_PLAINTEXT=true
+```
+
+保持前后端只监听回环地址，不对外代理。将目录地址、Base DN 和只读查询账号配置写入本机未跟踪的 `.env`，无需填写 `GATEWAY_LDAP_CA_FILE`。此模式不使用 LDAPS 或 StartTLS，查询账号和登录用户的 Bind 密码均不加密；来源 IP 白名单不能替代链路加密。关闭该开关或不设置它时，`ldap://` 仍强制 StartTLS，且失败不会降级。生产保留证书校验，不得启用此例外。
 
 ## Agent 调用契约
 

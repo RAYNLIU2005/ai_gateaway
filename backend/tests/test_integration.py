@@ -1,4 +1,4 @@
-"""Department-pilot acceptance over isolated PostgreSQL 17 and TLS OpenLDAP."""
+"""Department-pilot acceptance over isolated PostgreSQL 17 and OpenLDAP."""
 
 from __future__ import annotations
 
@@ -467,3 +467,20 @@ def test_invalid_ldap_certificate_fails_closed(env: Environment) -> None:
         assert response.status_code == 503, response.text
         assert response.json()["error"]["code"] == "directory_unavailable"
         assert not response.cookies
+
+
+@pytest.mark.integration
+def test_plaintext_ldap_login_without_certificate(env: Environment) -> None:
+    plaintext_uri = os.environ["GATEWAY_TEST_LDAP_PLAINTEXT_URI"]
+    assert plaintext_uri.startswith("ldap://127.0.0.1:")
+    settings = replace(
+        env.settings, ldap_uri=plaintext_uri, ldap_ca_file=None, ldap_allow_plaintext=True
+    )
+    with TestClient(create_app(settings), base_url="http://127.0.0.1:8000") as client:
+        response = client.post(
+            "/api/admin/auth/login",
+            headers={"Origin": ORIGIN},
+            json={"username": env.owner_username, "password": env.owner_password},
+        )
+        assert response.status_code == 200
+        assert "admin_session" in response.cookies
