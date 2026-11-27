@@ -1,0 +1,110 @@
+import { effectScope } from 'vue'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { list } from '@/lib/api'
+import { session } from '@/lib/session'
+import { useRecordDetail } from '@/lib/use-record-detail'
+
+const sqlSummary = {
+  request_id: 'req',
+  agent_name: 'fixture',
+  chat_type: null,
+  status: 'success',
+  error_code: null,
+  row_count: 4,
+  elapsed_ms: 5,
+  created_at: '2026-01-01T00:00:00Z',
+}
+const auditSummary = {
+  id: 42,
+  request_id: null,
+  actor: 'system',
+  action: 'event',
+  resource: 'fixture',
+  created_at: sqlSummary.created_at,
+}
+const approvalSummary = {
+  id: 'approval-fixture',
+  subject_type: 'group',
+  app_id: 'app-fixture',
+  tenant_key: 'tenant-fixture',
+  subject_id: 'chat-fixture',
+  status: 'pending',
+  requested_by: 'other-admin',
+  created_at: sqlSummary.created_at,
+  decided_at: null,
+}
+const detailFields = { details: { fixture: true } }
+const auth = {
+  id: 'fixture-admin',
+  username: 'fixture',
+  role: 'auditor',
+  csrf_token: 'fixture-csrf',
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('列表仅保留摘要，显式查询详情', () => {
+  it.each([
+    [
+      'sql-requests',
+      sqlSummary,
+      {
+        chat_id: 'fixture-chat',
+        sender_open_id: 'fixture-user',
+        sql_fingerprint: 'fixture-fingerprint',
+      },
+    ],
+    ['audit-events', auditSummary, detailFields],
+    ['permission-changes', auditSummary, detailFields],
+    [
+      'approvals',
+      approvalSummary,
+      { objects: [], reason: 'fixture-reason', decided_by: null, decision_reason: null },
+    ],
+  ] as const)('只保留 %s 列表契约字段', async (name, summary, extra) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ items: [{ ...summary, ...extra }], total: 1, limit: 20, offset: 0 }),
+      )
+    vi.stubGlobal('fetch', fetch)
+    const page = await list(name, { limit: 20, offset: 0 })
+    expect(page.items).toEqual([summary])
+    expect(fetch.mock.calls).toHaveLength(1)
+  })
+
+  it('审计员只有在打开详情时才发起请求；关闭会清空并取消旧请求', async () => {
+    const scope = effectScope()
+    let delayed: (response: Response) => void = () => {}
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(auth))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            delayed = resolve
+          }),
+      )
+      .mockResolvedValueOnce(Response.json({ ...auditSummary, ...detailFields }))
+    vi.stubGlobal('fetch', fetch)
+    await session.refresh()
+    try {
+      const record = scope.run(() => useRecordDetail('permission-changes'))!
+      expect(fetch).toHaveBeenCalledTimes(1)
+      record.open(41)
+      expect(fetch.mock.calls[1]?.[0]).toBe('/api/admin/permission-changes/41')
+      record.close()
+      expect(fetch.mock.calls[1]?.[1].signal.aborted).toBe(true)
+      delayed(Response.json({ ...auditSummary, id: 41, ...detailFields }))
+      expect(record.item.value).toBeNull()
+      record.open(42)
+      await vi.waitFor(() => expect(record.item.value?.id).toBe(42))
+      expect(new Headers(fetch.mock.calls[2]?.[1].headers).has('X-CSRF-Token')).toBe(false)
+      expect(record.item.value?.details).toEqual(detailFields.details)
+      record.close()
+      expect(record.item.value).toBeNull()
+    } finally {
+      scope.stop()
+    }
+  })
+})

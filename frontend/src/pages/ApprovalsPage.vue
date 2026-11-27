@@ -1,0 +1,232 @@
+<script setup lang="ts">
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
+import { Plus } from '@lucide/vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Button } from '@/components/ui/button'
+import ActionDialog from '@/components/ActionDialog.vue'
+import ApprovalForm from '@/components/ApprovalForm.vue'
+import DataTable, { type Column } from '@/components/DataTable.vue'
+import DetailState from '@/components/DetailState.vue'
+import FieldControl from '@/components/FieldControl.vue'
+import PageTitle from '@/components/PageTitle.vue'
+import RecordSheet from '@/components/RecordSheet.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import { adminApi } from '@/lib/api'
+import type { Approval, ApprovalSummary, Decision, Identifier } from '@/lib/contracts'
+import { displayTime, statusLabel, subjectLabels } from '@/lib/display'
+import { may, session } from '@/lib/session'
+import { usePage } from '@/lib/use-page'
+import { useRecordDetail } from '@/lib/use-record-detail'
+import { limits, objectLabel, requiredFields, type FieldErrors } from '@/lib/validation'
+
+const records = usePage('approvals')
+const route = useRoute()
+const router = useRouter()
+const canApply = computed(() => may('applyGrant'))
+const canDecide = computed(() => may('decideApproval'))
+const isOwnRequest = (row: Approval) =>
+  String(row.requested_by) === String(session.identity.value?.id)
+const applyOpen = ref(false)
+const decisionOpen = ref(false)
+const record = useRecordDetail('approvals')
+const { item: selected, isOpen, loading, fault } = record
+const target = shallowRef<Identifier | null>(null)
+const form = reactive({ decision: 'approved' as Decision, reason: '' })
+const errors = ref<FieldErrors>({})
+const notice = ref('')
+const linkedId = computed(() =>
+  typeof route.query.approval_id === 'string' && route.name === 'approvals'
+    ? route.query.approval_id
+    : '',
+)
+const columns: Column<ApprovalSummary>[] = [
+  { key: 'id', title: '审批 ID', mono: true, value: (row) => row.id },
+  { key: 'status', title: '状态' },
+  { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
+  { key: 'subject_id', title: '主体 ID', mono: true, value: (row) => row.subject_id },
+  { key: 'requested_by', title: '申请人', value: (row) => row.requested_by },
+  { key: 'decided_at', title: '决定时间', value: (row) => displayTime(row.decided_at) },
+  { key: 'created_at', title: '申请时间', value: (row) => displayTime(row.created_at) },
+]
+const fields = computed(() => {
+  const row = selected.value
+  return row
+    ? [
+        { label: '审批 ID', value: row.id },
+        { label: '状态', value: statusLabel(row.status) },
+        { label: '主体类型', value: subjectLabels[row.subject_type] },
+        { label: '应用 ID', value: row.app_id },
+        { label: '租户标识', value: row.tenant_key },
+        { label: '主体 ID', value: row.subject_id },
+        { label: '拟授予对象', value: row.objects.map(objectLabel).join('\n') },
+        { label: '申请理由', value: row.reason },
+        { label: '申请人', value: row.requested_by },
+        { label: '申请时间（北京时间）', value: displayTime(row.created_at) },
+        { label: '审批人', value: row.decided_by },
+        { label: '决定理由', value: row.decision_reason },
+        { label: '决定时间（北京时间）', value: displayTime(row.decided_at) },
+      ]
+    : []
+})
+
+watch(
+  linkedId,
+  (id) => {
+    if (id) record.open(id)
+    else record.close()
+  },
+  { immediate: true },
+)
+watch(
+  () => route.query.apply,
+  (apply) => {
+    if (apply === '1' && route.name === 'approvals' && canApply.value) startApply()
+  },
+  { immediate: true },
+)
+
+function closeDetails() {
+  record.close()
+  if (linkedId.value) void router.replace({ query: { ...route.query, approval_id: undefined } })
+}
+function startApply() {
+  notice.value = ''
+  applyOpen.value = true
+}
+function setApplyOpen(value: boolean) {
+  applyOpen.value = value
+  if (!value && route.query.apply)
+    void router.replace({ query: { ...route.query, apply: undefined } })
+}
+function applied() {
+  notice.value = '授权申请已提交，等待审批。'
+  void records.reload()
+}
+function startDecision(row: Approval) {
+  closeDetails()
+  notice.value = ''
+  target.value = row.id
+  Object.assign(form, { decision: 'approved', reason: '' })
+  errors.value = {}
+  decisionOpen.value = true
+}
+async function decide(signal: AbortSignal) {
+  const id = target.value
+  errors.value = requiredFields({ reason: [form.reason, '决定理由', limits.reason] })
+  if (!['approved', 'rejected'].includes(form.decision))
+    errors.value.decision = '请选择批准或拒绝。'
+  if (id === null || Object.keys(errors.value).length) return false
+  const body = { decision: form.decision, reason: form.reason.trim() }
+  await session.change((csrf) => adminApi.decide(id, body, csrf, signal), signal, 'decideApproval')
+}
+function decided() {
+  notice.value =
+    form.decision === 'approved'
+      ? '审批已批准。可在权限记录中查看生效授权。'
+      : '审批已拒绝，未生成对象授权。'
+  target.value = null
+  void records.reload()
+}
+</script>
+
+<template>
+  <PageTitle
+    eyebrow="权限与审批"
+    title="审批记录"
+    description="申请和审批的是群或私聊用户的对象访问权限，而不是单条 SQL。只有服务端批准并写入授权后，权限才可用于执行。"
+  >
+    <template v-if="canApply" #actions
+      ><Button @click="startApply"><Plus aria-hidden="true" />发起授权申请</Button></template
+    >
+  </PageTitle>
+  <p
+    v-if="notice"
+    role="status"
+    class="rounded-lg border bg-accent px-4 py-3 text-sm text-accent-foreground"
+  >
+    {{ notice }}
+  </p>
+  <DataTable
+    label="对象授权审批"
+    empty="尚无对象授权申请。提交后可在此追踪审批状态。"
+    :source="records"
+    :columns="columns"
+    :item-key="(row) => row.id"
+  >
+    <template #cell="{ column, item }"
+      ><StatusBadge v-if="column.key === 'status'" :value="item.status" /><template v-else>{{
+        column.value?.(item) ?? '—'
+      }}</template></template
+    >
+    <template #actions="{ item }"
+      ><Button
+        size="sm"
+        variant="ghost"
+        :aria-label="`查看审批 ${item.id} 的详情`"
+        @click="record.open(item.id)"
+        >查看详情</Button
+      ></template
+    >
+  </DataTable>
+  <RecordSheet
+    :open="isOpen"
+    title="对象授权审批详情"
+    description="核对授权主体、对象快照和申请理由，并查看审批决定。"
+    :fields="fields"
+    @update:open="
+      (value) => {
+        if (!value) closeDetails()
+      }
+    "
+  >
+    <DetailState :loading="loading" :error="fault" @retry="record.reload()" />
+    <template #actions
+      ><Button
+        v-if="selected?.status === 'pending' && canDecide && !isOwnRequest(selected)"
+        @click="startDecision(selected)"
+        >作出审批决定</Button
+      >
+      <p
+        v-else-if="selected?.status === 'pending' && canDecide && isOwnRequest(selected)"
+        class="text-sm text-muted-foreground"
+      >
+        申请人不能审批自己的申请，请由其他具备审批权限的管理员处理。
+      </p></template
+    >
+  </RecordSheet>
+  <ApprovalForm v-if="canApply" :open="applyOpen" @update:open="setApplyOpen" @saved="applied" />
+  <ActionDialog
+    v-if="canDecide"
+    v-model:open="decisionOpen"
+    title="作出审批决定"
+    :description="`审批 ID：${target ?? '—'}。提交后不可更改决定。`"
+    submit-label="提交决定"
+    :destructive="form.decision === 'rejected'"
+    :submit="decide"
+    @saved="decided"
+  >
+    <FieldControl name="decision-choice" label="审批决定" :error="errors.decision" required>
+      <template #default="{ id, invalid, describedBy }"
+        ><select
+          :id="id"
+          v-model="form.decision"
+          class="field-select"
+          :aria-invalid="invalid"
+          :aria-describedby="describedBy"
+        >
+          <option value="approved">批准并生成授权</option>
+          <option value="rejected">拒绝申请</option>
+        </select></template
+      >
+    </FieldControl>
+    <FieldControl
+      v-model="form.reason"
+      name="decision-reason"
+      label="决定理由"
+      :error="errors.reason"
+      :hint="`最多 ${limits.reason} 字。`"
+      multiline
+      required
+    />
+  </ActionDialog>
+</template>

@@ -1,0 +1,105 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@theme inline {
+  --font-sans: Inter, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: white;
+  --color-secondary: #e9f1ef;
+  --color-secondary-foreground: #264b46;
+  --color-muted: #edf3f2;
+  --color-muted-foreground: #536963;
+  --color-accent: #e7f5f0;
+  --color-accent-foreground: #134b40;
+  --color-destructive: #ad2828;
+  --color-border: #dce7e4;
+  --color-input: #bdcfca;
+  --color-ring: #328d7c;
+  --color-sidebar: #102f2b;
+  --color-sidebar-foreground: #e1efeb;
+  --color-sidebar-accent: #255249;
+  --color-sidebar-accent-foreground: #fff;
+  --color-sidebar-border: #21463f;
+  --color-sidebar-ring: #84ccbd;
+}
+
+:root {
+  color-scheme: light;
+  --background: #f4f8f7;
+  --foreground: #142c28;
+  --card: #fff;
+  --primary: #126b59;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply min-w-80 bg-background font-sans text-foreground antialiased;
+  }
+  button:not(:disabled),
+  [role='checkbox']:not([disabled]) {
+    @apply cursor-pointer;
+  }
+  a:focus-visible {
+    @apply rounded-sm outline-2 outline-offset-2 outline-ring;
+  }
+}
+
+@layer components {
+  .data-panel {
+    @apply min-w-0 overflow-hidden rounded-xl border bg-card shadow-xs;
+  }
+  .data-panel thead {
+    @apply bg-muted/60;
+  }
+  .data-panel th {
+    @apply font-semibold text-muted-foreground;
+  }
+  .data-panel td,
+  .data-panel th {
+    @apply px-4 py-2.5;
+  }
+  .panel-placeholder {
+    @apply flex min-h-44 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground;
+  }
+  .eyebrow {
+    @apply flex items-center gap-2 text-xs font-semibold tracking-wider text-primary;
+  }
+  .eyebrow span {
+    @apply size-1.5 rounded-full bg-primary;
+  }
+  .brand-icon {
+    @apply grid size-10 shrink-0 place-items-center rounded-xl border border-teal-100/25 bg-teal-100/15 text-teal-50;
+  }
+  .login-background {
+    background:
+      radial-gradient(ellipse at 88% 14%, #276e5e 0, transparent 39%),
+      linear-gradient(135deg, #0e2925 18%, #163e36 70%, #205044);
+  }
+  .field-select {
+    @apply h-9 w-full rounded-md border border-input bg-card px-3 text-sm shadow-xs focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 aria-invalid:border-destructive;
+  }
+  .status-badge {
+    @apply gap-1.5 px-2 font-medium;
+  }
+  .status-badge[data-tone='good'] {
+    @apply border-emerald-200 bg-emerald-50 text-emerald-800;
+  }
+  .status-badge[data-tone='warning'] {
+    @apply border-amber-200 bg-amber-50 text-amber-800;
+  }
+  .status-badge[data-tone='bad'] {
+    @apply border-red-200 bg-red-50 text-red-800;
+  }
+  .status-badge[data-tone='neutral'] {
+    @apply border-slate-200 bg-slate-50 text-slate-700;
+  }
+}

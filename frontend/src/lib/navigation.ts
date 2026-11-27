@@ -1,0 +1,36 @@
+import {
+  Boxes,
+  ClipboardCheck,
+  Database,
+  FileClock,
+  KeyRound,
+  ListChecks,
+  ShieldCheck,
+  UsersRound,
+} from '@lucide/vue'
+
+export const navigation = [
+  {
+    label: '运行与审计',
+    links: [
+      { name: 'sql-requests', label: 'SQL 执行记录', icon: Database },
+      { name: 'audit-events', label: '审计记录', icon: FileClock },
+    ],
+  },
+  {
+    label: '权限与审批',
+    links: [
+      { name: 'permissions', label: '权限记录', icon: ListChecks },
+      { name: 'approvals', label: '审批记录', icon: ClipboardCheck },
+      { name: 'groups', label: '飞书群管理', icon: UsersRound },
+      { name: 'objects', label: '对象目录', icon: Boxes },
+    ],
+  },
+  {
+    label: '后台配置',
+    links: [
+      { name: 'administrators', label: '管理员管理', icon: ShieldCheck },
+      { name: 'execution-tokens', label: '执行令牌', icon: KeyRound },
+    ],
+  },
+] as const

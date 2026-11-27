@@ -1,0 +1,144 @@
+import type { Role } from './access'
+
+export type Identifier = string | number
+export type SubjectType = 'group' | 'person'
+export type Decision = 'approved' | 'rejected'
+
+export interface Identity {
+  id: Identifier
+  username: string
+  role: Role
+}
+export interface SessionResponse extends Identity {
+  csrf_token: string
+}
+export interface LoginInput {
+  username: string
+  password: string
+}
+export interface Page<T> {
+  items: T[]
+  total: number
+  limit: number
+  offset: number
+}
+export interface PageQuery {
+  limit: number
+  offset: number
+  request_id?: string
+}
+export interface Administrator extends Identity {
+  enabled: boolean
+  created_at: string
+  last_login_at: string | null
+}
+export type CreateAdministrator = Pick<Administrator, 'username' | 'role'>
+export type UpdateAdministrator = Partial<Pick<Administrator, 'role' | 'enabled'>>
+export interface ExecutionToken {
+  id: Identifier
+  name: string
+  app_id: string
+  tenant_key: string
+  expires_at: string
+  revoked_at: string | null
+  created_at: string
+}
+export interface IssueToken extends Pick<ExecutionToken, 'name' | 'app_id' | 'tenant_key'> {
+  expires_in_days: number
+}
+export interface IssuedToken extends ExecutionToken {
+  token: string
+}
+export interface Group {
+  id: Identifier
+  app_id: string
+  tenant_key: string
+  chat_id: string
+  name: string
+  enabled: boolean
+}
+export type CreateGroup = Omit<Group, 'id' | 'enabled'> & { enabled?: boolean }
+export type UpdateGroup = Partial<Pick<Group, 'name' | 'enabled'>>
+export interface ObjectRef {
+  schema: string
+  object_name: string
+}
+export interface RegistryObject extends ObjectRef {
+  kind: string
+}
+export interface Subject {
+  subject_type: SubjectType
+  app_id: string
+  tenant_key: string
+  subject_id: string
+}
+export interface Permission extends Subject, ObjectRef {
+  id: Identifier
+  approval_id: Identifier | null
+  created_at: string
+  revoked_at: string | null
+}
+export interface Application extends Subject {
+  objects: ObjectRef[]
+  reason: string
+}
+export interface ApprovalSummary extends Subject {
+  id: Identifier
+  status: string
+  requested_by: Identifier
+  created_at: string
+  decided_at: string | null
+}
+export interface Approval extends ApprovalSummary, Application {
+  decided_by: Identifier | null
+  decision_reason: string | null
+}
+export interface ApprovalDecision {
+  decision: Decision
+  reason: string
+}
+export interface SqlRequestSummary {
+  request_id: string
+  agent_name: string | null
+  chat_type: string | null
+  status: string
+  error_code: string | null
+  row_count: number | null
+  elapsed_ms: number | null
+  created_at: string
+}
+export interface SqlRequest extends SqlRequestSummary {
+  chat_id: string | null
+  sender_open_id: string | null
+  sql_fingerprint: string | null
+}
+export interface AuditEventSummary {
+  id: Identifier
+  request_id: string | null
+  actor: unknown
+  action: string
+  resource: unknown
+  created_at: string
+}
+export interface AuditEvent extends AuditEventSummary {
+  details: unknown
+}
+export interface Collections {
+  administrators: Administrator
+  'execution-tokens': ExecutionToken
+  groups: Group
+  objects: RegistryObject
+  permissions: Permission
+  approvals: ApprovalSummary
+  'sql-requests': SqlRequestSummary
+  'audit-events': AuditEventSummary
+  'permission-changes': AuditEventSummary
+}
+export type Collection = keyof Collections
+export interface Details {
+  approvals: Approval
+  'sql-requests': SqlRequest
+  'audit-events': AuditEvent
+  'permission-changes': AuditEvent
+}
+export type DetailCollection = keyof Details

@@ -1,0 +1,85 @@
+import { watch } from 'vue'
+import { createRouter, createWebHistory } from 'vue-router'
+import { AdminApiError, isAuthError } from '@/lib/api'
+import { session } from '@/lib/session'
+import { startupError } from './router-state'
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/login', name: 'login', component: () => import('@/pages/LoginPage.vue') },
+    {
+      path: '/',
+      component: () => import('@/pages/AdminShell.vue'),
+      children: [
+        { path: '', redirect: { name: 'sql-requests' } },
+        {
+          path: 'sql-requests',
+          name: 'sql-requests',
+          component: () => import('@/pages/SqlRequestsPage.vue'),
+        },
+        {
+          path: 'audit-events',
+          name: 'audit-events',
+          component: () => import('@/pages/AuditPage.vue'),
+        },
+        {
+          path: 'permissions',
+          name: 'permissions',
+          component: () => import('@/pages/PermissionsPage.vue'),
+        },
+        {
+          path: 'approvals',
+          name: 'approvals',
+          component: () => import('@/pages/ApprovalsPage.vue'),
+        },
+        { path: 'groups', name: 'groups', component: () => import('@/pages/GroupsPage.vue') },
+        { path: 'objects', name: 'objects', component: () => import('@/pages/ObjectsPage.vue') },
+        {
+          path: 'administrators',
+          name: 'administrators',
+          component: () => import('@/pages/AdministratorsPage.vue'),
+        },
+        {
+          path: 'execution-tokens',
+          name: 'execution-tokens',
+          component: () => import('@/pages/TokensPage.vue'),
+        },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: { name: 'sql-requests' } },
+  ],
+  scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
+})
+
+let redirectingToLogin = false
+router.beforeEach(async (to, from) => {
+  if (to.name === 'login' && !session.identity.value && (redirectingToLogin || from.name)) {
+    redirectingToLogin = false
+    return true
+  }
+  if (from.name !== to.name || !session.identity.value) {
+    startupError.value = null
+    try {
+      await session.refresh()
+    } catch (error) {
+      if (
+        !isAuthError(error) &&
+        !(error instanceof AdminApiError && error.status === 403) &&
+        !(error instanceof DOMException && error.name === 'AbortError')
+      ) {
+        startupError.value = error
+      }
+    }
+  }
+  if (to.name === 'login') return session.identity.value ? { name: 'sql-requests' } : true
+  if (session.identity.value) return true
+  redirectingToLogin = true
+  return { name: 'login', replace: true }
+})
+
+watch(session.identity, (active, previous) => {
+  if (!active && previous && router.currentRoute.value.name !== 'login') {
+    void router.replace({ name: 'login' })
+  }
+})

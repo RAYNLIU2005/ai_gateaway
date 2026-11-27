@@ -1,0 +1,48 @@
+import type { SubjectType } from './contracts'
+
+const time = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+})
+export const displayTime = (value: string | null | undefined) => {
+  if (!value) return '—'
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.valueOf()) ? value : time.format(parsed)
+}
+export const subjectLabels: Record<SubjectType, string> = { group: '飞书群', person: '私聊用户' }
+export const kindLabel = (kind: string) =>
+  ({ table: '表', view: '视图', materialized_view: '物化视图' })[kind] ?? kind
+export const statusLabels: Record<string, string> = {
+  pending: '待审批',
+  approved: '已批准',
+  rejected: '已拒绝',
+  denied: '已拒绝',
+  running: '执行中',
+  executing: '执行中',
+  success: '成功',
+  succeeded: '成功',
+  failed: '失败',
+  error: '失败',
+  timeout: '超时',
+  timed_out: '超时',
+  unknown: '待核对',
+  reconciliation_required: '待核对',
+  pending_reconciliation: '待核对',
+  enabled: '已启用',
+  disabled: '已停用',
+  active: '有效',
+  revoked: '已撤销',
+  expired: '已过期',
+}
+export const statusLabel = (value: string) => statusLabels[value] ?? value
+export const show = (value: unknown): string => {
+  if (value == null || value === '') return '—'
+  if (typeof value === 'object') return JSON.stringify(value, null, 2)
+  return String(value)
+}

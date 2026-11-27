@@ -1,0 +1,46 @@
+<script setup lang="ts">
+import { CircleAlert } from '@lucide/vue'
+import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert'
+import { AdminApiError } from '@/lib/api'
+
+defineProps<{ error: unknown; title?: string }>()
+
+const messages: Record<string, string> = {
+  authentication_required: '会话已失效，请重新登录。',
+  invalid_credentials: '账号、密码或后台访问权限未通过验证。',
+  invalid_origin: '后台访问来源不匹配，请通过正确的后台地址重试。',
+  invalid_csrf_token: '会话校验未通过，请刷新页面后重试。',
+  rate_limited: '登录尝试过于频繁，请稍后重试。',
+  admin_permission_denied: '当前角色无权执行此操作。',
+  directory_unavailable: '目录服务暂时不可用，请稍后重试。',
+  directory_user_not_found: 'LDAP 目录中未找到此账号。',
+  administrator_exists: '此账号已登记为管理员。',
+  last_owner: '不能停用或降权最后一位启用的所有者。',
+  group_exists: '该应用和租户下的飞书群已登记。',
+  duplicate_object: '授权对象不能重复。',
+  unregistered_object: '部分对象已不在目录中，请刷新后重新选择。',
+  self_approval_forbidden: '申请人不能审批自己的申请。',
+  already_decided: '此申请已有审批决定，请刷新记录。',
+  invalid_request: '请求未通过服务端校验，请检查输入后重试。',
+  not_found: '未找到该记录，请刷新列表。',
+  management_unavailable: '管理服务暂时不可用，请稍后重试。',
+}
+function message(error: unknown) {
+  if (!(error instanceof AdminApiError)) return '发生意外错误，请重试。'
+  return Object.hasOwn(messages, error.code) ? messages[error.code] : error.message
+}
+</script>
+
+<template>
+  <Alert v-if="error" variant="destructive" role="alert" class="whitespace-normal break-all">
+    <CircleAlert />
+    <AlertTitle>{{ title || '操作未完成' }}</AlertTitle>
+    <AlertDescription>
+      <p>{{ message(error) }}</p>
+      <p v-if="error instanceof AdminApiError" class="text-xs">
+        错误码：{{ error.code
+        }}<template v-if="error.requestId"> · 请求 ID：{{ error.requestId }}</template>
+      </p>
+    </AlertDescription>
+  </Alert>
+</template>

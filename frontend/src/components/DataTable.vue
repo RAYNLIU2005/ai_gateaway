@@ -1,0 +1,115 @@
+<script lang="ts">
+export interface Column<T> {
+  key: string
+  title: string
+  value?: (item: T) => string | number | null | undefined
+  mono?: boolean
+}
+</script>
+
+<script setup lang="ts" generic="T">
+import { Archive, ChevronLeft, ChevronRight, LoaderCircle, RefreshCw } from '@lucide/vue'
+import { Button } from '@/components/ui/button'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import type { PageSource } from '@/lib/use-page'
+import ErrorNotice from './ErrorNotice.vue'
+
+const props = defineProps<{
+  label: string
+  empty: string
+  source: PageSource<T>
+  columns: Column<T>[]
+  itemKey: (item: T) => string | number
+}>()
+const { page, loading, fault } = props.source
+</script>
+
+<template>
+  <section class="data-panel" :aria-label="label" :aria-busy="loading">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5">
+      <div class="flex items-center gap-2">
+        <h2 class="font-semibold">{{ label }}</h2>
+        <span
+          v-if="page"
+          class="rounded-full bg-secondary px-2 py-0.5 text-xs text-muted-foreground"
+          >{{ page.total }} 条</span
+        >
+      </div>
+      <Button type="button" variant="outline" size="sm" :disabled="loading" @click="source.reload()"
+        ><RefreshCw aria-hidden="true" />刷新</Button
+      >
+    </div>
+    <div v-if="fault" class="space-y-3 px-4 py-6 sm:px-5">
+      <ErrorNotice :error="fault" title="无法加载记录" />
+      <Button type="button" variant="outline" @click="source.reload()">重试</Button>
+    </div>
+    <div v-else-if="loading" role="status" class="panel-placeholder">
+      <LoaderCircle class="size-5 animate-spin" aria-hidden="true" />正在加载{{ label }}…
+    </div>
+    <div v-else-if="!page?.items.length" role="status" class="panel-placeholder">
+      <Archive class="size-7" aria-hidden="true" />
+      <p class="font-medium text-foreground">暂无{{ label }}</p>
+      <p>{{ empty }}</p>
+    </div>
+    <template v-else>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead v-for="column in columns" :key="column.key" scope="col">{{
+              column.title
+            }}</TableHead>
+            <TableHead v-if="$slots.actions" scope="col" class="text-right">操作</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow v-for="item in page.items" :key="itemKey(item)">
+            <TableCell
+              v-for="column in columns"
+              :key="column.key"
+              :class="column.mono && 'font-mono text-xs'"
+            >
+              <slot name="cell" :column="column" :item="item">{{
+                column.value?.(item) ?? '—'
+              }}</slot>
+            </TableCell>
+            <TableCell v-if="$slots.actions" class="text-right"
+              ><div class="flex justify-end gap-1"><slot name="actions" :item="item" /></div
+            ></TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm sm:px-5"
+      >
+        <p class="text-muted-foreground" aria-live="polite">
+          第 {{ page.offset + 1 }}–{{ page.offset + page.items.length }} 条，共 {{ page.total }} 条
+        </p>
+        <div class="flex gap-2" aria-label="分页">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            :disabled="page.offset === 0"
+            @click="source.previous()"
+            ><ChevronLeft aria-hidden="true" />上一页</Button
+          >
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            :disabled="page.offset + page.limit >= page.total"
+            @click="source.next()"
+            >下一页<ChevronRight aria-hidden="true"
+          /></Button>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
