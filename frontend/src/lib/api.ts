@@ -159,8 +159,10 @@ export function list<K extends Collection>(
     if (query.catalog_search) params.set('search', query.catalog_search)
     if (query.catalog_schema) params.set('schema', query.catalog_schema)
   }
-  if (collection === 'feishu-subjects' && query.subject_type)
-    params.set('subject_type', query.subject_type)
+  if (collection === 'feishu-subjects') {
+    if (query.subject_type) params.set('subject_type', query.subject_type)
+    if (query.subject_search) params.set('search', query.subject_search)
+  }
   if (collection === 'object-catalog/grants' && query.object_grants) {
     const { schema, object_name, subject_type, include_inactive } = query.object_grants
     params.set('schema', schema)

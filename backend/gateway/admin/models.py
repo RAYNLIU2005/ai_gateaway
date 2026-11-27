@@ -57,6 +57,7 @@ class FeishuSubject(UpdatedRow, Base):
     subject_type: Mapped[str] = mapped_column(primary_key=True)
     subject_id: Mapped[str] = mapped_column(primary_key=True)
     name: Mapped[str]
+    created_at: Mapped[datetime | None] = mapped_column(server_default=FetchedValue())
 
 
 class ApprovedObject(Base):
