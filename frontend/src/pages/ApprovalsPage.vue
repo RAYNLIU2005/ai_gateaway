@@ -13,7 +13,13 @@ import RecordSheet from '@/components/RecordSheet.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
 import type { Approval, ApprovalSummary, Decision, Identifier } from '@/lib/contracts'
-import { displayTime, oaStatusLabel, statusLabel, subjectLabels } from '@/lib/display'
+import {
+  approvalSourceLabel,
+  displayTime,
+  oaStatusLabel,
+  statusLabel,
+  subjectLabels,
+} from '@/lib/display'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
@@ -45,12 +51,12 @@ const columns: Column<ApprovalSummary>[] = [
   {
     key: 'source',
     title: '来源',
-    value: (row) => (row.oa_status ? 'Agent / 飞书 OA' : '管理后台'),
+    value: approvalSourceLabel,
   },
   { key: 'oa_status', title: '飞书状态', value: (row) => oaStatusLabel(row.oa_status) },
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
   { key: 'subject_id', title: '主体 ID', mono: true, value: (row) => row.subject_id },
-  { key: 'requested_by', title: '申请人', value: (row) => row.requested_by ?? '飞书申请人' },
+  { key: 'requested_by', title: '后台操作者', value: (row) => row.requested_by },
   { key: 'decided_at', title: '决定时间', value: (row) => displayTime(row.decided_at) },
   { key: 'created_at', title: '申请时间', value: (row) => displayTime(row.created_at) },
 ]
@@ -60,7 +66,7 @@ const fields = computed(() => {
     ? [
         { label: '审批 ID', value: row.id },
         { label: '网关状态', value: statusLabel(row.status) },
-        { label: '来源', value: row.oa_status ? 'Agent / 飞书 OA' : '管理后台' },
+        { label: '来源', value: approvalSourceLabel(row) },
         ...(row.oa_status
           ? [
               { label: '飞书状态', value: oaStatusLabel(row.oa_status) },
@@ -74,7 +80,8 @@ const fields = computed(() => {
         { label: '主体 ID', value: row.subject_id },
         { label: '拟授予对象', value: row.objects.map(objectLabel).join('\n') },
         { label: '申请理由', value: row.reason },
-        { label: '申请人', value: row.oa_applicant_open_id ?? row.requested_by },
+        { label: '后台操作者', value: row.requested_by },
+        ...(row.oa_status ? [{ label: '飞书发起人', value: row.oa_applicant_open_id }] : []),
         { label: '申请时间（北京时间）', value: displayTime(row.created_at) },
         { label: '审批人', value: row.oa_status ? '飞书 OA' : row.decided_by },
         { label: '决定理由', value: row.decision_reason },
@@ -113,7 +120,7 @@ function setApplyOpen(value: boolean) {
     void router.replace({ query: { ...route.query, apply: undefined } })
 }
 function applied() {
-  notice.value = '授权申请已提交，等待审批。'
+  notice.value = '授权申请已登记，等待网关提交飞书。'
   void records.reload()
 }
 function startDecision(row: Approval) {
