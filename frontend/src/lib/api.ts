@@ -4,12 +4,14 @@ import type {
   PageQuery,
   CollectionPage,
   CatalogSettings,
+  CatalogSettingsUpdate,
   Identifier,
   DetailCollection,
   Details,
   LoginInput,
   SessionResponse,
   CreateAdministrator,
+  CreateFeishuSubject,
   UpdateAdministrator,
   IssueToken,
   IssuedToken,
@@ -124,6 +126,7 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
     'row_count',
     'elapsed_ms',
     'created_at',
+    'updated_at',
   ],
   'audit-events': auditSummary,
   'permission-changes': auditSummary,
@@ -138,6 +141,7 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
     'oa_status',
     'created_at',
     'decided_at',
+    'updated_at',
   ],
 }
 
@@ -229,7 +233,7 @@ export const adminApi = {
   logout: (csrf: string) => mutate('POST', '/auth/logout', csrf),
   catalogSettings: (signal?: AbortSignal) =>
     request<CatalogSettings>('/object-catalog/settings', { signal }),
-  updateCatalogSettings: (body: CatalogSettings, csrf: string, signal?: AbortSignal) =>
+  updateCatalogSettings: (body: CatalogSettingsUpdate, csrf: string, signal?: AbortSignal) =>
     mutate<CatalogSettings>('PATCH', '/object-catalog/settings', csrf, body, signal),
   createAdministrator: (body: CreateAdministrator, csrf: string, signal?: AbortSignal) =>
     mutate('POST', '/administrators', csrf, body, signal),
@@ -243,15 +247,15 @@ export const adminApi = {
     mutate<IssuedToken>('POST', '/execution-tokens', csrf, body, signal),
   revokeToken: (id: Identifier, csrf: string, signal?: AbortSignal) =>
     mutate('DELETE', `/execution-tokens/${part(id)}`, csrf, undefined, signal),
-  createFeishuSubject: (body: FeishuSubject, csrf: string, signal?: AbortSignal) =>
-    mutate('POST', '/feishu-subjects', csrf, body, signal),
+  createFeishuSubject: (body: CreateFeishuSubject, csrf: string, signal?: AbortSignal) =>
+    mutate<FeishuSubject>('POST', '/feishu-subjects', csrf, body, signal),
   updateFeishuSubject: (
     type: SubjectType,
     id: string,
     body: UpdateFeishuSubject,
     csrf: string,
     signal?: AbortSignal,
-  ) => mutate('PATCH', `/feishu-subjects/${type}/${part(id)}`, csrf, body, signal),
+  ) => mutate<FeishuSubject>('PATCH', `/feishu-subjects/${type}/${part(id)}`, csrf, body, signal),
   directGrantScopes: (signal?: AbortSignal) =>
     request<GrantScope[]>('/object-grants/scopes', { signal }),
   createDirectGrants: (

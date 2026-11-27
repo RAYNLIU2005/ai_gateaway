@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { adminApi } from '@/lib/api'
 import { parseSchemaRules } from '@/lib/catalog-settings'
 import type { CatalogSettings } from '@/lib/contracts'
+import { displayTime } from '@/lib/display'
 import { may, session } from '@/lib/session'
 
 const controller = new AbortController()
@@ -17,10 +18,12 @@ const saving = ref(false)
 const loaded = ref(false)
 const fault = shallowRef<unknown>(null)
 const message = ref('')
+const updatedAt = ref<string | null>(null)
 const draft = reactive({ schemas: '', prefixes: '' })
 const errors = reactive({ schemas: '', prefixes: '' })
 
 function populate(settings: CatalogSettings) {
+  updatedAt.value = settings.updated_at
   draft.schemas = settings.excluded_schemas.join('\n')
   draft.prefixes = settings.excluded_prefixes.join('\n')
 }
@@ -90,6 +93,9 @@ onScopeDispose(() => controller.abort())
     <p v-if="loading" role="status" class="text-sm text-muted-foreground">正在加载配置…</p>
     <ErrorNotice :error="fault" :title="loaded ? '无法保存配置' : '无法加载配置'" />
     <Button v-if="!loaded && fault" type="button" variant="outline" @click="load">重试</Button>
+    <p v-if="loaded" class="text-sm text-muted-foreground">
+      更新时间（北京时间）：{{ displayTime(updatedAt) }}
+    </p>
     <form v-if="loaded" @submit.prevent="save">
       <fieldset :disabled="saving" class="space-y-5">
         <legend class="mb-3 font-semibold">Schema 排除规则</legend>

@@ -27,12 +27,13 @@ it('reserves catalog configuration for the owner and protects writes with CSRF',
   for (const role of ['operator', 'approver', 'auditor'] as const) {
     expect(can(role, 'manageCatalogSettings')).toBe(false)
   }
+  const settings = { ...rules, updated_at: '2026-01-01T00:00:00Z' }
   const fetch = vi.fn<(input: string, opts: RequestInit) => Promise<Response>>(async () =>
-    Response.json(rules),
+    Response.json(settings),
   )
   vi.stubGlobal('fetch', fetch)
-  await expect(adminApi.catalogSettings()).resolves.toEqual(rules)
-  await expect(adminApi.updateCatalogSettings(rules, 'fixture-csrf')).resolves.toEqual(rules)
+  await expect(adminApi.catalogSettings()).resolves.toEqual(settings)
+  await expect(adminApi.updateCatalogSettings(rules, 'fixture-csrf')).resolves.toEqual(settings)
   const [path, options] = fetch.mock.calls[1]!
   expect(path).toBe('/api/admin/object-catalog/settings')
   expect(options.method).toBe('PATCH')

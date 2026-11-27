@@ -94,6 +94,7 @@ const columns: Column<CatalogObject>[] = [
     </div>
   </form>
   <div v-if="sync" class="space-y-1 text-sm text-muted-foreground" role="status">
+    <p>同步状态更新时间：{{ displayTime(sync.updated_at) }}</p>
     <p>
       最近成功同步：{{ sync.last_success_at ? displayTime(sync.last_success_at) : '尚未成功同步' }}
     </p>

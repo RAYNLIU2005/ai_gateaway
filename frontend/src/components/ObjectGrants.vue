@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import type { CatalogGrant, ObjectRef, SubjectType } from '@/lib/contracts'
-import { subjectLabels } from '@/lib/display'
+import { displayTime, subjectLabels } from '@/lib/display'
 import { usePage } from '@/lib/use-page'
 
 const props = defineProps<{ object: ObjectRef }>()
@@ -25,6 +25,7 @@ const columns: Column<CatalogGrant>[] = [
   { key: 'subject', title: '授权主体' },
   { key: 'scope', title: '应用 / 租户' },
   { key: 'status', title: '状态', value: (row) => statusLabels[row.status] },
+  { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 </script>
 

@@ -9,8 +9,13 @@ import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import { Button } from '@/components/ui/button'
 import { adminApi } from '@/lib/api'
-import type { DirectGrantResult, FeishuSubject, SubjectType } from '@/lib/contracts'
-import { subjectLabels } from '@/lib/display'
+import type {
+  CreateFeishuSubject,
+  DirectGrantResult,
+  FeishuSubject,
+  SubjectType,
+} from '@/lib/contracts'
+import { displayTime, subjectLabels } from '@/lib/display'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 import { limits, requiredFields, scopeErrors, type FieldErrors } from '@/lib/validation'
@@ -19,6 +24,7 @@ const columns: Column<FeishuSubject>[] = [
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
   { key: 'subject_id', title: '飞书主体 ID', mono: true, value: (row) => row.subject_id },
   { key: 'name', title: '名称', value: (row) => row.name },
+  { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 const filter = ref<SubjectType | ''>('')
 const records = usePage('feishu-subjects', { subjectType: () => filter.value || undefined })
@@ -30,7 +36,7 @@ const viewedGrantsOpen = ref(false)
 const writable = computed(() => may('manageFeishuSubjects'))
 const open = ref(false)
 const editing = shallowRef<FeishuSubject | null>(null)
-const initial = (): FeishuSubject => ({ subject_type: 'group', subject_id: '', name: '' })
+const initial = (): CreateFeishuSubject => ({ subject_type: 'group', subject_id: '', name: '' })
 const form = reactive(initial())
 const errors = ref<FieldErrors>({})
 const notice = ref('')

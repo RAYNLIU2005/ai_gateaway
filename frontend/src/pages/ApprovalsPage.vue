@@ -59,6 +59,7 @@ const columns: Column<ApprovalSummary>[] = [
   { key: 'requested_by', title: '后台操作者', value: (row) => row.requested_by },
   { key: 'decided_at', title: '审批时间', value: (row) => displayTime(row.decided_at) },
   { key: 'created_at', title: '申请时间', value: (row) => displayTime(row.created_at) },
+  { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 const fields = computed(() => {
   const row = selected.value
@@ -86,6 +87,7 @@ const fields = computed(() => {
         { label: '审批人', value: row.oa_status ? '飞书 OA' : row.decided_by },
         { label: '决定理由', value: row.decision_reason },
         { label: '审批时间（北京时间）', value: displayTime(row.decided_at) },
+        { label: '更新时间（北京时间）', value: displayTime(row.updated_at) },
       ]
     : []
 })

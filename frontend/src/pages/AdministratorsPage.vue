@@ -24,6 +24,7 @@ const columns: Column<Administrator>[] = [
   { key: 'created_at', title: '登记时间', value: (row) => displayTime(row.created_at) },
   { key: 'last_login_at', title: '最近登录', value: (row) => displayTime(row.last_login_at) },
   { key: 'id', title: '管理员 ID', mono: true, value: (row) => row.id },
+  { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 const records = usePage('administrators')
 const writable = computed(() => may('manageAdministrators'))

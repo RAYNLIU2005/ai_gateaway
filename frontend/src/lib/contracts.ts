@@ -33,14 +33,17 @@ export interface PageQuery {
   subject_type?: SubjectType
   object_grants?: ObjectGrantFilter
 }
-export interface Administrator extends Identity {
+interface UpdatedRecord {
+  updated_at: string | null
+}
+export interface Administrator extends Identity, UpdatedRecord {
   enabled: boolean
   created_at: string
   last_login_at: string | null
 }
 export type CreateAdministrator = Pick<Administrator, 'username' | 'role'>
 export type UpdateAdministrator = Partial<Pick<Administrator, 'role' | 'enabled'>>
-export interface ExecutionToken {
+export interface ExecutionToken extends UpdatedRecord {
   id: Identifier
   name: string
   app_id: string
@@ -55,12 +58,13 @@ export interface IssueToken extends Pick<ExecutionToken, 'name' | 'app_id' | 'te
 export interface IssuedToken extends ExecutionToken {
   token: string
 }
-export interface FeishuSubject {
+export interface CreateFeishuSubject {
   subject_type: SubjectType
   subject_id: string
   name: string
 }
-export type UpdateFeishuSubject = Pick<FeishuSubject, 'name'>
+export interface FeishuSubject extends CreateFeishuSubject, UpdatedRecord {}
+export type UpdateFeishuSubject = Pick<CreateFeishuSubject, 'name'>
 export interface ObjectRef {
   schema: string
   object_name: string
@@ -74,11 +78,12 @@ export interface CatalogObject extends RegistryObject {
   granted?: boolean
   direct_grant_state?: 'registered' | 'review_required' | 'unsupported'
 }
-export interface CatalogSettings {
+export interface CatalogSettingsUpdate {
   excluded_schemas: string[]
   excluded_prefixes: string[]
 }
-export interface CatalogSync {
+export interface CatalogSettings extends CatalogSettingsUpdate, UpdatedRecord {}
+export interface CatalogSync extends UpdatedRecord {
   status: 'pending' | 'ok' | 'failed'
   last_attempt_at: string | null
   last_success_at: string | null
@@ -93,7 +98,7 @@ export interface Subject {
   tenant_key: string
   subject_id: string
 }
-export interface Permission extends Subject, ObjectRef {
+export interface Permission extends Subject, ObjectRef, UpdatedRecord {
   id: Identifier
   approval_id: Identifier | null
   created_at: string
@@ -129,7 +134,7 @@ export interface Application extends Subject {
 }
 export type OAStatus =
   'queued' | 'pending' | 'approved' | 'rejected' | 'canceled' | 'deleted' | 'blocked'
-export interface ApprovalSummary extends Subject {
+export interface ApprovalSummary extends Subject, UpdatedRecord {
   id: Identifier
   status: string
   requested_by: Identifier | null
@@ -148,7 +153,7 @@ export interface ApprovalDecision {
   decision: Decision
   reason: string
 }
-export interface SqlRequestSummary {
+export interface SqlRequestSummary extends UpdatedRecord {
   request_id: string
   agent_name: string | null
   chat_type: string | null

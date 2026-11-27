@@ -33,6 +33,7 @@ const columns: Column<ExecutionToken>[] = [
   { key: 'created_at', title: '签发时间', value: (row) => displayTime(row.created_at) },
   { key: 'revoked_at', title: '撤销时间', value: (row) => displayTime(row.revoked_at) },
   { key: 'id', title: '令牌 ID', mono: true, value: (row) => row.id },
+  { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 const records = usePage('execution-tokens')
 const writable = computed(() => may('manageTokens'))

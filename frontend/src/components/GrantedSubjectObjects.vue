@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { adminApi } from '@/lib/api'
 import type { FeishuSubject, GrantedSubjectObject } from '@/lib/contracts'
-import { kindLabel, subjectLabels } from '@/lib/display'
+import { displayTime, kindLabel, subjectLabels } from '@/lib/display'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 import { objectLabel } from '@/lib/validation'
@@ -50,6 +50,7 @@ const columns: Column<GrantedSubjectObject>[] = [
   { key: 'app_id', title: '应用', mono: true, value: (row) => row.app_id },
   { key: 'tenant_key', title: '租户', mono: true, value: (row) => row.tenant_key },
   { key: 'source', title: '来源', value: (row) => (row.approval_id ? '审批授权' : '直接授权') },
+  { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 
 function choose(row: GrantedSubjectObject, checked: boolean) {

@@ -30,6 +30,7 @@ const columns: Column<SqlRequestSummary>[] = [
   { key: 'row_count', title: '返回行数', value: (row) => row.row_count },
   { key: 'elapsed_ms', title: '耗时（毫秒）', value: (row) => row.elapsed_ms },
   { key: 'error_code', title: '错误码', mono: true, value: (row) => row.error_code },
+  { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 const fields = computed(() => {
   const row = selected.value
@@ -46,6 +47,7 @@ const fields = computed(() => {
         { label: '错误码', value: row.error_code },
         { label: '返回行数', value: row.row_count },
         { label: '耗时（毫秒）', value: row.elapsed_ms },
+        { label: '更新时间（北京时间）', value: displayTime(row.updated_at) },
       ]
     : []
 })
