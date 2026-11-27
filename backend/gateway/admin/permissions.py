@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import column, func, select, table, tuple_, update
+from sqlalchemy import column, func, literal, select, table, tuple_, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
@@ -41,12 +41,17 @@ def objects(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 
     return list_page(request, query, limit, offset)
 
 
+def grant_rows(request: Request):
+    return select(
+        ObjectGrant.__table__,
+        literal(services(request).settings.feishu_tenant_key).label("tenant_key"),
+    )
+
+
 @router.get("/permissions", response_model=s.Page[s.Grant])
 def grants(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
     require(admin, *RECORD_READ_ROLES)
-    query = select(ObjectGrant.__table__).order_by(
-        ObjectGrant.created_at.desc(), ObjectGrant.id.desc()
-    )
+    query = grant_rows(request).order_by(ObjectGrant.created_at.desc(), ObjectGrant.id.desc())
     return list_page(request, query, limit, offset)
 
 
@@ -150,7 +155,8 @@ def subject_granted_objects(
     with management_session(request) as session:
         found(session.get(FeishuSubject, (subject_type, subject_id)))
     query = (
-        select(ObjectGrant.__table__, ApprovedObject.kind)
+        grant_rows(request)
+        .add_columns(ApprovedObject.kind)
         .join(
             ApprovedObject,
             (ObjectGrant.schema == ApprovedObject.schema)
@@ -159,12 +165,9 @@ def subject_granted_objects(
         .where(
             ObjectGrant.subject_type == subject_type,
             ObjectGrant.subject_id == subject_id,
-            ObjectGrant.tenant_key == services(request).settings.feishu_tenant_key,
             ObjectGrant.revoked_at.is_(None),
         )
-        .order_by(
-            ObjectGrant.schema, ObjectGrant.object_name, ObjectGrant.app_id, ObjectGrant.tenant_key
-        )
+        .order_by(ObjectGrant.schema, ObjectGrant.object_name, ObjectGrant.app_id)
     )
     return list_page(request, query, limit, offset)
 
@@ -194,7 +197,7 @@ def subject_grant_catalog(
         offset,
         search,
         schema_name,
-        (subject_type, subject_id, app_id, services(request).settings.feishu_tenant_key),
+        (subject_type, subject_id, app_id),
         grant_status,
     )
 
@@ -227,7 +230,7 @@ def create_direct_grants(
             session,
             subject_type=subject_type,
             subject_id=subject_id,
-            scope=s.GrantScope(app_id=payload.app_id, tenant_key=tenant_key),
+            app_id=payload.app_id,
             refs=payload.objects,
             approval_id=None,
         )

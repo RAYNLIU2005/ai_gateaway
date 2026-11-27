@@ -138,9 +138,7 @@ def write_admission(
     )
 
 
-def resolve_grants(
-    conn: Conn, ctx: FeishuContext, tenant_key: str, refs: frozenset[tuple[str, str]]
-) -> list[str]:
+def resolve_grants(conn: Conn, ctx: FeishuContext, refs: frozenset[tuple[str, str]]) -> list[str]:
     subject_type, subject_id = ctx.subject()
     ids: list[str] = []
     for schema, name in sorted(refs):
@@ -148,10 +146,10 @@ def resolve_grants(
             """
             SELECT g.id FROM object_grants g
             JOIN approved_objects o ON o.schema=g.schema AND o.object_name=g.object_name
-            WHERE g.subject_type=%s AND g.app_id=%s AND g.tenant_key=%s AND g.subject_id=%s
+            WHERE g.subject_type=%s AND g.app_id=%s AND g.subject_id=%s
               AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
             """,
-            (subject_type, ctx.app_id, tenant_key, subject_id, schema, name),
+            (subject_type, ctx.app_id, subject_id, schema, name),
         ).fetchone()
         if row is None:
             raise ApiError(
@@ -161,26 +159,26 @@ def resolve_grants(
     return ids
 
 
-def effective_objects(conn: Conn, ctx: FeishuContext, tenant_key: str) -> list[dict[str, Any]]:
+def effective_objects(conn: Conn, ctx: FeishuContext) -> list[dict[str, Any]]:
     subject_type, subject_id = ctx.subject()
     return conn.execute(
         """
         SELECT o.schema, o.object_name, o.kind FROM object_grants AS g
         JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
-        WHERE g.subject_type=%s AND g.app_id=%s AND g.tenant_key=%s AND g.subject_id=%s
+        WHERE g.subject_type=%s AND g.app_id=%s AND g.subject_id=%s
           AND g.revoked_at IS NULL
           AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'
           AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
         ORDER BY o.schema, o.object_name
         """,
-        (subject_type, ctx.app_id, tenant_key, subject_id),
+        (subject_type, ctx.app_id, subject_id),
     ).fetchall()
 
 
-def metadata_scope(conn: Conn, ctx: FeishuContext, tenant_key: str) -> list[dict[str, str]]:
+def metadata_scope(conn: Conn, ctx: FeishuContext) -> list[dict[str, str]]:
     return [
         {"table_schema": row["schema"], "table_name": row["object_name"]}
-        for row in effective_objects(conn, ctx, tenant_key)
+        for row in effective_objects(conn, ctx)
     ]
 
 
@@ -247,10 +245,7 @@ def list_authorized_objects(
         try:
             require_agent_scope(token, tenant_key, app_id=ctx.app_id)
             require_data_source(sv, payload.data_source_id)
-            items = [
-                ApprovedObject.model_validate(row)
-                for row in effective_objects(conn, ctx, tenant_key)
-            ]
+            items = [ApprovedObject.model_validate(row) for row in effective_objects(conn, ctx)]
         except ApiError as exc:
             error = exc
         record_authorized_objects(
@@ -296,9 +291,9 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
                 raise ApiError(
                     422, "unsupported_sql", "SQL is outside the supported read-only subset"
                 ) from None
-            grants = resolve_grants(conn, ctx, tenant_key, prepared.references)
+            grants = resolve_grants(conn, ctx, prepared.references)
             if metadata_views:
-                scope = metadata_scope(conn, ctx, tenant_key)
+                scope = metadata_scope(conn, ctx)
         except ApiError as exc:
             error = exc
         write_admission(

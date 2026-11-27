@@ -23,7 +23,12 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from psycopg.errors import ForeignKeyViolation, InsufficientPrivilege
+from psycopg.errors import (
+    ForeignKeyViolation,
+    InsufficientPrivilege,
+    RaiseException,
+    UniqueViolation,
+)
 from psycopg.types.json import Jsonb
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -31,7 +36,7 @@ from sqlalchemy.orm import Session
 
 from gateway import oa_approvals
 from gateway.config import FeishuOASettings, Settings
-from gateway.db import management_engine, management_pool
+from gateway.db import management_engine, management_pool, migrate
 from gateway.feishu_oa import FeishuError, FeishuOAClient
 from gateway.main import create_app
 
@@ -117,6 +122,89 @@ def env() -> Environment:
         if result.returncode != 0:
             pytest.fail(f"test setup command {args[0]} failed ({result.returncode})", pytrace=False)
     return output
+
+
+@pytest.mark.integration
+def test_gateway_rejects_management_database_bound_to_another_tenant(env: Environment) -> None:
+    settings = replace(env.settings, feishu_tenant_key="different_tenant")
+    with pytest.raises(RuntimeError, match="Management database tenant does not match"):
+        with TestClient(create_app(settings)):
+            pytest.fail("A gateway must not start with a different tenant")
+
+
+@pytest.mark.integration
+def test_migration_cannot_rebind_management_database(env: Environment) -> None:
+    with pytest.raises(ValueError, match="Management database tenant does not match"):
+        migrate(
+            env.migration_dsn,
+            expected_database="gw_management",
+            app_role="gw_management_app",
+            tenant_key="different_tenant",
+        )
+    with psycopg.connect(env.settings.management_dsn) as app:
+        assert app.execute("SELECT tenant_key FROM gateway.tenant_binding").fetchone() == (
+            env.settings.feishu_tenant_key,
+        )
+        with pytest.raises(InsufficientPrivilege), app.transaction():
+            app.execute("UPDATE gateway.tenant_binding SET tenant_key = 'different_tenant'")
+
+
+@pytest.mark.integration
+def test_single_tenant_grant_migration_preserves_history_and_rejects_mixed_tenants(
+    env: Environment,
+) -> None:
+    migration = (
+        Path(__file__).resolve().parents[1] / "migrations" / "018_single_tenant_object_grants.sql"
+    ).read_text()
+    tenant = env.settings.feishu_tenant_key
+    with psycopg.connect(env.migration_dsn) as conn:
+        conn.execute("SET LOCAL search_path = gateway, pg_catalog")
+        conn.execute("SELECT set_config('gateway.migration_tenant_key', %s, true)", (tenant,))
+        # Reconstruct the pre-migration grant shape in a rollback-only transaction.
+        conn.execute("DROP TABLE tenant_binding")
+        conn.execute("DROP INDEX one_active_object_grant")
+        conn.execute("ALTER TABLE object_grants ADD COLUMN tenant_key text")
+        conn.execute("UPDATE object_grants SET tenant_key=%s", (tenant,))
+        conn.execute("ALTER TABLE object_grants ALTER COLUMN tenant_key SET NOT NULL")
+        conn.execute("""
+            CREATE UNIQUE INDEX one_active_object_grant ON object_grants
+            (subject_type, app_id, tenant_key, subject_id, schema, object_name)
+            WHERE revoked_at IS NULL
+        """)
+        conn.execute("INSERT INTO feishu_subjects VALUES ('person', 'single-tenant', 'Fixture')")
+        insert = """
+            INSERT INTO object_grants
+              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name, revoked_at)
+            VALUES (%s, 'person', 'app', %s, 'single-tenant', 'pilot', 'orders', %s)
+        """
+        conn.execute(insert, ("active", tenant, None))
+        conn.execute(insert, ("history", tenant, "2025-01-01Z"))
+        for revoked_at in (None, "2025-01-01Z"):
+            conn.execute(insert, ("foreign", "different_tenant", revoked_at))
+            with (
+                pytest.raises(RaiseException, match="outside the configured tenant"),
+                conn.transaction(),
+            ):
+                conn.execute(migration)
+            assert conn.execute(
+                "SELECT tenant_key FROM object_grants WHERE id='foreign'"
+            ).fetchone() == ("different_tenant",)
+            conn.execute("DELETE FROM object_grants WHERE id='foreign'")
+        conn.execute(migration)
+        assert conn.execute("""
+            SELECT id, revoked_at IS NULL FROM object_grants
+            WHERE subject_id='single-tenant' ORDER BY id
+        """).fetchall() == [("active", True), ("history", False)]
+        assert not conn.execute("""
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema='gateway' AND table_name='object_grants' AND column_name='tenant_key'
+        """).fetchone()
+        with pytest.raises(UniqueViolation), conn.transaction():
+            conn.execute("""
+                INSERT INTO object_grants (id, subject_type, app_id, subject_id, schema, object_name)
+                VALUES ('duplicate', 'person', 'app', 'single-tenant', 'pilot', 'orders')
+            """)
+        conn.rollback()
 
 
 @pytest.mark.integration
@@ -279,12 +367,12 @@ def test_registry_removal_revokes_grants_and_keeps_history(env: Environment) -> 
             """)
         conn.execute("""
             INSERT INTO object_grants
-              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name, revoked_at)
+              (id, subject_type, app_id, subject_id, schema, object_name, revoked_at)
             VALUES
-              ('registry-group', 'group', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'removed', NULL),
-              ('registry-person', 'person', 'b', 'tenant-b', 'registry-removal', 'registry_fixture', 'removed', NULL),
-              ('registry-kept', 'person', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'kept', NULL),
-              ('registry-history', 'group', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'removed', '2025-01-01Z')
+              ('registry-group', 'group', 'a', 'registry-removal', 'registry_fixture', 'removed', NULL),
+              ('registry-person', 'person', 'b', 'registry-removal', 'registry_fixture', 'removed', NULL),
+              ('registry-kept', 'person', 'a', 'registry-removal', 'registry_fixture', 'kept', NULL),
+              ('registry-history', 'group', 'a', 'registry-removal', 'registry_fixture', 'removed', '2025-01-01Z')
             """)
         remove = (
             "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='removed'"
@@ -302,11 +390,11 @@ def test_registry_removal_revokes_grants_and_keeps_history(env: Environment) -> 
                 ("registry-person", False),
             ]
             assert conn.execute("""
-                SELECT resource, details->>'reason' FROM audit_events
+                SELECT resource, details->>'reason', details->>'tenant_key' FROM audit_events
                 WHERE action = 'grant.revoked' AND resource LIKE 'registry-%' ORDER BY resource
                 """).fetchall() == [
-                ("registry-group", "object_unregistered"),
-                ("registry-person", "object_unregistered"),
+                ("registry-group", "object_unregistered", env.settings.feishu_tenant_key),
+                ("registry-person", "object_unregistered", env.settings.feishu_tenant_key),
             ]
             raise psycopg.Rollback(savepoint)
         assert conn.execute(status).fetchall()[0] == ("registry-group", True)
@@ -325,8 +413,8 @@ def test_registry_removal_revokes_grants_and_keeps_history(env: Environment) -> 
         ]
         conn.execute("""
             INSERT INTO object_grants
-              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name)
-            VALUES ('registry-new', 'group', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'removed')
+              (id, subject_type, app_id, subject_id, schema, object_name)
+            VALUES ('registry-new', 'group', 'a', 'registry-removal', 'registry_fixture', 'removed')
             """)
         assert ("registry-new", True) in conn.execute(status).fetchall()
         conn.rollback()
@@ -345,6 +433,9 @@ def test_registry_removal_migration_revokes_existing_orphans(env: Environment) -
         conn.execute("DROP TRIGGER revoke_grants_before_object_removal ON approved_objects")
         conn.execute("DROP FUNCTION revoke_grants_on_object_removal()")
         conn.execute("ALTER TABLE object_grants DROP COLUMN active_object_schema")
+        conn.execute(
+            "ALTER TABLE object_grants ADD COLUMN tenant_key text NOT NULL DEFAULT 'tenant'"
+        )
         conn.execute("INSERT INTO feishu_subjects VALUES ('person', 'legacy-registry', 'Fixture')")
         conn.execute("""
             INSERT INTO object_grants
@@ -432,19 +523,6 @@ class Pilot:
                 (tenant_key, token["id"]),
             )
         return {**token, "tenant_key": tenant_key}
-
-    def historical_grant(
-        self, app_id: str, tenant_key: str, subject_id: str, object_name: str
-    ) -> str:
-        grant_id = uuid4().hex
-        with psycopg.connect(self.env.migration_dsn) as conn:
-            conn.execute(
-                "INSERT INTO gateway.object_grants "
-                "(id, subject_type, app_id, tenant_key, subject_id, schema, object_name) "
-                "VALUES (%s, 'group', %s, %s, %s, 'pilot', %s)",
-                (grant_id, app_id, tenant_key, subject_id, object_name),
-            )
-        return grant_id
 
     def execute(
         self,
@@ -742,6 +820,29 @@ def test_department_pilot(env: Environment) -> None:
         )
         pilot.post(f"approvals/{duplicate['id']}/decisions", decision, who="approver")
         assert pilot.get("permissions")["items"] == grants
+
+        def catalog_usage() -> dict[str, int]:
+            return {
+                row["object_name"]: row["usage_count"]
+                for row in pilot.get("objects?schema=pilot")["items"]
+            }
+
+        assert catalog_usage()["orders"] == catalog_usage()["order_summary"] == 0
+        query = (
+            "SELECT a.id FROM pilot.orders a JOIN pilot.orders b ON a.id = b.id "
+            "JOIN pilot.order_summary v ON a.id = v.id"
+        )
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            successes = list(pool.map(lambda _: pilot.execute(query), range(2)))
+        pilot.execute("SELECT missing FROM pilot.orders", expected=422, code="query_failed")
+        pilot.execute("SELECT id FROM pilot.denied", expected=403, code="object_not_granted")
+        with psycopg.connect(env.settings.management_dsn) as management:
+            management.execute(
+                "UPDATE gateway.sql_requests SET status='succeeded' WHERE request_id=%s",
+                (successes[0].headers["x-request-id"],),
+            )
+        assert catalog_usage()["orders"] == catalog_usage()["order_summary"] == 2
+
         original = "-- synthetic audit fixture\nSELECT id,label FROM pilot.orders WHERE id >= $1 ORDER BY id  "
         response = pilot.execute(original, parameters=[1])
         result = response.json()
@@ -920,7 +1021,6 @@ def test_department_pilot(env: Environment) -> None:
             f"approvals/{scoped_app['id']}/decisions", decision, who="approver", status=403
         )
         assert blocked.json()["error"]["code"] == "oa_scope_not_enabled"
-        pilot.historical_grant("cli_pilot", "second_tenant", "oc_pilot_group", "orders")
         other_token = pilot.post(
             "execution-tokens", {"name": "scope test", "app_id": "other_app", "expires_in_days": 1}
         ).json()["token"]
@@ -947,7 +1047,6 @@ def test_department_pilot(env: Environment) -> None:
         groups = pilot.get(f"{grant_route}&subject_type=group&include_inactive=true")["items"]
         assert {(g["tenant_key"], g["subject_name"], g["status"]) for g in groups} == {
             ("tenant_pilot", "Pilot group renamed", "effective"),
-            ("second_tenant", "Pilot group renamed", "other_tenant"),
         }
         assert (
             pilot.get("object-catalog/grants?schema=pilot&object_name=order_summary")["total"] == 1
@@ -1399,9 +1498,6 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
             "group", subject_id, ["order_summary"], requested_by=owner["id"], **scope
         )
         assert pending["status"] == "pending"
-        historic_grant = pilot.historical_grant(
-            scope["app_id"], other_scope["tenant_key"], subject_id, "order_summary"
-        )
         pilot.execute(
             "SELECT 1 FROM pilot.order_summary",
             context={**ctx, **other_scope},
@@ -1441,7 +1537,6 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
             path, json={**body, "feishu_context": {**ctx, **other_scope}}, headers=headers
         )
         assert ignored.status_code == 200 and ignored.json()["items"] == group.json()["items"]
-        pilot.delete(f"object-grants/{historic_grant}")
 
         for payload, auth, status, code in (
             (body, {}, 401, "invalid_execution_token"),
@@ -1892,8 +1987,8 @@ def test_manual_revoke_keeps_registry_removal_audit_when_concurrent(env: Environ
         conn.execute(
             """
             INSERT INTO object_grants
-              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name)
-            VALUES (%s, 'person', 'app', 'tenant', 'revoke-race', 'registry_fixture', 'race')
+              (id, subject_type, app_id, subject_id, schema, object_name)
+            VALUES (%s, 'person', 'app', 'revoke-race', 'registry_fixture', 'race')
             """,
             (entry_id,),
         )

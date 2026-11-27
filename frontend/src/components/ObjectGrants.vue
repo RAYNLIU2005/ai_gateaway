@@ -20,7 +20,6 @@ const statusLabels: Record<CatalogGrant['status'], string> = {
   effective: '有效',
   revoked: '已撤销',
   object_unregistered: '对象未登记',
-  other_tenant: '不属于当前租户',
 }
 const columns: Column<CatalogGrant>[] = [
   { key: 'subject', title: '授权主体' },

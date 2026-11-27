@@ -50,6 +50,8 @@ make integration
 
    **SQL 原文留存升级**：发布前配置必填的 `GATEWAY_SQL_ORIGINAL_KEY`，用上述命令应用管理库迁移 `014_sql_execution_records`，然后发布新版前后端。旧记录不回填。
    **已有部署升级**：使用更新后的代码和管理库迁移账号重新执行 `uv run --locked python -m gateway.cli migrate`，即使没有新的建表迁移也要运行。该命令撤销管理运行账号对 `gateway.sql_requests` 的整表 `UPDATE`，只恢复结束状态所需的列级更新，并保留 `INSERT` 和查询权限。不要再通过 `PUBLIC` 或角色继承授予该账号整表更新权限。
+
+   **单租户授权迁移**：停掉旧版本的所有后端实例，备份管理库，确认 `GATEWAY_FEISHU_TENANT_KEY` 后运行 `migrate`，再启动新版本。迁移将管理库绑定到该租户，移除 `object_grants.tenant_key`，保留授权 ID 和撤销历史。已有授权（包括撤销记录）若属于其他租户，迁移会整体回滚，不会自动删除或重新归属。迁移后不能只改环境变量就切换租户；不同租户必须使用独立管理库。
    **飞书主体迁移**：升级时先停止旧网关并备份管理库，运行管理库迁移，再一起发布新版前后端。旧 `/api/admin/groups` 被 `/api/admin/feishu-subjects` 替代，SQL 执行接口不变。迁移把原停用群或未登记群的旧授权标记为撤销并保留审计；如需恢复，重新授权。回退旧版必须配套恢复迁移前的管理库备份。
    **直接授权升级**：发布前运行同一管理库迁移命令，应用 `011_direct_object_grants` 和 `012_direct_grant_catalog`。直接授权记录可无审批 ID；旧版 API 不能读取这类记录，回退前需按版本兼容要求恢复备份。
    **对象下线**：应用管理库迁移 `013_revoke_unregistered_object_grants` 后，受控移除管理库中的对象登记会在同一事务撤销该对象的所有群和个人授权，保留历史和审计。迁移也撤销已无登记的旧授权。重新登记不会恢复旧授权；目录同步、发现快照缺失和筛选不触发撤权。
@@ -176,7 +178,7 @@ ORDER BY table_schema, table_name;
 
 - `GATEWAY_FEISHU_OA_ENABLED=true`；`GATEWAY_FEISHU_APP_ID`、`GATEWAY_FEISHU_APP_SECRET`、`GATEWAY_FEISHU_TENANT_KEY` 与 Agent 已验证的飞书事件应用及租户一致。不要将密钥放在前端、Git 或模型上下文。读取自己应用的发起人 `open_id` 不需要开通网关的通讯录权限。
 - `GATEWAY_FEISHU_APPROVAL_CODE` 指向启用的原生模板；给 `GATEWAY_FEISHU_APPROVAL_REASON_WIDGET_ID`（`textarea`）、`GATEWAY_FEISHU_APPROVAL_DETAILS_WIDGET_ID`（`fieldList`）、`GATEWAY_FEISHU_APPROVAL_OBJECT_WIDGET_ID`（明细的 `input`）配置实际控件 ID。当前模板必须能自动确定审批人。应用需要创建及查询审批实例的权限。
-- `GATEWAY_FEISHU_OA_POLL_SECONDS` 默认 `30`（范围 `5`–`3600`）。每次最多处理 20 条到期记录，实例完成后停止轮询。变更应用或租户前先处理完未结单据，否则旧范围停止同步；同一范围的存量申请保留原定义和表单快照。
+- `GATEWAY_FEISHU_OA_POLL_SECONDS` 默认 `30`（范围 `5`–`3600`）。每次最多处理 20 条到期记录，实例完成后停止轮询。变更应用前先处理完未结单据，否则旧范围停止同步；同一范围的存量申请保留原定义和表单快照。
 
 管理后台中，`owner` / `operator` 从已登记的飞书个人主体选择申请人，选定的主体 ID 必须是当前 OA 应用下的个人 `open_id`。在「审批记录 → 发起授权申请」选择该主体、OA 应用和已登记对象后，`POST /api/admin/approvals` 以其 `open_id` 入队（`201`）；操作者另以管理员身份审计。不接受独立的发起人字段，也不以群 ID 代替用户 `open_id`；群申请由可信 Agent 发起。未启用 OA 时返回 `503`，不创建本地审批。升级前执行管理库迁移 `015_admin_feishu_oa`；历史本地单不自动补发，仍按原规则处理。
 

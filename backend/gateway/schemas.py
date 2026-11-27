@@ -260,7 +260,7 @@ class GrantedSubjectObject(Grant):
 
 class CatalogGrant(Grant):
     subject_name: str
-    status: Literal["effective", "revoked", "object_unregistered", "other_tenant"]
+    status: Literal["effective", "revoked", "object_unregistered"]
 
 
 class SqlSummary(UpdatedRecord):

@@ -47,7 +47,12 @@ def main() -> None:
         if not privileged_dsn:
             raise ValueError("Set GATEWAY_MANAGEMENT_MIGRATION_DSN for controlled setup")
         if args.command == "migrate":
-            migrate(privileged_dsn, expected_database=app_database, app_role=app_role)
+            migrate(
+                privileged_dsn,
+                expected_database=app_database,
+                app_role=app_role,
+                tenant_key=settings.feishu_tenant_key,
+            )
             print("Management schema is up to date")
             return
         with psycopg.connect(privileged_dsn, row_factory=dict_row, connect_timeout=3) as conn:

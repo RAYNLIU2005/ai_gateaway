@@ -22,7 +22,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from . import admin, auth, catalog, execution, oa_approvals, sql_retention, swagger
 from .audit import record
 from .config import Settings
-from .db import Services, execution_pool, management_engine, management_pool
+from .db import (
+    Services,
+    execution_pool,
+    management_engine,
+    management_pool,
+    verify_management_tenant,
+)
 from .errors import ApiError
 from .identity import Directory
 
@@ -197,6 +203,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         orm = management_engine(management)
         try:
             await run_in_threadpool(management.open, wait=True)
+            await run_in_threadpool(verify_management_tenant, management, config.feishu_tenant_key)
             await business.open()
             app.state.services = Services(
                 config,

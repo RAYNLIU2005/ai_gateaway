@@ -112,7 +112,17 @@ def execution_pool(settings: Settings) -> ExecutionPool:
     return pool
 
 
-def migrate(dsn: str, *, expected_database: str, app_role: str) -> None:
+TENANT_BINDING_QUERY = "SELECT 1 FROM gateway.tenant_binding WHERE tenant_key = %s"
+TENANT_MISMATCH = "Management database tenant does not match GATEWAY_FEISHU_TENANT_KEY"
+
+
+def verify_management_tenant(pool: ManagementPool, tenant_key: str) -> None:
+    with pool.connection() as conn:
+        if conn.execute(TENANT_BINDING_QUERY, (tenant_key,)).fetchone() is None:
+            raise RuntimeError(TENANT_MISMATCH)
+
+
+def migrate(dsn: str, *, expected_database: str, app_role: str, tenant_key: str) -> None:
     """Only called by the explicit migration command, using separate owner credentials."""
     with psycopg.connect(dsn, connect_timeout=3) as conn:
         identity = conn.execute("SELECT current_database(), current_user").fetchone()
@@ -126,6 +136,7 @@ def migrate(dsn: str, *, expected_database: str, app_role: str) -> None:
               version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now()
             )
         """)
+        conn.execute("SELECT set_config('gateway.migration_tenant_key', %s, true)", (tenant_key,))
         directory = Path(__file__).resolve().parents[1] / "migrations"
         for path in sorted(directory.glob("[0-9]*.sql")):
             already = conn.execute(
@@ -134,9 +145,12 @@ def migrate(dsn: str, *, expected_database: str, app_role: str) -> None:
             if not already:
                 conn.execute(path.read_text(encoding="utf-8"))
                 conn.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (path.stem,))
+        if conn.execute(TENANT_BINDING_QUERY, (tenant_key,)).fetchone() is None:
+            raise ValueError(TENANT_MISMATCH)
         role = sql.Identifier(app_role)
         conn.execute(sql.SQL("REVOKE ALL ON SCHEMA gateway FROM PUBLIC"))
         conn.execute(sql.SQL("GRANT USAGE ON SCHEMA gateway TO {}").format(role))
+        conn.execute(sql.SQL("REVOKE ALL ON gateway.tenant_binding FROM PUBLIC, {}").format(role))
         conn.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA gateway TO {}").format(role))
         conn.execute(
             sql.SQL("""

@@ -24,10 +24,9 @@ router = APIRouter(prefix="/object-catalog")
 
 GRANTS_QUERY = sql.SQL("""
 WITH grants AS (
-    SELECT g.id, g.subject_type, g.subject_id, g.app_id, g.tenant_key, g.schema, g.object_name,
+    SELECT g.id, g.subject_type, g.subject_id, g.app_id, %s::text AS tenant_key, g.schema, g.object_name,
            g.approval_id, g.created_at, g.revoked_at, g.updated_at, c.name AS subject_name,
            CASE WHEN g.revoked_at IS NOT NULL THEN 'revoked'
-                WHEN g.tenant_key <> %s THEN 'other_tenant'
                 WHEN NOT %s THEN 'object_unregistered'
                 ELSE 'effective' END AS status
     FROM object_grants AS g
@@ -63,7 +62,7 @@ def read_catalog(
     offset: int,
     search: str,
     schema_name: str,
-    grant_scope: tuple[s.SubjectType, str, str, str] | None = None,
+    grant_scope: tuple[s.SubjectType, str, str] | None = None,
     grant_status: s.CatalogGrantStatus = "all",
 ):
     source = sql.SQL("direct_grant_catalog")
@@ -74,7 +73,7 @@ def read_catalog(
             FROM direct_grant_catalog c
             LEFT JOIN object_grants g ON c.registered AND g.schema = c.schema
               AND g.object_name = c.object_name AND g.revoked_at IS NULL
-              AND g.subject_type = %s AND g.subject_id = %s AND g.app_id = %s AND g.tenant_key = %s
+              AND g.subject_type = %s AND g.subject_id = %s AND g.app_id = %s
         ) AS scoped_catalog""")
         scope_params = grant_scope
     term, schema_filter = search.strip(), schema_name.strip()

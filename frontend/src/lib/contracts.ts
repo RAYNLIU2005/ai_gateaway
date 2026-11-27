@@ -106,7 +106,7 @@ export interface Permission extends Subject, ObjectRef, UpdatedRecord {
 }
 export interface CatalogGrant extends Permission {
   subject_name: string
-  status: 'effective' | 'revoked' | 'object_unregistered' | 'other_tenant'
+  status: 'effective' | 'revoked' | 'object_unregistered'
 }
 export interface GrantScope {
   app_id: string

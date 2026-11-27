@@ -27,7 +27,7 @@ def grant_objects(
     *,
     subject_type: str,
     subject_id: str,
-    scope: s.GrantScope,
+    app_id: str,
     refs: list[s.ObjectRef],
     approval_id: str | None,
 ) -> list[str]:
@@ -39,8 +39,7 @@ def grant_objects(
                 {
                     "id": uuid4().hex,
                     "subject_type": subject_type,
-                    "app_id": scope.app_id,
-                    "tenant_key": scope.tenant_key,
+                    "app_id": app_id,
                     "subject_id": subject_id,
                     "schema": ref.schema_name,
                     "object_name": ref.object_name,
@@ -53,7 +52,6 @@ def grant_objects(
             index_elements=[
                 ObjectGrant.subject_type,
                 ObjectGrant.app_id,
-                ObjectGrant.tenant_key,
                 ObjectGrant.subject_id,
                 ObjectGrant.schema,
                 ObjectGrant.object_name,
