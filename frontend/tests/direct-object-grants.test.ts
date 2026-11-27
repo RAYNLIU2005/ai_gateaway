@@ -6,6 +6,7 @@ import {
   grantScopeKey,
   initialGrantScope,
   updateGrantSelection,
+  updateGrantPageSelection,
 } from '@/lib/direct-object-grants'
 
 const scope = { app_id: 'fixture:app', tenant_key: 'fixture-tenant' }
@@ -113,6 +114,34 @@ describe('飞书主体批量授权', () => {
     expect(url.pathname).toBe('/api/admin/object-catalog')
     expect(url.searchParams.get('schema')).toBe('pilot')
     expect(url.searchParams.get('search')).toBe('order_')
+  })
+
+  it('全选当前页跳过不可授权项，取消当前页不影响其它页', () => {
+    const outside = item('outside')
+    const initial = updateGrantSelection(new Map(), outside, true)
+    const current = [
+      item('ready'),
+      item('candidate', 'review_required'),
+      item('blocked', 'unsupported'),
+      { ...item('legacy'), direct_grant_state: undefined },
+    ]
+    const selected = updateGrantPageSelection(initial, current, true)
+    expect([...selected.values()].map((row) => row.object_name)).toEqual([
+      'outside',
+      'ready',
+      'candidate',
+    ])
+    expect(buildDirectGrantInput(scope, selected, false)).toBeUndefined()
+    expect(updateGrantPageSelection(selected, current, false)).toEqual(initial)
+  })
+
+  it('全选大页最多填满剩余名额，按当前页顺序加入', () => {
+    const initial = updateGrantSelection(new Map(), item('outside'), true)
+    const current = Array.from({ length: 100 }, (_, i) => item(`row_${i}`))
+    const selected = updateGrantPageSelection(initial, current, true)
+    expect(selected.size).toBe(50)
+    expect([...selected.values()].at(-1)?.object_name).toBe('row_48')
+    expect(updateGrantPageSelection(selected, current, false)).toEqual(initial)
   })
 
   it('只向所有者开放直接授权', () => {

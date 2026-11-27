@@ -15,6 +15,7 @@ import {
   grantScopeKey,
   initialGrantScope,
   updateGrantSelection,
+  updateGrantPageSelection,
 } from '@/lib/direct-object-grants'
 import { kindLabel, subjectLabels } from '@/lib/display'
 import { session } from '@/lib/session'
@@ -46,6 +47,20 @@ const catalog = usePage('object-catalog', {
 })
 const missingGrantState = computed(
   () => catalog.page.value?.items.some((item) => !item.direct_grant_state) ?? false,
+)
+const selectablePage = computed(() => catalog.page.value?.items.filter(canSelectGrantObject) ?? [])
+const selectedOnPage = computed(
+  () => selectablePage.value.filter((item) => selection.value.has(objectKey(item))).length,
+)
+const atLimit = computed(() => selection.value.size >= limits.objects)
+const pageChecked = computed(() => {
+  if (selectedOnPage.value === 0) return false
+  return selectedOnPage.value === selectablePage.value.length ? true : 'indeterminate'
+})
+const pageToggleLabel = computed(() =>
+  pageChecked.value === true || (atLimit.value && selectedOnPage.value > 0)
+    ? '取消全选本页'
+    : '全选本页',
 )
 const reviewCount = computed(() => grantReviewCount(selection.value))
 const body = computed(() =>
@@ -124,6 +139,14 @@ watch(scopeKey, () => (confirmed.value = false))
 function choose(item: CatalogObject, checked: boolean) {
   confirmed.value = false
   selection.value = updateGrantSelection(selection.value, item, checked)
+}
+function choosePage(checked: boolean) {
+  confirmed.value = false
+  selection.value = updateGrantPageSelection(
+    selection.value,
+    selectablePage.value,
+    checked && !atLimit.value,
+  )
 }
 async function save(signal: AbortSignal) {
   const input = body.value
@@ -228,13 +251,17 @@ function saved() {
           {{ reviewCount }} 个未登记对象，并立即授权。</span
         >
       </label>
-      <p class="text-xs text-muted-foreground">可拖动表头分隔线调整列宽；窄屏可横向滚动。</p>
+      <p class="text-xs text-muted-foreground">
+        表头可全选本页可授权对象；超过剩余名额时按顺序选满
+        {{ limits.objects }} 项。可拖动分隔线调整列宽，窄屏可横向滚动。
+      </p>
       <DataTable
         :source="catalog"
         :columns="columns"
         :item-key="objectKey"
         label="对象目录"
         resizable
+        center-actions
         empty="没有找到匹配的对象。"
       >
         <template #toolbar>
@@ -245,13 +272,22 @@ function saved() {
             </select>
           </label>
         </template>
+        <template #actionsHeader>
+          <div class="grid justify-items-center gap-1">
+            <span>操作</span>
+            <Checkbox
+              :model-value="pageChecked"
+              :disabled="!selectablePage.length || (atLimit && !selectedOnPage)"
+              :aria-label="pageToggleLabel"
+              :title="pageToggleLabel"
+              @update:model-value="(value) => choosePage(value === true)"
+            />
+          </div>
+        </template>
         <template #actions="{ item }">
           <Checkbox
             :model-value="selection.has(objectKey(item))"
-            :disabled="
-              !canSelectGrantObject(item) ||
-              (selection.size >= limits.objects && !selection.has(objectKey(item)))
-            "
+            :disabled="!canSelectGrantObject(item) || (atLimit && !selection.has(objectKey(item)))"
             :aria-label="`选择对象 ${objectLabel(item)}`"
             @update:model-value="(value) => choose(item, value === true)"
           />

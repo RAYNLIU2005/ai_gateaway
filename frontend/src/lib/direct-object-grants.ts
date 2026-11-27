@@ -23,6 +23,21 @@ export function updateGrantSelection(
   return next
 }
 
+export function updateGrantPageSelection(
+  selected: ReadonlyMap<string, CatalogObject>,
+  page: readonly CatalogObject[],
+  checked: boolean,
+) {
+  const next = new Map(selected)
+  for (const item of page) {
+    const key = objectKey(item)
+    if (!checked) next.delete(key)
+    else if (next.size < limits.objects && !next.has(key) && canSelectGrantObject(item))
+      next.set(key, item)
+  }
+  return next
+}
+
 export function grantReviewCount(selected: ReadonlyMap<string, CatalogObject>) {
   return [...selected.values()].filter((item) => item.direct_grant_state === 'review_required')
     .length

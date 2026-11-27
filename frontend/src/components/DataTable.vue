@@ -30,11 +30,13 @@ const props = defineProps<{
   columns: Column<T>[]
   itemKey: (item: T) => string | number
   resizable?: boolean
+  centerActions?: boolean
 }>()
 const { page, loading, fault } = props.source
 const slots = defineSlots<{
   toolbar?: () => unknown
   cell?: (props: { column: Column<T>; item: T }) => unknown
+  actionsHeader?: () => unknown
   actions?: (props: { item: T }) => unknown
 }>()
 const minWidth = 80
@@ -147,9 +149,11 @@ function endResize(event: PointerEvent) {
             <TableHead
               v-if="$slots.actions"
               scope="col"
-              class="text-right"
-              :class="resizable && 'sticky right-0 bg-muted'"
-              >操作</TableHead
+              :class="[
+                centerActions ? 'px-2! text-center' : 'text-right',
+                resizable && 'sticky right-0 bg-muted',
+              ]"
+              ><slot name="actionsHeader">操作</slot></TableHead
             >
           </TableRow>
         </TableHeader>
@@ -169,9 +173,12 @@ function endResize(event: PointerEvent) {
             </TableCell>
             <TableCell
               v-if="$slots.actions"
-              class="text-right"
-              :class="resizable && 'sticky right-0 bg-card'"
-              ><div class="flex justify-end gap-1"><slot name="actions" :item="item" /></div
+              :class="[
+                centerActions ? 'px-2! text-center' : 'text-right',
+                resizable && 'sticky right-0 bg-card',
+              ]"
+              ><div class="flex gap-1" :class="centerActions ? 'justify-center' : 'justify-end'">
+                <slot name="actions" :item="item" /></div
             ></TableCell>
           </TableRow>
         </TableBody>
