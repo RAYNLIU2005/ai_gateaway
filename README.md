@@ -1,0 +1,137 @@
+# AI Chat SQL Gateway
+
+一个用于部门内部试点的只读 SQL 网关。外部 Agent 验证飞书身份，再提交 SQL 和可信会话；本项目只认证 Agent 和范围，不直接对接飞书。管理后台使用 shadcn-vue，后端使用 FastAPI，业务库和管理库分别使用 PostgreSQL。
+
+- **群聊**按群授权，**私聊**按个人授权；两者互不兜底。
+- 首期仅允许 PostgreSQL 17 单条、受限 `SELECT`。所有真实引用须带 schema，且逐个匹配 `schema + 对象名`；直接查询不隐式读取继承子表或分区。
+- 审批针对新增对象授权，不针对每条 SQL。审批通过后可重复使用该权限，撤销后后续请求立即失去权限。
+- 网关不保存 SQL 原文、参数、聊天正文和结果行。SQL 记录提供结构指纹、对象授权 ID 和执行结果状态。数据库及其他部署组件的日志也必须按下文验收。
+
+设计依据见 [网关设计](docs/gateway-design.md)，工程边界见 [AGENTS.md](AGENTS.md)。
+
+## 安装和验证
+
+需要 Python 3.12、`uv`、Node.js 22（22.12+）、npm 和 Git：
+
+```sh
+make install
+make hooks
+make check
+```
+
+`make check` 运行前后端格式、静态分析、类型检查、单元测试和前端生产构建。`make hooks` 给当前仓库安装提交检查；提交信息使用 `type(scope): subject`。每个独立模块检查通过后即可本地提交，无需等待整体完成；不自动推送。
+
+使用真实测试服务验收（不会访问现有数据库或企业 LDAP）：
+
+```sh
+# macOS，可按需安装而不要启动常驻服务：brew install postgresql@17 openldap
+make integration
+```
+
+测试启动器在临时目录、随机回环端口启动两套数据库和生成测试 CA 的 OpenLDAP，结束后清理。原生二进制未在 PATH 时可设置 `PG_BIN`、`SLAPD`、`LDAP_SCHEMA_DIR`。覆盖管理登录、令牌、权限审批、群聊/私聊隔离、拒绝审计、双库角色隔离和查询资源限制。该链路用模拟 Agent 请求；真实飞书消息映射由试点 Agent 维护人联调。
+
+## 部门试点配置
+
+1. 建立**不同数据库、不同角色、不同连接池**。管理库需要迁移所有者及非所有者的应用账号；业务库需要只读执行账号。业务账号不授予 `TEMP`、写操作或管理库连接权限，仅授予测试对象所需的 `USAGE`/`SELECT`。同一实例也须显式撤销两库面向 `PUBLIC` 的连接权并分别授权。生产连接请配置 PostgreSQL TLS 证书校验。
+2. 由数据负责人核对候选对象和实际暴露数据。只登记明确批准的表/视图，不开放系统或外部表、未经复核的视图、需要但尚未实现行级隔离的对象。需要完整分区数据时登记经复核的业务视图；评估视图依赖、扩展和自定义类型或转换。执行库的对象定义及行为必须可信。对象定义变更前撤销相关授权并安排复核。SQL 语法检查**不能替代**业务库权限和这一步评审。
+3. 按 [.env.example](.env.example) 设置环境变量。LDAP 需要可信 CA 和只读查找账号；支持 LDAPS 或强制 StartTLS，不能使用明文 Bind。应用启动只注入运行凭证，迁移凭证只在受控初始化环境中使用。生产配置使用 HTTPS 管理后台源及 Secure Cookie。
+4. 在项目根目录加载配置后，显式执行管理库初始化（将示例用户名、对象替换成已审核测试值）：
+
+   ```sh
+   cd backend
+   uv run --locked python -m gateway.cli migrate
+   uv run --locked python -m gateway.cli bootstrap-owner pilot-owner
+   uv run --locked python -m gateway.cli register-object pilot orders table
+   uv run --locked python -m gateway.cli register-object pilot order_summary view
+   cd ..
+   ```
+
+   部署管理库后从运行环境移除 `GATEWAY_MANAGEMENT_MIGRATION_DSN`。对象登记是受控部署操作，不能通过普通后台接口直接登记任意表，也不会修改业务库。网关不会在启动时迁移任何数据库。
+
+   **已有部署升级**：使用更新后的代码和管理库迁移账号重新执行 `uv run --locked python -m gateway.cli migrate`，即使没有新的建表迁移也要运行。该命令撤销管理运行账号对 `gateway.sql_requests` 的整表 `UPDATE`，只恢复结束状态所需的列级更新，并保留 `INSERT` 和查询权限。不要再通过 `PUBLIC` 或角色继承授予该账号整表更新权限。
+5. 开发环境设 `GATEWAY_ADMIN_ORIGIN=http://127.0.0.1:5173` 和 `GATEWAY_SECURE_COOKIE=false`（只允许回环）。在两个终端加载同一开发环境后分别运行 `make serve-backend` 和 `make serve-frontend`。访问 `http://127.0.0.1:5173`；Vite 将 `/api` 转给本地后端。生产应在同源 HTTPS 入口服务 `frontend/dist` 和 `/api`，仅信任配置好的反代，限制头、请求体和请求读取时间，并关闭不受控跨源访问。
+6. Owner 登录后添加另一个真实 OpenLDAP 账号作为审批人。预设测试群（可先不启用），提交对象权限申请，由另一个管理员审批；群启用后才可执行群聊查询。私聊需另行审批个人授权，不能沿用群权限。最后由 Owner 签发 Agent 令牌，交给 Agent 服务端的安全配置。
+
+| 角色 | 首期能力 |
+| --- | --- |
+| `owner` | 管理员与令牌管理；群设置、授权申请/撤销、审批他人申请；查看记录。 |
+| `operator` | 群设置、授权申请/撤销、查看记录。 |
+| `approver` | 审批他人申请、查看记录。 |
+| `auditor` | 查看记录，不执行管理变更。 |
+
+SQL、审计、权限变更和审批列表只返回摘要；点击后再通过详情接口读取相关飞书标识、审计内容与审批说明。试点的四个角色均属于获准查看记录的管理人员。
+
+本地停用或角色变更撤销该管理员已有会话。现有会话不实时查询 OpenLDAP 目录状态；有立即撤权要求时应在网关停用账号。定期在运行环境通过 `uv run --locked python -m gateway.cli cleanup-sessions` 清理过期会话和登录限流记录（在 `backend/` 运行）。
+
+## Agent 调用契约
+
+以运行中的 `/openapi.json` 为接口契约。`POST /api/sql-executions` 接受 HTTPS `Authorization: Bearer <后台签发的执行令牌>`，`Content-Type: application/json`。下面完全是虚构输入：
+
+```json
+{
+  "data_source_id": "department",
+  "sql": "SELECT id FROM pilot.orders WHERE id >= $1 ORDER BY id",
+  "parameters": [10],
+  "feishu_context": {
+    "chat_type": "group",
+    "chat_id": "oc_example_test_group",
+    "sender_open_id": "ou_example_user",
+    "app_id": "cli_example_agent",
+    "tenant_key": "example_tenant",
+    "message_id": "om_example_message"
+  }
+}
+```
+
+绑定参数与 SQL 分开提交，使用 PostgreSQL `$1 ... $n`。所有 `feishu_context` 字段必填，必须由 Agent 的可信运行时注入。模型不能决定上下文或接触执行令牌，应用/租户必须与令牌登记范围一致；结果只回复来源会话。部门内测并不默认批准外部模型处理或会话留存。锁定查询、写语句、递归 CTE、集合操作、窗口函数及不在允许列表的函数等不支持。
+
+成功返回 `{request_id, columns, rows, row_count, truncated}`，`row_count` 为实际返回行数；错误返回 `{error: {code, message, request_id}}`。不要在获得超时、未知执行结果或断线时自动重试同一次 SQL；`message_id` 只用于追溯，不是幂等键。令牌支持撤销，轮换可先签发新令牌再撤销旧令牌，明文只在签发响应提供一次。
+
+## 审计和故障处理
+
+- 执行前 SQL 请求记录与放行审计同事务提交；失败直接返回 `audit_unavailable`，不会访问业务库。权限批准、令牌签发、撤销及相关审计也同事务提交。
+- 业务查询完成后的审计写入失败会返回 `execution_outcome_pending`，不返回结果行。用请求 ID 查管理库 `sql_requests` / `audit_events` 与应用受控日志：超过配置时限但仍为 `executing` 的记录需要对账，不能认定未执行或自动重跑。
+- `/readyz` 检查管理库迁移表，不探测业务库；业务库故障不会阻断已有记录查询。查询并发是每进程上限，预算要乘以实际工作进程数。结果限制约束 HTTP 响应，不能替代对单个业务字段大小的评审。
+- 首期未实现行级过滤、MCP、SQL 原文展示、自动幂等/对账任务或写操作。真实部门灰度前仍需确认首批权限清单、生产 LDAP 参数、留存和恢复流程。
+
+### 生产上线门槛：业务 PostgreSQL 日志
+
+应用脱敏错误响应不能阻止 PostgreSQL 自己记录 SQL。由有参数配置权限的 DBA 在业务 PostgreSQL 17 实例上设置角色与数据库的会话默认值。下例用 `gw_reader` 和 `gw_business` 代指实际执行角色和数据库；连接使用预先配置的 libpq service 和独立凭证文件，命令行不填写密码。无需给网关运行账号授予超级用户或参数 `SET` 权限。
+
+```sh
+psql -X -v ON_ERROR_STOP=1 'service=gateway-business-dba' <<'SQL'
+BEGIN;
+ALTER ROLE gw_reader IN DATABASE gw_business SET log_statement = 'none';
+ALTER ROLE gw_reader IN DATABASE gw_business SET log_duration = 'off';
+ALTER ROLE gw_reader IN DATABASE gw_business SET log_min_duration_statement = -1;
+ALTER ROLE gw_reader IN DATABASE gw_business SET log_min_duration_sample = -1;
+ALTER ROLE gw_reader IN DATABASE gw_business SET log_transaction_sample_rate = 0;
+ALTER ROLE gw_reader IN DATABASE gw_business SET log_parameter_max_length = 0;
+ALTER ROLE gw_reader IN DATABASE gw_business SET log_parameter_max_length_on_error = 0;
+ALTER ROLE gw_reader IN DATABASE gw_business SET log_error_verbosity = 'terse';
+ALTER ROLE gw_reader IN DATABASE gw_business SET log_min_error_statement = 'panic';
+ALTER ROLE gw_reader IN DATABASE gw_business SET log_min_messages = 'panic';
+COMMIT;
+SQL
+```
+
+`log_min_messages = 'panic'` 也抑制普通错误的主消息（例如转换错误可能在主消息中含有输入值，`terse` 本身不会隐藏它）。普通查询故障改由网关的脱敏错误码、请求 ID 和审计记录排查。PostgreSQL 对 `PANIC` 没有更高的关闭阈值；限制紧急日志访问，不把可能含 SQL 的崩溃诊断或转储上传到常规日志链路。
+
+上线前及日志配置变更后验收：
+
+1. 回收网关和代理的旧物理连接，确保角色默认值在新连接生效。以**业务执行角色**通过网关所用的连接路径检查参数，不用 DBA 会话或 `SET ROLE` 代替。下例只查询配置元数据，不查询业务数据或打印原有 SQL：
+
+   ```sh
+   psql -X -v ON_ERROR_STOP=1 'service=gateway-business-exec' <<'SQL'
+   SELECT name, setting, source FROM pg_settings
+   WHERE name IN (
+     'log_statement', 'log_duration', 'log_min_duration_statement',
+     'log_min_duration_sample', 'log_transaction_sample_rate', 'log_parameter_max_length',
+     'log_parameter_max_length_on_error', 'log_error_verbosity',
+     'log_min_error_statement', 'log_min_messages'
+   ) ORDER BY name;
+   SQL
+   ```
+
+2. DBA 检查独立采集渠道，包括已启用的 `pgaudit`、`auto_explain`、查询统计导出、托管数据库查询诊断、连接代理和 APM。对这一角色关闭 SQL、参数和结果采集；不要将 `pg_stat_activity` 等视图里的查询文本导入监控，也不要开启入口的请求体或认证头日志。实例级或代理侧设置不能靠上面的角色配置代替。
+3. 在使用同等日志配置的隔离环境，用已批准的合成表通过网关分别执行成功、数据库转换错误和超时场景。给合成 SQL 字面量和绑定参数使用两个不同的无敏感标记；检查本地及集中式日志、慢查询和追踪存储，只报告是否命中，不回显日志原文。两个标记和完整语句都不得出现，且仍能用请求 ID 查回脱敏审计和故障分类。任何输出渠道无法验证或关闭原文采集时，不接入真实数据。

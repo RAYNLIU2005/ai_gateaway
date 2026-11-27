@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | v0.12 · 评审稿，未进入实现 |
+| 文档状态 | v0.12 · 部门试点 MVP 的设计基线 |
 | 整理日期 | 2026-11-27 |
 | 需求依据 | 当前对话已确认的需求。最初提供的飞书文档当前无权读取，本稿未引用其正文。 |
 
@@ -90,9 +90,9 @@ flowchart LR
 
 OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin26/tls.html)、[RFC 4530：entryUUID](https://www.rfc-editor.org/rfc/rfc4530)。
 
-## 4. API 草案
+## 4. API 契约
 
-路径、字段和 HTTP 状态码为评审建议，不代表已实现。管理类接口统一要求相应管理权限（登录入口除外）；执行类接口要求独立的执行授权。以下授权路径按「新增或扩大对象权限需审批」的首期建议列出。
+本节记录设计约定；实现以运行中的 OpenAPI 和 [试点运行手册](../README.md) 为准。管理类接口统一要求相应管理权限（登录入口除外）；执行类接口要求独立的执行授权。以下授权路径按「新增或扩大对象权限需审批」的首期建议列出。
 
 | 方法及路径 | 用途 |
 | --- | --- |
@@ -101,9 +101,9 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `GET /api/admin/administrators` · `GET /api/admin/administrators/{id}` | 分页查询管理员及查看详情。 |
 | `POST /api/admin/administrators` · `PATCH /api/admin/administrators/{id}` | 添加目录用户到后台、调整角色或启停权限；不写入 LDAP 目录。 |
 | `GET /api/admin/sql-requests` · `GET /api/admin/sql-requests/{id}` | 分页查询 SQL 请求及脱敏详情。 |
-| `GET /api/admin/sql-requests/{id}/sql` | 经单独授权读取原文；仅在允许存储原文时启用。读取本身记审计。 |
-| `GET /api/admin/audit-events` | 按时间、主体、请求 ID 和事件类型查询审计。 |
-| `GET /api/admin/permissions` · `GET /api/admin/permission-changes` | 查看当前授权及其变更历史。 |
+| `GET /api/admin/sql-requests/{id}/sql`（MVP 不开放） | 仅在将来批准存储原文时考虑启用。 |
+| `GET /api/admin/audit-events` · `GET /api/admin/audit-events/{id}` | 分页查询审计摘要（支持按请求 ID 过滤）与事件详情。 |
+| `GET /api/admin/permissions` · `GET /api/admin/permission-changes` · `GET /api/admin/permission-changes/{id}` | 查看对象授权、变更历史摘要及变更详情。 |
 | `GET /api/admin/groups` · `POST /api/admin/groups` · `PATCH /api/admin/groups/{id}` | 查询、登记、启用或停用飞书群。 |
 | `DELETE /api/admin/object-grants/{id}` | 撤销一项已生效的群或个人对象授权，不删除历史。 |
 | `GET /api/admin/approvals` · `GET /api/admin/approvals/{id}` | 查询对象权限审批列表及详情。 |
@@ -128,7 +128,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 - **成功**：返回 `request_id`、有限的列和行、`row_count`、`truncated`；不返回连接信息。首期建议同步执行，不引入异步任务系统。
 - **权限未生效**：不存在有效的对象授权（含尚在审批、已拒绝或已撤销）时返回 `403`，不访问业务库。重复查询不新建审批，也不消费先前的审批。
 - **失败**：`401` 未认证、`403` 策略拒绝、`422` 请求或 SQL 不符合契约、`429` 超限、`503` 关键依赖不可用、`504` 执行超时。返回稳定错误码和 `request_id`；不回传原始驱动异常、凭证或非授权对象详情。
-- **记录查询**：统一分页契约，列表只返回摘要和关联 ID，不默认返回 SQL 原文、绑定参数、查询结果或完整请求体。
+- **记录查询**：统一分页契约，SQL、审计、权限变更和审批列表只返回摘要；完整飞书上下文、审计内容及申请理由通过独立详情接口获取。部门试点四个后台角色均获准读取详情；不保存或返回 SQL 原文、绑定参数、查询结果或完整请求体。
 
 ### Agent 提供的飞书来源上下文
 
@@ -173,7 +173,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 
 - **对象注册与授权**：用 `schema + object_name` 匹配对象权限，记录类型（表或视图）。注册对象不代表已授权；放行必须同时满足可信飞书主体的授权范围和执行账号的数据库权限。首期建议 SQL 中的真实业务对象使用 schema 限定名，CTE 和查询别名按其作用域区分，不当作物理对象。
 - **查询涉及多个对象**：不只检查主表；连接、子查询和 CTE 中直接引用的真实业务对象都要逐个验证。一处未授权或无法可靠解析，整条拒绝，不访问业务库。独立审批不覆盖对象权限。
-- **表和视图分别授权**：允许查询一个经审查的视图，不代表允许直接查询其底表；如果 SQL 另外直接引用底表，仍需底表自己的授权。上线前审查视图实际暴露的数据范围和依赖，视图定义变更后重新审查。
+- **表和视图分别授权**：允许查询一个经审查的视图，不代表允许直接查询其底表；如果 SQL 另外直接引用底表，仍需底表自己的授权。网关对所有直接命名的关系使用 `ONLY`，避免隐式扫描继承表或分区。需要完整分区数据时使用经复核的业务视图；视图及其依赖发生数据范围变化前须撤销授权并复核。
 - **行权限先预留，不假装已隔离**：授权模型和执行边界预留数据范围策略引用，未来可接 PostgreSQL RLS 或数据库维护的受限视图。首期不改写智能体 SQL 来追加行过滤；需要按人员或租户隔离的表，不允许按整表授权。如果已有经验证的受限视图，只开放视图，不开放底表；否则暂不上线该数据。策略标记要求行级隔离但未部署且未验证时，默认拒绝。未来引入 RLS 时，需在实际执行角色和视图路径上验证，而不能只检查策略是否存在。
 
 ### 群聊和私聊的授权规则

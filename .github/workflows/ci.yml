@@ -1,0 +1,53 @@
+name: Validate gateway
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - name: Validate commit subjects
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$PR_BASE" ]; then
+            python3 scripts/check-commit.py --range "$PR_BASE..$PR_HEAD"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            python3 scripts/check-commit.py --range "$BEFORE..HEAD"
+          else
+            python3 scripts/check-commit.py --range HEAD
+          fi
+      - run: make install
+        env:
+          UV_PYTHON: '3.12'
+      - run: make check
+        env:
+          UV_PYTHON: '3.12'
+      - name: Real PostgreSQL and OpenLDAP integration
+        env:
+          UV_PYTHON: '3.12'
+        run: |
+          brew install postgresql@17 openldap
+          export PG_BIN="$(brew --prefix postgresql@17)/bin"
+          export SLAPD="$(brew --prefix openldap)/libexec/slapd"
+          make integration
