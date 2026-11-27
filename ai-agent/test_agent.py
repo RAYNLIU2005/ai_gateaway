@@ -27,6 +27,7 @@ def event(
     *,
     app="cli_example",
     tenant="tenant_example",
+    sender_tenant=None,
     user="ou_example",
     sender_type="user",
     chat_type="p2p",
@@ -41,7 +42,7 @@ def event(
                 "sender": {
                     "sender_id": {"open_id": user},
                     "sender_type": sender_type,
-                    "tenant_key": tenant,
+                    "tenant_key": tenant if sender_tenant is None else sender_tenant,
                 },
                 "message": {
                     "chat_id": "oc_example",
@@ -66,6 +67,7 @@ class AgentTests(unittest.TestCase):
             {"app": None},
             {"app": "cli_other"},
             {"tenant": "other"},
+            {"sender_tenant": "other"},
             {"user": "ou_other"},
             {"sender_type": "app"},
             {"chat_type": "group"},
@@ -84,7 +86,6 @@ class AgentTests(unittest.TestCase):
         self.execute.assert_called_once_with(
             {
                 "app_id": "cli_example",
-                "tenant_key": "tenant_example",
                 "chat_type": "p2p",
                 "sender_open_id": "ou_example",
                 "chat_id": "oc_example",

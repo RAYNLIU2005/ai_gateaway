@@ -165,7 +165,6 @@ def get_context(
         return None
     return {
         "app_id": header.app_id,
-        "tenant_key": header.tenant_key,
         "chat_type": message.chat_type,
         "sender_open_id": sender.sender_id.open_id,
         "chat_id": message.chat_id,
