@@ -14,6 +14,9 @@ import type {
   IssueToken,
   IssuedToken,
   FeishuSubject,
+  GrantScope,
+  DirectGrantInput,
+  DirectGrantResult,
   SubjectType,
   UpdateFeishuSubject,
   Application,
@@ -230,6 +233,22 @@ export const adminApi = {
     csrf: string,
     signal?: AbortSignal,
   ) => mutate('PATCH', `/feishu-subjects/${type}/${part(id)}`, csrf, body, signal),
+  directGrantScopes: (signal?: AbortSignal) =>
+    request<GrantScope[]>('/object-grants/scopes', { signal }),
+  createDirectGrants: (
+    type: SubjectType,
+    id: string,
+    body: DirectGrantInput,
+    csrf: string,
+    signal?: AbortSignal,
+  ) =>
+    mutate<DirectGrantResult>(
+      'POST',
+      `/feishu-subjects/${type}/${part(id)}/object-grants`,
+      csrf,
+      body,
+      signal,
+    ),
   revokeGrant: (id: Identifier, csrf: string, signal?: AbortSignal) =>
     mutate('DELETE', `/object-grants/${part(id)}`, csrf, undefined, signal),
   apply: (body: Application, csrf: string, signal?: AbortSignal) =>

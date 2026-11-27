@@ -97,6 +97,17 @@ export interface CatalogGrant extends Permission {
   subject_name: string
   status: 'effective' | 'revoked' | 'object_unregistered'
 }
+export interface GrantScope {
+  app_id: string
+  tenant_key: string
+}
+export interface DirectGrantInput extends GrantScope {
+  objects: ObjectRef[]
+}
+export interface DirectGrantResult {
+  created: number
+  existing: number
+}
 export interface Application extends Subject {
   objects: ObjectRef[]
   reason: string

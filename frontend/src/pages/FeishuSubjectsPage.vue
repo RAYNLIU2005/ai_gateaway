@@ -3,11 +3,12 @@ import { computed, reactive, ref, shallowRef } from 'vue'
 import { Plus } from '@lucide/vue'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
+import DirectObjectGrantForm from '@/components/DirectObjectGrantForm.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import { Button } from '@/components/ui/button'
 import { adminApi } from '@/lib/api'
-import type { FeishuSubject, SubjectType } from '@/lib/contracts'
+import type { DirectGrantResult, FeishuSubject, SubjectType } from '@/lib/contracts'
 import { subjectLabels } from '@/lib/display'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
@@ -20,6 +21,9 @@ const columns: Column<FeishuSubject>[] = [
 ]
 const filter = ref<SubjectType | ''>('')
 const records = usePage('feishu-subjects', { subjectType: () => filter.value || undefined })
+const canDirectGrant = computed(() => may('directGrant'))
+const grantTarget = shallowRef<FeishuSubject | null>(null)
+const grantOpen = ref(false)
 const writable = computed(() => may('manageFeishuSubjects'))
 const open = ref(false)
 const editing = shallowRef<FeishuSubject | null>(null)
@@ -34,6 +38,15 @@ function start(row: FeishuSubject | null) {
   errors.value = {}
   notice.value = ''
   open.value = true
+}
+
+function startDirectGrant(row: FeishuSubject) {
+  grantTarget.value = row
+  notice.value = ''
+  grantOpen.value = true
+}
+function directlyGranted({ created, existing }: DirectGrantResult) {
+  notice.value = `已新增 ${created} 项对象授权，${existing} 项已生效，无需重复授权。`
 }
 
 async function save(signal: AbortSignal) {
@@ -102,12 +115,26 @@ function saved() {
     :columns="columns"
     :item-key="(row) => `${row.subject_type}:${row.subject_id}`"
   >
-    <template v-if="writable" #actions="{ item }">
+    <template v-if="writable || canDirectGrant" #actions="{ item }">
+      <Button
+        v-if="canDirectGrant"
+        size="sm"
+        variant="outline"
+        :aria-label="`为 ${item.name} 授权对象`"
+        @click="startDirectGrant(item)"
+        >对象授权</Button
+      >
       <Button size="sm" variant="ghost" :aria-label="`编辑主体 ${item.name}`" @click="start(item)"
         >改名</Button
       >
     </template>
   </DataTable>
+  <DirectObjectGrantForm
+    v-if="canDirectGrant && grantTarget"
+    v-model:open="grantOpen"
+    :subject="grantTarget"
+    @saved="directlyGranted"
+  />
   <ActionDialog
     v-if="writable"
     v-model:open="open"

@@ -1,0 +1,65 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { can } from '@/lib/access'
+import { adminApi } from '@/lib/api'
+import { grantScopeKey, initialGrantScope, updateGrantSelection } from '@/lib/direct-object-grants'
+
+const scope = { app_id: 'fixture:app', tenant_key: 'fixture-tenant' }
+const other = { app_id: 'fixture:app', tenant_key: 'other-tenant' }
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('飞书主体批量授权', () => {
+  it('只有一个范围时自动带入，零个或多个时不预选', () => {
+    expect(initialGrantScope([])).toBe('')
+    expect(initialGrantScope([scope])).toBe(grantScopeKey(scope))
+    expect(initialGrantScope([scope, other])).toBe('')
+    expect(grantScopeKey(scope)).not.toBe(grantScopeKey(other))
+  })
+
+  it('跨页保留选择，限制为 50 个对象且移除时不影响其他选择', () => {
+    let selected = new Map()
+    for (let row = 0; row < 51; row++) {
+      selected = updateGrantSelection(selected, { schema: 'pilot', object_name: `t${row}` }, true)
+    }
+    expect([...selected.values()].map((row) => row.object_name)).toEqual(
+      Array.from({ length: 50 }, (_, row) => `t${row}`),
+    )
+    selected = updateGrantSelection(selected, { schema: 'pilot', object_name: 't0' }, false)
+    expect([...selected.values()].map((row) => row.object_name)).toEqual(
+      Array.from({ length: 49 }, (_, row) => `t${row + 1}`),
+    )
+  })
+
+  it('只向主体的直接授权接口提交范围和对象，不发起审批', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json([scope]))
+      .mockResolvedValueOnce(Response.json({ created: 2, existing: 0 }, { status: 201 }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await adminApi.directGrantScopes()).toEqual([scope])
+    const objects = ['orders', 'order_summary'].map((object_name) => ({
+      schema: 'pilot',
+      object_name,
+    }))
+    const body = { ...scope, objects }
+    await expect(
+      adminApi.createDirectGrants('group', 'oc:test', body, 'fixture-csrf'),
+    ).resolves.toEqual({
+      created: 2,
+      existing: 0,
+    })
+    expect(fetch.mock.calls[0]?.[0]).toBe('/api/admin/object-grants/scopes')
+    expect(fetch.mock.calls[1]?.[0]).toBe(
+      '/api/admin/feishu-subjects/group/oc%3Atest/object-grants',
+    )
+    expect(JSON.parse(fetch.mock.calls[1]?.[1]?.body)).toEqual(body)
+    expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('X-CSRF-Token')).toBe('fixture-csrf')
+  })
+
+  it('只向所有者开放直接授权', () => {
+    expect(can('owner', 'directGrant')).toBe(true)
+    for (const role of ['operator', 'approver', 'auditor'] as const) {
+      expect(can(role, 'directGrant')).toBe(false)
+    }
+  })
+})

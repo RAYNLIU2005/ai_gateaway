@@ -13,6 +13,7 @@ const abilities = {
   manageCatalogSettings: ['owner'],
   useSqlTestConsole: ['owner'],
   manageFeishuSubjects: ['owner', 'operator'],
+  directGrant: ['owner'],
   applyGrant: ['owner', 'operator'],
   revokeGrant: ['owner', 'operator'],
   decideApproval: ['owner', 'approver'],

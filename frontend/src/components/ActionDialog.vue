@@ -17,6 +17,7 @@ const props = defineProps<{
   description: string
   submitLabel: string
   destructive?: boolean
+  submitDisabled?: boolean
   submit: (signal: AbortSignal) => Promise<boolean | void>
 }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -36,7 +37,7 @@ watch(open, reset, { flush: 'sync' })
 onScopeDispose(reset)
 
 async function save() {
-  if (busy.value) return
+  if (busy.value || props.submitDisabled) return
   const pending = new AbortController()
   controller = pending
   busy.value = true
@@ -76,7 +77,11 @@ async function save() {
           <Button type="button" variant="outline" :disabled="busy" @click="open = false"
             >取消</Button
           >
-          <Button type="submit" :variant="destructive ? 'destructive' : 'default'" :disabled="busy">
+          <Button
+            type="submit"
+            :variant="destructive ? 'destructive' : 'default'"
+            :disabled="busy || submitDisabled"
+          >
             <LoaderCircle v-if="busy" class="animate-spin" aria-hidden="true" />{{
               busy ? '正在提交…' : submitLabel
             }}

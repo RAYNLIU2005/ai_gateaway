@@ -28,7 +28,12 @@ const columns: Column<Permission>[] = [
   { key: 'subject_id', title: '主体 ID', mono: true, value: (row) => row.subject_id },
   { key: 'object_name', title: '授权对象', mono: true, value: objectLabel },
   { key: 'status', title: '状态' },
-  { key: 'approval_id', title: '来源审批', mono: true, value: (row) => row.approval_id },
+  {
+    key: 'approval_id',
+    title: '授权来源',
+    mono: true,
+    value: (row) => row.approval_id ?? '直接授权',
+  },
   { key: 'created_at', title: '授权时间', value: (row) => displayTime(row.created_at) },
 ]
 const fields = computed(() => {
@@ -42,7 +47,7 @@ const fields = computed(() => {
         { label: '主体 ID', value: row.subject_id },
         { label: 'Schema', value: row.schema },
         { label: '对象名', value: row.object_name },
-        { label: '来源审批', value: row.approval_id },
+        { label: '授权来源', value: row.approval_id ?? '直接授权' },
         { label: '授权时间（北京时间）', value: displayTime(row.created_at) },
         { label: '撤销时间（北京时间）', value: displayTime(row.revoked_at) },
       ]
