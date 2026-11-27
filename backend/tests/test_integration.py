@@ -907,6 +907,7 @@ def test_department_pilot(env: Environment) -> None:
             row for row in pilot.get("permissions")["items"] if row["subject_type"] == "person"
         )
         grant_route = "object-catalog/grants?schema=pilot&object_name=orders"
+        pending_before = pilot.get("dashboard")["pending_approvals"]
         scoped_app = pilot.legacy_application(
             "group",
             "oc_pilot_group",
@@ -914,6 +915,7 @@ def test_department_pilot(env: Environment) -> None:
             requested_by=owner["id"],
             tenant_key="second_tenant",
         )
+        assert pilot.get("dashboard")["pending_approvals"] == pending_before
         blocked = pilot.post(
             f"approvals/{scoped_app['id']}/decisions", decision, who="approver", status=403
         )

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Request
 from sqlalchemy import func, select, text
 
 from .. import schemas as s
-from .common import RECORD_READ_ROLES, User, management_session, require
+from .common import RECORD_READ_ROLES, User, management_session, require, services
 from .models import Approval
 
 router = APIRouter()
@@ -56,7 +56,12 @@ def dashboard(
         )
         objects = session.execute(OBJECT_COUNTS, {**bounds, "limit": OBJECT_LIMIT}).mappings().all()
         pending = session.scalar(
-            select(func.count()).select_from(Approval).where(Approval.status == "pending")
+            select(func.count())
+            .select_from(Approval)
+            .where(
+                Approval.status == "pending",
+                Approval.tenant_key == services(request).settings.feishu_tenant_key,
+            )
         )
 
     counts: dict[str, int] = {"total": 0}
