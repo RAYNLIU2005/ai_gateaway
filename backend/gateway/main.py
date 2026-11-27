@@ -19,7 +19,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import admin, auth, catalog, execution, sql_retention, swagger
+from . import admin, auth, catalog, execution, oa_approvals, sql_retention, swagger
 from .audit import record
 from .config import Settings
 from .db import Services, execution_pool, management_engine, management_pool
@@ -209,11 +209,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stop_background = asyncio.Event()
             catalog_task = asyncio.create_task(catalog.run(config, management, stop_background))
             retention_task = asyncio.create_task(sql_retention.run(management, stop_background))
+            oa_task = asyncio.create_task(oa_approvals.run(app.state.services, stop_background))
             try:
                 yield
             finally:
                 stop_background.set()
-                await asyncio.gather(catalog_task, retention_task)
+                await asyncio.gather(catalog_task, retention_task, oa_task)
         finally:
             await business.close()
             await run_in_threadpool(orm.dispose)
@@ -230,6 +231,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(admin.router)
     app.include_router(execution.router)
+    app.include_router(oa_approvals.router)
     app.include_router(swagger.router)
 
     @app.get("/healthz", include_in_schema=False)

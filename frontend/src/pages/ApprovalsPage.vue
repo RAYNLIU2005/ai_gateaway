@@ -13,7 +13,13 @@ import RecordSheet from '@/components/RecordSheet.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
 import type { Approval, ApprovalSummary, Decision, Identifier } from '@/lib/contracts'
-import { displayTime, statusLabel, subjectLabels } from '@/lib/display'
+import {
+  approvalSourceLabel,
+  displayTime,
+  oaStatusLabel,
+  statusLabel,
+  subjectLabels,
+} from '@/lib/display'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
@@ -41,10 +47,16 @@ const linkedId = computed(() =>
 )
 const columns: Column<ApprovalSummary>[] = [
   { key: 'id', title: '审批 ID', mono: true, value: (row) => row.id },
-  { key: 'status', title: '状态' },
+  { key: 'status', title: '网关状态' },
+  {
+    key: 'source',
+    title: '来源',
+    value: approvalSourceLabel,
+  },
+  { key: 'oa_status', title: '飞书状态', value: (row) => oaStatusLabel(row.oa_status) },
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
   { key: 'subject_id', title: '主体 ID', mono: true, value: (row) => row.subject_id },
-  { key: 'requested_by', title: '申请人', value: (row) => row.requested_by },
+  { key: 'requested_by', title: '后台操作者', value: (row) => row.requested_by },
   { key: 'decided_at', title: '决定时间', value: (row) => displayTime(row.decided_at) },
   { key: 'created_at', title: '申请时间', value: (row) => displayTime(row.created_at) },
 ]
@@ -53,16 +65,25 @@ const fields = computed(() => {
   return row
     ? [
         { label: '审批 ID', value: row.id },
-        { label: '状态', value: statusLabel(row.status) },
+        { label: '网关状态', value: statusLabel(row.status) },
+        { label: '来源', value: approvalSourceLabel(row) },
+        ...(row.oa_status
+          ? [
+              { label: '飞书状态', value: oaStatusLabel(row.oa_status) },
+              { label: '飞书实例 ID', value: row.oa_instance_code },
+              ...(row.oa_error ? [{ label: '同步错误码', value: row.oa_error }] : []),
+            ]
+          : []),
         { label: '主体类型', value: subjectLabels[row.subject_type] },
         { label: '应用 ID', value: row.app_id },
         { label: '租户标识', value: row.tenant_key },
         { label: '主体 ID', value: row.subject_id },
         { label: '拟授予对象', value: row.objects.map(objectLabel).join('\n') },
         { label: '申请理由', value: row.reason },
-        { label: '申请人', value: row.requested_by },
+        { label: '后台操作者', value: row.requested_by },
+        ...(row.oa_status ? [{ label: '飞书发起人', value: row.oa_applicant_open_id }] : []),
         { label: '申请时间（北京时间）', value: displayTime(row.created_at) },
-        { label: '审批人', value: row.decided_by },
+        { label: '审批人', value: row.oa_status ? '飞书 OA' : row.decided_by },
         { label: '决定理由', value: row.decision_reason },
         { label: '决定时间（北京时间）', value: displayTime(row.decided_at) },
       ]
@@ -99,10 +120,11 @@ function setApplyOpen(value: boolean) {
     void router.replace({ query: { ...route.query, apply: undefined } })
 }
 function applied() {
-  notice.value = '授权申请已提交，等待审批。'
+  notice.value = '授权申请已登记，等待网关提交飞书。'
   void records.reload()
 }
 function startDecision(row: Approval) {
+  if (row.oa_status) return
   closeDetails()
   notice.value = ''
   target.value = row.id
@@ -139,6 +161,17 @@ function decided() {
       ><Button @click="startApply"><Plus aria-hidden="true" />发起授权申请</Button></template
     >
   </PageTitle>
+  <details class="rounded-lg border bg-card px-4 py-3 text-sm">
+    <summary class="cursor-pointer font-medium">Agent 接入：飞书 OA API</summary>
+    <div class="mt-3 space-y-2 text-muted-foreground">
+      <p><code>POST /api/agent/approvals</code> — 提交对象授权申请，返回申请 ID。</p>
+      <p><code>GET /api/agent/approvals/{id}</code> — 用同一执行令牌查询进度。</p>
+      <p>
+        由可信 Agent
+        携带执行令牌、已核验的飞书上下文、对象和理由调用，不通过浏览器。提交成功只表示已登记；飞书通过后，网关会自动核验并开通权限。
+      </p>
+    </div>
+  </details>
   <p
     v-if="notice"
     role="status"
@@ -180,9 +213,12 @@ function decided() {
     "
   >
     <DetailState :loading="loading" :error="fault" @retry="record.reload()" />
-    <template #actions
-      ><Button
-        v-if="selected?.status === 'pending' && canDecide && !isOwnRequest(selected)"
+    <template #actions>
+      <p v-if="selected?.oa_status" class="text-sm text-muted-foreground">
+        此申请由飞书处理，后台定期同步结果，不能在这里手工审批。
+      </p>
+      <Button
+        v-else-if="selected?.status === 'pending' && canDecide && !isOwnRequest(selected)"
         @click="startDecision(selected)"
         >作出审批决定</Button
       >

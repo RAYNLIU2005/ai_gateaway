@@ -127,14 +127,20 @@ export interface Application extends Subject {
   objects: ObjectRef[]
   reason: string
 }
+export type OAStatus =
+  'queued' | 'pending' | 'approved' | 'rejected' | 'canceled' | 'deleted' | 'blocked'
 export interface ApprovalSummary extends Subject {
   id: Identifier
   status: string
-  requested_by: Identifier
+  requested_by: Identifier | null
+  oa_status: OAStatus | null
   created_at: string
   decided_at: string | null
 }
 export interface Approval extends ApprovalSummary, Application {
+  oa_applicant_open_id: string | null
+  oa_instance_code: string | null
+  oa_error: string | null
   decided_by: Identifier | null
   decision_reason: string | null
 }

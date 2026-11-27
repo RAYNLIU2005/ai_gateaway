@@ -1,19 +1,99 @@
+import re
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
+from ..config import FeishuOASettings
 from ..errors import ApiError
 from .common import found
 from .grant_service import ensure_objects, grant_objects
 from .models import Approval, FeishuSubject
 
+OPEN_ID = re.compile(r"ou_[0-9a-fA-F]{32}\Z")
 
-def submit(session: Session, payload: s.ApprovalCreate, actor_id: str) -> Approval:
-    ensure_objects(session, payload.objects)
-    found(session.get(FeishuSubject, (payload.subject_type, payload.subject_id)))
-    row = Approval(id=uuid4().hex, requested_by=actor_id, **payload.model_dump(by_alias=True))
+
+def require_oa_scope(
+    config: FeishuOASettings | None, app_id: str, tenant_key: str
+) -> FeishuOASettings:
+    if config is None:
+        raise ApiError(503, "oa_disabled", "Feishu OA is not configured")
+    if (app_id, tenant_key) != (config.app_id, config.tenant_key):
+        raise ApiError(403, "oa_scope_not_enabled", "Source is outside the Feishu OA scope")
+    return config
+
+
+def oa_object_snapshot(refs: list[s.ObjectRef]) -> list[dict[str, str]]:
+    return [
+        ref.model_dump(by_alias=True)
+        for ref in sorted(refs, key=lambda ref: (ref.schema_name, ref.object_name))
+    ]
+
+
+def build_form(
+    config: FeishuOASettings, kind: str, subject_id: str, reason: str, objects: list[dict[str, str]]
+) -> list[dict[str, Any]]:
+    # The current template has no explicit subject widget. Do not let the applicant set it.
+    return [
+        {
+            "id": config.reason_widget_id,
+            "type": "textarea",
+            "value": f"授权主体（{'群聊' if kind == 'group' else '个人'}）：{subject_id}\n申请原因：{reason}",
+        },
+        {
+            "id": config.details_widget_id,
+            "type": "fieldList",
+            "value": [
+                [
+                    {
+                        "id": config.object_widget_id,
+                        "type": "input",
+                        "value": f"{ref['schema']}.{ref['object_name']}",
+                    }
+                ]
+                for ref in objects
+            ],
+        },
+    ]
+
+
+def queue_oa(
+    session: Session,
+    config: FeishuOASettings,
+    *,
+    subject: FeishuSubject,
+    refs: list[s.ObjectRef],
+    reason: str,
+    applicant: str,
+    requested_by: str | None = None,
+    token_id: str | None = None,
+    chat_id: str | None = None,
+    message_id: str | None = None,
+) -> Approval:
+    if OPEN_ID.fullmatch(applicant) is None:
+        raise ApiError(422, "invalid_oa_applicant", "An app-scoped Feishu open_id is required")
+    ensure_objects(session, refs)
+    objects = oa_object_snapshot(refs)
+    row = Approval(
+        id=uuid4().hex,
+        subject_type=subject.subject_type,
+        subject_id=subject.subject_id,
+        app_id=config.app_id,
+        tenant_key=config.tenant_key,
+        objects=objects,
+        reason=reason,
+        requested_by=requested_by,
+        oa_token_id=token_id,
+        oa_applicant_open_id=applicant,
+        oa_chat_id=chat_id,
+        oa_message_id=message_id,
+        oa_definition_code=config.approval_code,
+        oa_status="queued",
+        oa_form=build_form(config, subject.subject_type, subject.subject_id, reason, objects),
+        oa_next_attempt_at=func.now(),
+    )
     session.add(row)
     return row
 
@@ -33,6 +113,12 @@ def decide(
     session: Session, entry_id: str, payload: s.DecisionCreate, actor_id: str
 ) -> tuple[Approval, list[str]]:
     original = found(session.get(Approval, entry_id, with_for_update=True))
+    if original.oa_status is not None:
+        raise ApiError(
+            409,
+            "oa_decision_required",
+            "Only verified Feishu OA results can decide this application",
+        )
     if original.requested_by == actor_id:
         raise ApiError(
             403, "self_approval_forbidden", "The requester cannot decide this application"

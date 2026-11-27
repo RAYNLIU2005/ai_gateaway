@@ -11,6 +11,33 @@ from psycopg.conninfo import conninfo_to_dict
 
 
 @dataclass(frozen=True, slots=True)
+class FeishuOASettings:
+    app_id: str
+    app_secret: str = field(repr=False)
+    tenant_key: str
+    approval_code: str
+    reason_widget_id: str
+    details_widget_id: str
+    object_widget_id: str
+    poll_seconds: int = 30
+
+    def __post_init__(self) -> None:
+        widgets = (self.reason_widget_id, self.details_widget_id, self.object_widget_id)
+        if not (
+            re.fullmatch(r"cli_[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*", self.app_id)
+            and self.app_secret
+            and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", self.tenant_key)
+            and re.fullmatch(
+                r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", self.approval_code
+            )
+            and len(set(widgets)) == 3
+            and all(re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", widget) for widget in widgets)
+            and 5 <= self.poll_seconds <= 3600
+        ):
+            raise ValueError("Invalid Feishu OA configuration")
+
+
+@dataclass(frozen=True, slots=True)
 class Settings:
     management_dsn: str = field(repr=False)
     execution_dsn: str = field(repr=False)
@@ -38,6 +65,7 @@ class Settings:
     management_pool_size: int = 6
     swagger_ui_enabled: bool = False
     catalog_sync_interval_seconds: int = 900
+    feishu_oa: FeishuOASettings | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -124,7 +152,20 @@ class Settings:
                 raise ValueError(f"{name} must be true or false")
             return value == "true"
 
+        oa = None
+        if boolean("GATEWAY_FEISHU_OA_ENABLED", "false"):
+            oa = FeishuOASettings(
+                app_id=require("GATEWAY_FEISHU_APP_ID"),
+                app_secret=require("GATEWAY_FEISHU_APP_SECRET"),
+                tenant_key=require("GATEWAY_FEISHU_TENANT_KEY"),
+                approval_code=require("GATEWAY_FEISHU_APPROVAL_CODE"),
+                reason_widget_id=require("GATEWAY_FEISHU_APPROVAL_REASON_WIDGET_ID"),
+                details_widget_id=require("GATEWAY_FEISHU_APPROVAL_DETAILS_WIDGET_ID"),
+                object_widget_id=require("GATEWAY_FEISHU_APPROVAL_OBJECT_WIDGET_ID"),
+                poll_seconds=number("GATEWAY_FEISHU_OA_POLL_SECONDS", 30),
+            )
         return cls(
+            feishu_oa=oa,
             management_dsn=require("GATEWAY_MANAGEMENT_DSN"),
             execution_dsn=require("GATEWAY_EXECUTION_DSN"),
             admin_origin=require("GATEWAY_ADMIN_ORIGIN"),

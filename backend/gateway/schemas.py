@@ -195,6 +195,9 @@ class DecisionCreate(Input):
     reason: Reason
 
 
+OAStatus = Literal["queued", "pending", "approved", "rejected", "canceled", "deleted", "blocked"]
+
+
 class ApprovalSummary(Output):
     id: str
     subject_type: SubjectType
@@ -202,12 +205,16 @@ class ApprovalSummary(Output):
     tenant_key: str
     subject_id: str
     status: Literal["pending", "approved", "rejected"]
-    requested_by: str
+    requested_by: str | None
+    oa_status: OAStatus | None = None
     created_at: datetime
     decided_at: datetime | None
 
 
 class Approval(ApprovalSummary):
+    oa_applicant_open_id: str | None = None
+    oa_instance_code: str | None = None
+    oa_error: str | None = None
     objects: list[ObjectRef]
     reason: str
     decided_by: str | None
@@ -291,6 +298,28 @@ class FeishuContext(Input):
         if self.chat_type == "group":
             return "group", self.chat_id
         return "person", self.sender_open_id
+
+
+class AgentApprovalCreate(Input):
+    data_source_id: Identifier
+    feishu_context: FeishuContext
+    objects: Annotated[list[ObjectRef], Field(min_length=1, max_length=50)]
+    reason: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]*$"
+        ),
+    ]
+
+
+class AgentApproval(Output):
+    id: str
+    subject_type: SubjectType
+    subject_id: str
+    status: Literal["pending", "approved", "rejected"]
+    oa_status: OAStatus
+    oa_instance_code: str | None
+    oa_error: str | None
 
 
 class ErrorDetail(Output):

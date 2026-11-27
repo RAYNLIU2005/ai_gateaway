@@ -6,14 +6,8 @@ import ActionDialog from './ActionDialog.vue'
 import DataTable, { type Column } from './DataTable.vue'
 import FieldControl from './FieldControl.vue'
 import { adminApi } from '@/lib/api'
-import type {
-  Application,
-  FeishuSubject,
-  ObjectRef,
-  RegistryObject,
-  SubjectType,
-} from '@/lib/contracts'
-import { kindLabel, subjectLabels } from '@/lib/display'
+import type { Application, FeishuSubject, ObjectRef, RegistryObject } from '@/lib/contracts'
+import { kindLabel } from '@/lib/display'
 import { session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 import {
@@ -27,7 +21,6 @@ import {
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ saved: [] }>()
 const form = reactive({
-  subject_type: 'group' as SubjectType,
   app_id: '',
   tenant_key: '',
   reason: '',
@@ -39,12 +32,12 @@ const errors = ref<FieldErrors>({})
 const subjectRecords = usePage('feishu-subjects', {
   limit: 10,
   enabled: computed(() => open.value && selectingSubject.value),
-  subjectType: () => form.subject_type,
+  subjectType: 'person',
 })
 const registry = usePage('objects', { limit: 10, enabled: open })
 const subjectColumns: Column<FeishuSubject>[] = [
   { key: 'name', title: '名称', value: (row) => row.name },
-  { key: 'subject_id', title: '飞书主体 ID', mono: true, value: (row) => row.subject_id },
+  { key: 'subject_id', title: '飞书 open_id', mono: true, value: (row) => row.subject_id },
 ]
 const objectColumns: Column<RegistryObject>[] = [
   { key: 'schema', title: 'Schema', mono: true, value: (row) => row.schema },
@@ -53,7 +46,6 @@ const objectColumns: Column<RegistryObject>[] = [
 ]
 function reset() {
   Object.assign(form, {
-    subject_type: 'group',
     app_id: '',
     tenant_key: '',
     reason: '',
@@ -66,13 +58,8 @@ function reset() {
 watch(open, (value) => {
   if (value) reset()
 })
-function changeSubjectType() {
-  subject.value = null
-  selectingSubject.value = false
-  delete errors.value.subject_id
-}
 function chooseSubject(row: FeishuSubject) {
-  if (row.subject_type !== form.subject_type) return
+  if (row.subject_type !== 'person') return
   subject.value = row
   selectingSubject.value = false
   delete errors.value.subject_id
@@ -86,15 +73,15 @@ function chooseObject(row: ObjectRef, selected: boolean) {
 }
 async function save(signal: AbortSignal) {
   const payload: Application = {
-    subject_type: form.subject_type,
+    subject_type: 'person',
     app_id: form.app_id.trim(),
     tenant_key: form.tenant_key.trim(),
-    subject_id: subject.value?.subject_type === form.subject_type ? subject.value.subject_id : '',
+    subject_id: subject.value?.subject_id ?? '',
     objects: objects.value.map(({ schema, object_name }) => ({ schema, object_name })),
     reason: form.reason.trim(),
   }
   errors.value = validateApplication(payload)
-  if (!payload.subject_id) errors.value.subject_id = '请从登记列表选择飞书主体。'
+  if (!payload.subject_id) errors.value.subject_id = '请从登记列表选择飞书个人主体。'
   if (Object.keys(errors.value).length) return false
   await session.change((csrf) => adminApi.apply(payload, csrf, signal), signal, 'applyGrant')
 }
@@ -104,34 +91,15 @@ async function save(signal: AbortSignal) {
   <ActionDialog
     v-model:open="open"
     title="发起对象授权申请"
-    description="每个申请仅针对一个群或一个私聊用户。申请不会立即授权，也不需要提供 SQL。"
+    description="从已登记的个人主体中选择用户。网关将用该用户的 open_id 发起飞书审批，通过后才开通权限。群授权请通过 Agent 申请。"
     submit-label="提交申请"
     :submit="save"
     @saved="emit('saved')"
   >
-    <FieldControl
-      name="approval-subject-type"
-      label="主体类型"
-      :error="errors.subject_type"
-      required
-    >
-      <template #default="{ id }"
-        ><select
-          :id="id"
-          v-model="form.subject_type"
-          class="field-select"
-          @change="changeSubjectType"
-        >
-          <option v-for="(label, value) in subjectLabels" :key="value" :value="value">
-            {{ label }}
-          </option>
-        </select></template
-      >
-    </FieldControl>
     <div class="grid gap-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm font-medium">
-          飞书主体 <span class="text-destructive" aria-hidden="true">*</span>
+          飞书个人主体 <span class="text-destructive" aria-hidden="true">*</span>
         </p>
         <Button
           type="button"
@@ -160,8 +128,8 @@ async function save(signal: AbortSignal) {
         :source="subjectRecords"
         :columns="subjectColumns"
         :item-key="(row) => row.subject_id"
-        label="已登记的飞书主体"
-        empty="没有可选主体。请先在飞书主体管理页面登记。"
+        label="已登记的飞书个人主体"
+        empty="没有可选的个人主体。请先在飞书主体管理中登记用户的 open_id。"
       >
         <template #actions="{ item }">
           <Button
@@ -181,6 +149,7 @@ async function save(signal: AbortSignal) {
         name="approval-app"
         label="应用 ID"
         :error="errors.app_id"
+        hint="使用后端配置的飞书 OA 应用。"
         required
       />
       <FieldControl

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Request
 from sqlalchemy import select
 
 from .. import schemas as s
+from ..errors import ApiError
 from . import approval_service
 from .common import (
     ID,
@@ -18,8 +19,9 @@ from .common import (
     management_session,
     mutation,
     require,
+    services,
 )
-from .models import Approval
+from .models import Approval, FeishuSubject
 
 router = APIRouter()
 
@@ -35,6 +37,7 @@ def approvals(request: Request, admin: User, limit: Limit = 25, offset: Offset =
         Approval.subject_id,
         Approval.status,
         Approval.requested_by,
+        Approval.oa_status,
         Approval.created_at,
         Approval.decided_at,
     ).order_by(Approval.created_at.desc(), Approval.id.desc())
@@ -48,14 +51,40 @@ def get_approval(entry_id: ID, request: Request, admin: User):
         return found(session.get(Approval, entry_id))
 
 
-@router.post("/approvals", status_code=201, response_model=s.Approval)
+@router.post(
+    "/approvals",
+    status_code=201,
+    response_model=s.Approval,
+    description=(
+        "Queue Feishu OA for a registered personal subject using its open_id. "
+        "Does not grant permissions. Group approvals must be submitted by a trusted Agent."
+    ),
+    responses={
+        403: {"model": s.ErrorResponse, "description": "Admin role or OA scope is not allowed"},
+        404: {"model": s.ErrorResponse, "description": "Feishu subject not found"},
+        422: {"model": s.ErrorResponse, "description": "Invalid applicant, subject, or objects"},
+        503: {"model": s.ErrorResponse, "description": "Storage unavailable or OA not configured"},
+    },
+)
 def request_approval(payload: s.ApprovalCreate, request: Request, admin: Editor):
     require(admin, "owner", "operator")
+    config = approval_service.require_oa_scope(
+        services(request).settings.feishu_oa, payload.app_id, payload.tenant_key
+    )
+    if payload.subject_type != "person":
+        raise ApiError(422, "oa_group_requires_agent", "Group OA must be requested by an Agent")
     with mutation(request, admin) as session:
-        row = approval_service.submit(session, payload, admin.id)
-        event(
-            session, request, admin, "approval.requested", row.id, subject_type=payload.subject_type
+        subject = found(session.get(FeishuSubject, (payload.subject_type, payload.subject_id)))
+        row = approval_service.queue_oa(
+            session,
+            config,
+            subject=subject,
+            refs=payload.objects,
+            reason=payload.reason,
+            applicant=subject.subject_id,
+            requested_by=admin.id,
         )
+        event(session, request, admin, "oa.requested", row.id, subject_type=payload.subject_type)
     return row
 
 

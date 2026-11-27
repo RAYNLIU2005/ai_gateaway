@@ -1,4 +1,4 @@
-import type { SubjectType } from './contracts'
+import type { ApprovalSummary, OAStatus, SubjectType } from './contracts'
 
 const time = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
@@ -47,6 +47,21 @@ export const statusLabels: Record<string, string> = {
   expired: '已过期',
 }
 export const statusLabel = (value: string) => statusLabels[value] ?? value
+const oaLabels: Record<OAStatus, string> = {
+  queued: '等待提单',
+  pending: '飞书待审批',
+  approved: '飞书已通过',
+  rejected: '飞书已拒绝',
+  canceled: '飞书已撤回',
+  deleted: '飞书已删除',
+  blocked: '已通过，未授权',
+}
+export const oaStatusLabel = (value: OAStatus | null | undefined) =>
+  value ? (oaLabels[value] ?? value) : '—'
+export function approvalSourceLabel(row: Pick<ApprovalSummary, 'requested_by' | 'oa_status'>) {
+  if (!row.oa_status) return '历史本地审批'
+  return row.requested_by ? '管理后台 / 飞书 OA' : 'Agent / 飞书 OA'
+}
 export const show = (value: unknown): string => {
   if (value == null || value === '') return '—'
   if (typeof value === 'object') return JSON.stringify(value, null, 2)
