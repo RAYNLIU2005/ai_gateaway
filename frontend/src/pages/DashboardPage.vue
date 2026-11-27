@@ -52,24 +52,18 @@ const label = (start: string) => (hourly.value ? start.slice(11, 16) : start.sli
     description="查看 SQL 请求趋势、对象使用量和当前待审批数量。统计时间为香港时间（UTC+8）。"
   >
     <template #actions>
+      <div class="w-36">
+        <select v-model="range" class="field-select" aria-label="统计时间范围">
+          <option v-for="option in dashboardRanges" :key="option.value" :value="option.value">
+            {{ option.label }}
+          </option>
+        </select>
+      </div>
       <Button variant="outline" :disabled="loading" @click="refresh++">
         <RefreshCw aria-hidden="true" />刷新
       </Button>
     </template>
   </PageTitle>
-
-  <div class="flex flex-wrap gap-2" role="group" aria-label="统计时间范围">
-    <Button
-      v-for="option in dashboardRanges"
-      :key="option.value"
-      size="sm"
-      :variant="range === option.value ? 'secondary' : 'outline'"
-      :aria-pressed="range === option.value"
-      @click="range = option.value"
-    >
-      {{ option.label }}
-    </Button>
-  </div>
 
   <ErrorNotice :error="error" title="无法加载运行概览" />
   <p

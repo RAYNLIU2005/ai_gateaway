@@ -1,8 +1,23 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { createSSRApp } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import DashboardPage from '@/pages/DashboardPage.vue'
 import { adminApi } from '@/lib/api'
 import { dashboardRanges, successRate } from '@/lib/dashboard'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('在刷新按钮旁提供时间下拉框，默认选中最近 7 天', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})))
+  const html = await renderToString(createSSRApp(DashboardPage))
+  const select = html.match(/<select\b[^>]*>[\s\S]*?<\/select>/)?.[0]
+  expect(select).toBeDefined()
+  expect(select).toContain('aria-label="统计时间范围"')
+  expect(select).toMatch(/<option[^>]*value="last_7_days"[^>]*selected[^>]*>最近 7 天<\/option>/)
+  for (const { value, label } of dashboardRanges) {
+    expect(select).toMatch(new RegExp(`<option[^>]*value="${value}"[^>]*>${label}</option>`))
+  }
+})
 
 it('按所选时间读取同源统计，并可取消过时的请求', async () => {
   const fetch = vi.fn().mockImplementation(() => Response.json({}))
