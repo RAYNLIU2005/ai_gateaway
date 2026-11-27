@@ -135,6 +135,7 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
     'subject_id',
     'status',
     'requested_by',
+    'oa_status',
     'created_at',
     'decided_at',
   ],
