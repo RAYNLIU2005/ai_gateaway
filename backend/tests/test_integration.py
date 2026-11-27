@@ -252,6 +252,112 @@ def test_feishu_subject_migration_preserves_exact_scope(env: Environment) -> Non
         conn.rollback()
 
 
+@pytest.mark.integration
+def test_registry_removal_revokes_grants_and_keeps_history(env: Environment) -> None:
+    with psycopg.connect(env.migration_dsn) as conn:
+        conn.execute("SET LOCAL search_path = gateway, pg_catalog")
+        conn.execute("""
+            INSERT INTO feishu_subjects VALUES
+              ('group', 'registry-removal', 'Fixture group'),
+              ('person', 'registry-removal', 'Fixture person')
+            """)
+        conn.execute("""
+            INSERT INTO approved_objects VALUES
+              ('registry_fixture', 'removed', 'table'), ('registry_fixture', 'kept', 'view')
+            """)
+        conn.execute("""
+            INSERT INTO object_grants
+              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name, revoked_at)
+            VALUES
+              ('registry-group', 'group', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'removed', NULL),
+              ('registry-person', 'person', 'b', 'tenant-b', 'registry-removal', 'registry_fixture', 'removed', NULL),
+              ('registry-kept', 'person', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'kept', NULL),
+              ('registry-history', 'group', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'removed', '2025-01-01Z')
+            """)
+        remove = (
+            "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='removed'"
+        )
+        status = """
+            SELECT id, revoked_at IS NULL FROM object_grants
+            WHERE schema = 'registry_fixture' ORDER BY id
+            """
+        with conn.transaction() as savepoint:
+            conn.execute(remove)
+            assert conn.execute(status).fetchall() == [
+                ("registry-group", False),
+                ("registry-history", False),
+                ("registry-kept", True),
+                ("registry-person", False),
+            ]
+            assert conn.execute("""
+                SELECT resource, details->>'reason' FROM audit_events
+                WHERE action = 'grant.revoked' AND resource LIKE 'registry-%' ORDER BY resource
+                """).fetchall() == [
+                ("registry-group", "object_unregistered"),
+                ("registry-person", "object_unregistered"),
+            ]
+            raise psycopg.Rollback(savepoint)
+        assert conn.execute(status).fetchall()[0] == ("registry-group", True)
+        assert conn.execute("""
+            SELECT count(*) FROM audit_events WHERE resource LIKE 'registry-%'
+            """).fetchone() == (0,)
+        conn.execute(remove)
+        with pytest.raises(ForeignKeyViolation), conn.transaction():
+            conn.execute("UPDATE object_grants SET revoked_at=NULL WHERE id='registry-group'")
+        conn.execute("INSERT INTO approved_objects VALUES ('registry_fixture', 'removed', 'table')")
+        assert conn.execute(status).fetchall() == [
+            ("registry-group", False),
+            ("registry-history", False),
+            ("registry-kept", True),
+            ("registry-person", False),
+        ]
+        conn.execute("""
+            INSERT INTO object_grants
+              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name)
+            VALUES ('registry-new', 'group', 'a', 'tenant-a', 'registry-removal', 'registry_fixture', 'removed')
+            """)
+        assert ("registry-new", True) in conn.execute(status).fetchall()
+        conn.rollback()
+
+
+@pytest.mark.integration
+def test_registry_removal_migration_revokes_existing_orphans(env: Environment) -> None:
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "013_revoke_unregistered_object_grants.sql"
+    )
+    with psycopg.connect(env.migration_dsn) as conn:
+        conn.execute("SET LOCAL search_path = gateway, pg_catalog")
+        # Reconstruct the previous schema transactionally, without changing other fixtures.
+        conn.execute("DROP TRIGGER revoke_grants_before_object_removal ON approved_objects")
+        conn.execute("DROP FUNCTION revoke_grants_on_object_removal()")
+        conn.execute("ALTER TABLE object_grants DROP COLUMN active_object_schema")
+        conn.execute("INSERT INTO feishu_subjects VALUES ('person', 'legacy-registry', 'Fixture')")
+        conn.execute("""
+            INSERT INTO object_grants
+              (id, subject_type, app_id, tenant_key, subject_id, schema, object_name, revoked_at)
+            VALUES
+              ('legacy-missing', 'person', 'app', 'tenant', 'legacy-registry', 'legacy_fixture', 'missing', NULL),
+              ('legacy-history', 'person', 'app', 'tenant', 'legacy-registry', 'legacy_fixture', 'missing', '2025-01-01Z'),
+              ('legacy-kept', 'person', 'app', 'tenant', 'legacy-registry', 'pilot', 'orders', NULL)
+            """)
+        conn.execute(migration.read_text())
+        assert conn.execute("""
+            SELECT id, revoked_at IS NULL, revoked_at = '2025-01-01Z'
+            FROM object_grants WHERE subject_id = 'legacy-registry' ORDER BY id
+            """).fetchall() == [
+            ("legacy-history", False, True),
+            ("legacy-kept", True, None),
+            ("legacy-missing", False, False),
+        ]
+        assert conn.execute("""
+            SELECT actor, resource, details->>'reason' FROM audit_events
+            WHERE action = 'grant.revoked' AND resource LIKE 'legacy-%'
+            """).fetchall() == [("system:migration", "legacy-missing", "object_unregistered")]
+        conn.rollback()
+
+
 class Pilot:
     def __init__(self, client: TestClient, env: Environment) -> None:
         self.cli = client
