@@ -45,7 +45,6 @@ class ExecutionToken(UpdatedRow, Base):
     token_hash: Mapped[str]
     name: Mapped[str]
     app_id: Mapped[str]
-    tenant_key: Mapped[str]
     created_by: Mapped[str]
     expires_at: Mapped[datetime]
     revoked_at: Mapped[datetime | None]

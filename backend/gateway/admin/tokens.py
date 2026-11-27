@@ -20,7 +20,6 @@ from .common import (
     list_page,
     mutation,
     require,
-    services,
 )
 from .models import ExecutionToken
 
@@ -33,7 +32,6 @@ def list_tokens(request: Request, _admin: User, limit: Limit = 25, offset: Offse
         ExecutionToken.id,
         ExecutionToken.name,
         ExecutionToken.app_id,
-        ExecutionToken.tenant_key,
         ExecutionToken.expires_at,
         ExecutionToken.revoked_at,
         ExecutionToken.created_at,
@@ -51,7 +49,6 @@ def issue_token(payload: s.TokenCreate, request: Request, admin: Editor):
         token_hash=hashlib.sha256(secret.encode()).hexdigest(),
         name=payload.name,
         app_id=payload.app_id,
-        tenant_key=services(request).settings.feishu_tenant_key,
         created_by=admin.id,
         expires_at=datetime.now(UTC) + timedelta(days=payload.expires_in_days),
     )

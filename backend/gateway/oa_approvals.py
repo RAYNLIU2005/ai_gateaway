@@ -64,7 +64,7 @@ def agent_token(request: Request, *, app_id: str | None = None) -> dict[str, Any
     sv = services(request)
     with sv.management.connection() as conn:
         token = lookup_agent_token(conn, request.headers.getlist("authorization"))
-    return require_agent_scope(token, sv.settings.feishu_tenant_key, app_id=app_id)
+    return require_agent_scope(token, app_id=app_id)
 
 
 @router.post(

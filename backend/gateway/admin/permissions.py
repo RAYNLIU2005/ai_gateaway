@@ -76,9 +76,8 @@ def get_permission_change(event_id: EventID, request: Request, admin: User):
         )
 
 
-def active_scopes(tenant_key: str):
-    return select(ExecutionToken.app_id, ExecutionToken.tenant_key).where(
-        ExecutionToken.tenant_key == tenant_key,
+def active_apps():
+    return select(ExecutionToken.app_id).where(
         ExecutionToken.revoked_at.is_(None),
         ExecutionToken.expires_at > func.statement_timestamp(),
     )
@@ -90,9 +89,12 @@ def grant_scopes(request: Request, admin: User):
     with management_session(request) as session:
         return (
             session.execute(
-                active_scopes(services(request).settings.feishu_tenant_key)
+                active_apps()
+                .add_columns(
+                    literal(services(request).settings.feishu_tenant_key).label("tenant_key")
+                )
                 .distinct()
-                .order_by(ExecutionToken.app_id, ExecutionToken.tenant_key)
+                .order_by(ExecutionToken.app_id)
             )
             .mappings()
             .all()
@@ -218,9 +220,7 @@ def create_direct_grants(
     tenant_key = services(request).settings.feishu_tenant_key
     with mutation(request, admin) as session:
         found(session.get(FeishuSubject, (subject_type, subject_id)))
-        scope_exists = (
-            active_scopes(tenant_key).where(ExecutionToken.app_id == payload.app_id).exists()
-        )
+        scope_exists = active_apps().where(ExecutionToken.app_id == payload.app_id).exists()
         if not session.scalar(select(scope_exists)):
             raise ApiError(
                 409, "grant_scope_unavailable", "This scope has no active execution token"

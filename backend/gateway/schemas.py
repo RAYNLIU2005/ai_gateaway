@@ -93,7 +93,6 @@ class Token(UpdatedRecord):
     id: str
     name: str
     app_id: str
-    tenant_key: str
     expires_at: datetime
     revoked_at: datetime | None
     created_at: datetime

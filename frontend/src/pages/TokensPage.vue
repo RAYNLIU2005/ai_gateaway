@@ -28,7 +28,6 @@ const columns: Column<ExecutionToken>[] = [
   { key: 'name', title: '令牌名称', value: (row) => row.name },
   { key: 'status', title: '状态' },
   { key: 'app_id', title: '应用 ID', mono: true, value: (row) => row.app_id },
-  { key: 'tenant_key', title: '租户标识', mono: true, value: (row) => row.tenant_key },
   { key: 'expires_at', title: '到期时间', value: (row) => displayTime(row.expires_at) },
   { key: 'created_at', title: '签发时间', value: (row) => displayTime(row.created_at) },
   { key: 'revoked_at', title: '撤销时间', value: (row) => displayTime(row.revoked_at) },
@@ -146,7 +145,7 @@ function revoked() {
   <PageTitle
     eyebrow="后台配置"
     title="执行令牌"
-    description="为可信 Agent 签发或撤销限定应用和租户的执行令牌。轮换时先签发并替换，再撤销旧令牌。"
+    description="为可信 Agent 签发或撤销限定应用的执行令牌。轮换时先签发并替换，再撤销旧令牌。"
   >
     <template v-if="writable" #actions
       ><Button @click="startIssue"><KeyRound aria-hidden="true" />签发令牌</Button></template

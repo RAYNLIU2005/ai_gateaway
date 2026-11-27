@@ -208,6 +208,66 @@ def test_single_tenant_grant_migration_preserves_history_and_rejects_mixed_tenan
 
 
 @pytest.mark.integration
+def test_execution_tokens_schema_uses_management_database_binding(env: Environment) -> None:
+    with psycopg.connect(env.settings.management_dsn) as conn:
+        assert not conn.execute("""
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema='gateway' AND table_name='execution_tokens' AND column_name='tenant_key'
+        """).fetchone()
+
+
+@pytest.mark.integration
+def test_execution_token_migration_preserves_same_tenant_and_rejects_foreign_history(
+    env: Environment,
+) -> None:
+    migration = (
+        Path(__file__).resolve().parents[1] / "migrations/020_single_tenant_execution_tokens.sql"
+    ).read_text()
+    tenant = env.settings.feishu_tenant_key
+    with psycopg.connect(env.migration_dsn) as conn, conn.transaction(force_rollback=True):
+        conn.execute("SET LOCAL search_path = gateway, pg_catalog")
+        conn.execute("ALTER TABLE execution_tokens ADD COLUMN tenant_key text")
+        conn.execute("UPDATE execution_tokens SET tenant_key = %s", (tenant,))
+        conn.execute("ALTER TABLE execution_tokens ALTER COLUMN tenant_key SET NOT NULL")
+        insert = """
+            INSERT INTO execution_tokens
+              (id, token_hash, name, app_id, tenant_key, created_by, expires_at, revoked_at)
+            SELECT %s, %s, 'Fixture', 'app', %s, id, %s, %s FROM administrators
+            ORDER BY id LIMIT 1
+        """
+        conn.execute(insert, ("active-token", "hash-active", tenant, "2030-01-01Z", None))
+        conn.execute(
+            insert, ("revoked-token", "hash-revoked", tenant, "2030-01-01Z", "2025-01-01Z")
+        )
+        conn.execute(insert, ("expired-token", "hash-expired", tenant, "2025-01-01Z", None))
+        for expires_at, revoked_at in (
+            ("2030-01-01Z", None),
+            ("2030-01-01Z", "2025-01-01Z"),
+            ("2025-01-01Z", None),
+        ):
+            conn.execute(
+                insert, ("foreign-token", "hash-foreign", "outside", expires_at, revoked_at)
+            )
+            with (
+                pytest.raises(RaiseException, match="outside the bound tenant"),
+                conn.transaction(),
+            ):
+                conn.execute(migration)
+            assert conn.execute(
+                "SELECT tenant_key FROM execution_tokens WHERE id = 'foreign-token'"
+            ).fetchone() == ("outside",)
+            conn.execute("DELETE FROM execution_tokens WHERE id = 'foreign-token'")
+        snapshot = """
+            SELECT id, token_hash, app_id, expires_at, revoked_at, created_at, updated_at
+            FROM execution_tokens WHERE token_hash LIKE 'hash-%' ORDER BY id
+        """
+        before = conn.execute(snapshot).fetchall()
+        assert len(before) == 3
+        conn.execute(migration)
+        assert conn.execute(snapshot).fetchall() == before
+
+
+@pytest.mark.integration
 def test_orm_returns_clean_connection_to_shared_management_pool(env: Environment) -> None:
     settings = replace(env.settings, management_pool_size=1)
     with management_pool(settings) as pool:
@@ -512,18 +572,6 @@ class Pilot:
         assert resp.status_code == 200, resp.text
         return resp.json()
 
-    def historical_token(self, app_id: str, tenant_key: str) -> dict[str, Any]:
-        token = self.post(
-            "execution-tokens",
-            {"name": "Historical fixture", "app_id": app_id, "expires_in_days": 1},
-        ).json()
-        with psycopg.connect(self.env.migration_dsn) as conn:
-            conn.execute(
-                "UPDATE gateway.execution_tokens SET tenant_key=%s WHERE id=%s",
-                (tenant_key, token["id"]),
-            )
-        return {**token, "tenant_key": tenant_key}
-
     def execute(
         self,
         sql: str = "SELECT id FROM pilot.orders ORDER BY id",
@@ -670,6 +718,7 @@ def test_department_pilot(env: Environment) -> None:
         pilot.agent_token = token["token"]
         token_page = pilot.get("execution-tokens")
         assert token["id"] == token_page["items"][0]["id"]
+        assert "tenant_key" not in token and "tenant_key" not in token_page["items"][0]
         assert "token" not in token_page["items"][0] and pilot.agent_token not in str(token_page)
         group = {"subject_type": "group", "subject_id": "oc_pilot_group", "name": "Pilot group"}
         created_group = pilot.post("feishu-subjects", group).json()
@@ -695,10 +744,8 @@ def test_department_pilot(env: Environment) -> None:
             }
             assert renamed.json()["updated_at"] > created_group["updated_at"]
         pilot.execute(token="not a credential", expected=401, code="invalid_execution_token")
-        historical = pilot.historical_token("cli_pilot", "outside")
         pilot.execute(
-            context={"tenant_key": "outside"},
-            token=historical["token"],
+            context={"app_id": "outside"},
             expected=403,
             code="source_scope_mismatch",
         )
@@ -706,8 +753,7 @@ def test_department_pilot(env: Environment) -> None:
         pilot.execute(TABLE_METADATA, token="invalid", expected=401, code="invalid_execution_token")
         pilot.execute(
             TABLE_METADATA,
-            context={"tenant_key": "outside"},
-            token=historical["token"],
+            context={"app_id": "outside"},
             expected=403,
             code="source_scope_mismatch",
         )
@@ -1188,15 +1234,12 @@ def test_direct_object_grants(env: Environment) -> None:
             "feishu-subjects",
             {"subject_type": "person", "subject_id": subject, "name": "Direct fixture"},
         )
-        historical = pilot.historical_token(scope["app_id"], "another_direct_tenant")
-        assert scope not in pilot.get(scopes) and historical["tenant_key"] not in str(
-            pilot.get(scopes)
-        )
-        pilot.post(route, {**payload, "tenant_key": historical["tenant_key"]}, status=409)
+        assert scope not in pilot.get(scopes)
+        pilot.post(route, {**payload, "tenant_key": "another_direct_tenant"}, status=409)
         token = pilot.post(
             "execution-tokens", {**token_body, "tenant_key": {"ignored": True}}
         ).json()
-        assert token["tenant_key"] == env.settings.feishu_tenant_key
+        assert "tenant_key" not in token
         second = pilot.post(
             "execution-tokens", {k: v for k, v in token_body.items() if k != "tenant_key"}
         ).json()
@@ -1295,12 +1338,6 @@ def test_direct_object_grants(env: Environment) -> None:
             code="object_not_granted",
         )
         pilot.execute(context={**context, "tenant_key": {"ignored": True}}, token=token["token"])
-        pilot.execute(
-            context={**context, "tenant_key": historical["tenant_key"]},
-            token=historical["token"],
-            expected=403,
-            code="source_scope_mismatch",
-        )
         other_scope = {"app_id": "another_direct_app"}
         other_token = pilot.post("execution-tokens", {**token_body, **other_scope}).json()
         pilot.execute(
@@ -1490,7 +1527,9 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
         token_body = {"name": "Discovery fixture", "expires_in_days": 1, **scope}
         token = pilot.post("execution-tokens", token_body).json()
         other_scope = {"tenant_key": "discovery_other_tenant"}
-        other_token = pilot.historical_token(scope["app_id"], other_scope["tenant_key"])
+        other_token = pilot.post(
+            "execution-tokens", {**token_body, "app_id": "discovery_other_app"}
+        ).json()
         headers = {"Authorization": f"Bearer {token['token']}"}
         ctx = {
             **scope,
@@ -2299,8 +2338,6 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
             "expires_in_days": 1,
         }
         pilot.agent_token = pilot.post("execution-tokens", token_body).json()["token"]
-        historical = pilot.historical_token(config.app_id, "other_tenant")
-        other = historical["token"]
         wrong_app_token = pilot.post(
             "execution-tokens", {**token_body, "app_id": "wrong_app"}
         ).json()["token"]
@@ -2324,8 +2361,10 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
         }
         path = "/api/agent/approvals"
         assert (
-            client.post(path, json=body, headers={"Authorization": f"Bearer {other}"}).status_code
-            == 403
+            client.post(
+                path, json=body, headers={"Authorization": f"Bearer {wrong_app_token}"}
+            ).json()["error"]["code"]
+            == "source_scope_mismatch"
         )
         unauthorized_app = {**body, "feishu_context": {**context, "app_id": "wrong_app"}}
         disabled = client.post(
@@ -2351,7 +2390,10 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
             == 409
         )
         path += f"/{entry_id}"
-        assert client.get(path, headers={"Authorization": f"Bearer {other}"}).status_code == 403
+        assert (
+            client.get(path, headers={"Authorization": f"Bearer {wrong_app_token}"}).status_code
+            == 404
+        )
         assert (
             client.get(path, headers={"Authorization": f"Bearer {same_scope}"}).status_code == 404
         )

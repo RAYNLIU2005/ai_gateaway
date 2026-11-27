@@ -188,18 +188,18 @@ def lookup_agent_token(conn: Conn, authorization: list[str]) -> dict[str, Any] |
         return None
     digest = hashlib.sha256(match[1].encode("ascii")).hexdigest()
     return conn.execute(
-        "SELECT id,name,app_id,tenant_key FROM execution_tokens "
+        "SELECT id,name,app_id FROM execution_tokens "
         "WHERE token_hash=%s AND revoked_at IS NULL AND expires_at > now()",
         (digest,),
     ).fetchone()
 
 
 def require_agent_scope(
-    token: dict[str, Any] | None, tenant_key: str, *, app_id: str | None = None
+    token: dict[str, Any] | None, *, app_id: str | None = None
 ) -> dict[str, Any]:
     if token is None:
         raise ApiError(401, "invalid_execution_token", "A valid execution token is required")
-    if token["tenant_key"] != tenant_key or (app_id is not None and token["app_id"] != app_id):
+    if app_id is not None and token["app_id"] != app_id:
         raise ApiError(403, "source_scope_mismatch", "Source is outside the token scope")
     return token
 
@@ -235,7 +235,6 @@ def audit_authorized_objects_denial(sv: Services, rid: str, code: str) -> None:
 def list_authorized_objects(
     sv: Services, rid: str, authorization: list[str], payload: AuthorizedObjectsQuery
 ) -> AuthorizedObjectsResult:
-    tenant_key = sv.settings.feishu_tenant_key
     ctx = payload.feishu_context
     error: ApiError | None = None
     items: list[ApprovedObject] = []
@@ -243,7 +242,7 @@ def list_authorized_objects(
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         token = lookup_agent_token(conn, authorization)
         try:
-            require_agent_scope(token, tenant_key, app_id=ctx.app_id)
+            require_agent_scope(token, app_id=ctx.app_id)
             require_data_source(sv, payload.data_source_id)
             items = [ApprovedObject.model_validate(row) for row in effective_objects(conn, ctx)]
         except ApiError as exc:
@@ -276,7 +275,7 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
         token = lookup_agent_token(conn, authorization)
         try:
             ctx = payload.feishu_context
-            require_agent_scope(token, tenant_key, app_id=ctx.app_id)
+            require_agent_scope(token, app_id=ctx.app_id)
             trusted_context = ctx
             require_data_source(sv, payload.data_source_id)
             source = sv.settings.source_id

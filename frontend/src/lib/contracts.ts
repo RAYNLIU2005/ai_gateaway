@@ -47,7 +47,6 @@ export interface ExecutionToken extends UpdatedRecord {
   id: Identifier
   name: string
   app_id: string
-  tenant_key: string
   expires_at: string
   revoked_at: string | null
   created_at: string
