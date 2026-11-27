@@ -83,6 +83,7 @@ def write_admission(
     rid: str,
     token: dict[str, Any] | None,
     ctx: FeishuContext | None,
+    tenant_key: str,
     source: str | None,
     shape: str | None,
     grants: list[str],
@@ -103,7 +104,7 @@ def write_admission(
             token["name"] if token else None,
             token_id,
             ctx.app_id if ctx else None,
-            ctx.tenant_key if ctx else None,
+            tenant_key if ctx else None,
             ctx.chat_type if ctx else None,
             ctx.chat_id if ctx else None,
             ctx.sender_open_id if ctx else None,
@@ -137,7 +138,9 @@ def write_admission(
     )
 
 
-def resolve_grants(conn: Conn, ctx: FeishuContext, refs: frozenset[tuple[str, str]]) -> list[str]:
+def resolve_grants(
+    conn: Conn, ctx: FeishuContext, tenant_key: str, refs: frozenset[tuple[str, str]]
+) -> list[str]:
     subject_type, subject_id = ctx.subject()
     ids: list[str] = []
     for schema, name in sorted(refs):
@@ -148,7 +151,7 @@ def resolve_grants(conn: Conn, ctx: FeishuContext, refs: frozenset[tuple[str, st
             WHERE g.subject_type=%s AND g.app_id=%s AND g.tenant_key=%s AND g.subject_id=%s
               AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
             """,
-            (subject_type, ctx.app_id, ctx.tenant_key, subject_id, schema, name),
+            (subject_type, ctx.app_id, tenant_key, subject_id, schema, name),
         ).fetchone()
         if row is None:
             raise ApiError(
@@ -158,7 +161,7 @@ def resolve_grants(conn: Conn, ctx: FeishuContext, refs: frozenset[tuple[str, st
     return ids
 
 
-def effective_objects(conn: Conn, ctx: FeishuContext) -> list[dict[str, Any]]:
+def effective_objects(conn: Conn, ctx: FeishuContext, tenant_key: str) -> list[dict[str, Any]]:
     subject_type, subject_id = ctx.subject()
     return conn.execute(
         """
@@ -170,14 +173,14 @@ def effective_objects(conn: Conn, ctx: FeishuContext) -> list[dict[str, Any]]:
           AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
         ORDER BY o.schema, o.object_name
         """,
-        (subject_type, ctx.app_id, ctx.tenant_key, subject_id),
+        (subject_type, ctx.app_id, tenant_key, subject_id),
     ).fetchall()
 
 
-def metadata_scope(conn: Conn, ctx: FeishuContext) -> list[dict[str, str]]:
+def metadata_scope(conn: Conn, ctx: FeishuContext, tenant_key: str) -> list[dict[str, str]]:
     return [
         {"table_schema": row["schema"], "table_name": row["object_name"]}
-        for row in effective_objects(conn, ctx)
+        for row in effective_objects(conn, ctx, tenant_key)
     ]
 
 
@@ -193,11 +196,14 @@ def lookup_agent_token(conn: Conn, authorization: list[str]) -> dict[str, Any] |
     ).fetchone()
 
 
-def require_agent_scope(token: dict[str, Any] | None, ctx: FeishuContext) -> None:
+def require_agent_scope(
+    token: dict[str, Any] | None, tenant_key: str, *, app_id: str | None = None
+) -> dict[str, Any]:
     if token is None:
         raise ApiError(401, "invalid_execution_token", "A valid execution token is required")
-    if (ctx.app_id, ctx.tenant_key) != (token["app_id"], token["tenant_key"]):
+    if token["tenant_key"] != tenant_key or (app_id is not None and token["app_id"] != app_id):
         raise ApiError(403, "source_scope_mismatch", "Source is outside the token scope")
+    return token
 
 
 def require_data_source(sv: Services, data_source_id: str) -> None:
@@ -231,17 +237,19 @@ def audit_authorized_objects_denial(sv: Services, rid: str, code: str) -> None:
 def list_authorized_objects(
     sv: Services, rid: str, authorization: list[str], payload: AuthorizedObjectsQuery
 ) -> AuthorizedObjectsResult:
+    tenant_key = sv.settings.feishu_tenant_key
+    ctx = payload.feishu_context
     error: ApiError | None = None
     items: list[ApprovedObject] = []
     with sv.management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         token = lookup_agent_token(conn, authorization)
         try:
-            require_agent_scope(token, payload.feishu_context)
+            require_agent_scope(token, tenant_key, app_id=ctx.app_id)
             require_data_source(sv, payload.data_source_id)
             items = [
                 ApprovedObject.model_validate(row)
-                for row in effective_objects(conn, payload.feishu_context)
+                for row in effective_objects(conn, ctx, tenant_key)
             ]
         except ApiError as exc:
             error = exc
@@ -259,6 +267,7 @@ def list_authorized_objects(
 
 def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCreate) -> Admission:
     token: dict[str, Any] | None = None
+    tenant_key = sv.settings.feishu_tenant_key
     trusted_context: FeishuContext | None = None
     shape: str | None = None
     source: str | None = None
@@ -272,7 +281,7 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
         token = lookup_agent_token(conn, authorization)
         try:
             ctx = payload.feishu_context
-            require_agent_scope(token, ctx)
+            require_agent_scope(token, tenant_key, app_id=ctx.app_id)
             trusted_context = ctx
             require_data_source(sv, payload.data_source_id)
             source = sv.settings.source_id
@@ -287,13 +296,22 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
                 raise ApiError(
                     422, "unsupported_sql", "SQL is outside the supported read-only subset"
                 ) from None
-            grants = resolve_grants(conn, ctx, prepared.references)
+            grants = resolve_grants(conn, ctx, tenant_key, prepared.references)
             if metadata_views:
-                scope = metadata_scope(conn, ctx)
+                scope = metadata_scope(conn, ctx, tenant_key)
         except ApiError as exc:
             error = exc
         write_admission(
-            conn, rid, token, trusted_context, source, shape, grants, metadata_views, error
+            conn,
+            rid,
+            token,
+            trusted_context,
+            tenant_key,
+            source,
+            shape,
+            grants,
+            metadata_views,
+            error,
         )
         if source is not None:
             ciphertext = sv.settings.sql_original_cipher.encrypt((rid + payload.sql).encode())

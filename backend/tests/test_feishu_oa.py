@@ -15,7 +15,6 @@ from gateway.oa_approvals import verify_instance
 CONFIG = FeishuOASettings(
     "cli_fixture",
     "synthetic-secret",
-    "tenant_fixture",
     "B06790F9-DA58-4F2B-9ACB-8570BF0A2153",
     "reason",
     "details",

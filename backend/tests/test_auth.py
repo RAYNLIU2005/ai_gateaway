@@ -120,6 +120,8 @@ def test_ldaps_uses_verified_tls_without_starttls(settings, ldap):
 def plaintext_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key, value in {
         "SQL_ORIGINAL_KEY": Fernet.generate_key().decode(),
+        "FEISHU_TENANT_KEY": "tenant_pilot",
+        "FEISHU_OA_ENABLED": "false",
         "MANAGEMENT_DSN": "dbname=management user=manager",
         "EXECUTION_DSN": "dbname=business user=reader",
         "ADMIN_ORIGIN": "http://127.0.0.1:5173",

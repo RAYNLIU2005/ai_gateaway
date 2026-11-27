@@ -81,7 +81,7 @@ flowchart LR
 | 执行令牌 | 调用方、令牌标识、状态、到期时间 | 经授权的管理员创建、轮换或撤销智能体令牌；明文只在创建时显示，不出现在列表或日志。 |
 | 对象目录配置 | 按完整名称或字面前缀排除 Schema | 仅 `owner` 可读取和保存。规则与审计在管理库同事务保存，立即过滤目录、授权明细和直接授权候选，并触发后台重新扫描；不改变已有登记、审批或执行权限。 |
 | 对象目录 | Schema、对象名、类型、登记及发现状态、最近成功同步时间 | 从管理库读取后台定时发现快照，支持组合检索 Schema 与关键词并分页；未登记对象不会进入申请清单，快照失败保留上次成功结果。可逐对象查看个人及群的授权，并筛选未生效或已撤销记录。 |
-| 飞书主体管理 | 主体类型、飞书主体 ID、名称 | 群和个人共用一张表。四个角色可查看；仅所有者和操作员可登记及改名；四个后台角色均可查看该主体的已授权对象；所有者和操作员可单条或勾选当前页批量移除审批或直接授权；同一对象在不同应用或租户下的授权独立选择，保留历史记录。仅所有者可从对象目录批量直接授权；未登记项须确认复核。 |
+| 飞书主体管理 | 主体类型、飞书主体 ID、名称 | 群和个人共用一张表。四个角色可查看；仅所有者和操作员可登记及改名；四个后台角色均可查看该主体的已授权对象；所有者和操作员可单条或勾选当前页批量移除审批或直接授权；同一对象在当前租户的不同应用下可独立选择授权；其他租户保留历史记录。仅所有者可从对象目录批量直接授权；未登记项须确认复核。 |
 | 权限记录 | 主体、对象、权限类型、有效状态 | 查看群与个人的生效授权、来源审批和变更历史；有权限的管理员可提交授权申请或撤销权限。 |
 | 审批记录 | 申请人、审批人、授权主体、表或视图、状态、时间 | 查看拟授予对象、申请理由、飞书进度、决定及生效授权；仅历史本地单可由具备审批权限的管理员处理，不要求提交 SQL。 |
 
@@ -115,17 +115,17 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `GET /api/admin/audit-events` · `GET /api/admin/audit-events/{id}` | 分页查询审计摘要（支持按请求 ID 过滤）与事件详情。管理后台列表传 `exclude_sql_execution=true`，在统计总数和分页前排除 `sql.*` 执行事件，但保留 `sql.original_read`；不传时仍返回全部事件。 |
 | `GET /api/admin/object-catalog` · `GET /api/admin/objects` | 前者根据目录排除规则分页返回发现与登记对象的并集、同步状态及每项 `direct_grant_state`（`registered`、`review_required`、`unsupported`）；`schema` 为区分大小写的精确名称筛选，可与 `search` 组合；`search` 为最多 127 字符的 `schema.对象名` 不区分大小写字面子串搜索。后者仍只返回登记对象，供审批申请选择。四个后台角色均可读取。 |
 | `GET /api/admin/object-catalog/settings` · `PATCH /api/admin/object-catalog/settings` | 仅 `owner` 可读取或整体保存 `excluded_schemas`、`excluded_prefixes` 两组规则。PATCH 沿用管理端 CSRF 校验，发生变更时记录 `catalog.settings_updated`。 |
-| `GET /api/admin/object-catalog/grants` | 四个后台角色均可通过 `schema` + `object_name` 分页查询对象授权；可按 `subject_type` 筛选，默认只返回有效网关授权，`include_inactive=true` 同时返回未生效和撤销记录。返回 `subject_name`，群和个人名称来自同一主体目录；授权范围仍按应用与租户隔离。对象不存在于目录时返回 404。 |
+| `GET /api/admin/object-catalog/grants` | 四个后台角色均可通过 `schema` + `object_name` 分页查询对象授权；可按 `subject_type` 筛选，默认只返回有效网关授权，`include_inactive=true` 同时返回未生效和撤销记录，异租户未撤销记录标为 `other_tenant`。返回 `subject_name`，群和个人名称来自同一主体目录；授权范围仍按应用与租户隔离。对象不存在于目录时返回 404。 |
 | `GET /api/admin/permissions` · `GET /api/admin/permission-changes` · `GET /api/admin/permission-changes/{id}` | 查看对象授权、变更历史摘要及变更详情。 |
 | `GET /api/admin/feishu-subjects` · `POST /api/admin/feishu-subjects` · `PATCH /api/admin/feishu-subjects/{subject_type}/{subject_id}` | 替代原群管理接口。列表可按 `subject_type` 筛选；登记包含类型、飞书主体 ID、名称；更新只接受 `name`。重复登记返回 409。 |
-| `GET /api/admin/object-grants/scopes` | 仅所有者可读取未撤销且未过期的执行令牌所对应的应用／租户组合。去重后仅返回 `app_id` 和 `tenant_key`，不返回令牌信息。 |
-| `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 四个后台角色可分页查看该主体各应用及租户范围内未撤销、对象仍已登记的授权，含审批与直接授权；不受发现目录排除规则影响。 |
-| `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-catalog` | 仅所有者可按指定 `app_id` 和 `tenant_key` 查看目录；每项 `granted` 标记同一主体和范围的有效授权。支持 `schema`、`search` 和 `grant_status=all/granted/ungranted` 组合筛选。 |
-| `POST /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 仅所有者可为已登记主体直接授予 1–50 个不同的目录对象；要求 CSRF。请求包含 `app_id`、`tenant_key`、`objects`，未登记候选还须传布尔 `confirm_catalog_review: true`（默认 `false`），否则返回 422；排除、缺失或不支持的对象同样拒绝整批，范围失效返回 409。返回 `created` / `existing` 数量，不创建审批记录。 |
+| `GET /api/admin/object-grants/scopes` | 仅所有者可读取当前配置租户中未撤销且未过期的执行令牌所对应的应用。去重后仅返回 `app_id` 和 `tenant_key`，不返回令牌信息。 |
+| `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 四个后台角色可分页查看该主体在当前租户各应用范围内未撤销、对象仍已登记的授权，含审批与直接授权；不受发现目录排除规则影响。 |
+| `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-catalog` | 仅所有者可按指定 `app_id` 与网关配置租户查看目录；每项 `granted` 标记同一主体和范围的有效授权。支持 `schema`、`search` 和 `grant_status=all/granted/ungranted` 组合筛选。 |
+| `POST /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 仅所有者可为已登记主体直接授予 1–50 个不同的目录对象；要求 CSRF。请求包含 `app_id`、`objects`；租户取自网关配置，未登记候选还须传布尔 `confirm_catalog_review: true`（默认 `false`），否则返回 422；排除、缺失或不支持的对象同样拒绝整批，范围失效返回 409。返回 `created` / `existing` 数量，不创建审批记录。 |
 | `POST /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants/revoke` | 仅所有者和操作员可批量撤销该主体的授权；要求 CSRF。请求为 `{"grant_ids":[...]}`，包含 1–50 个不同的授权 ID（32 位小写十六进制）；格式或重复错误返回 422。任一 ID 不存在或不属于该主体则返回 404，整批不变更。成功返回 204，每项新撤销写入 `grant.revoked`；撤销与审计同事务。重复撤销不重复写审计，未选中的授权及历史保留。 |
 | `DELETE /api/admin/object-grants/{id}` | 仅所有者和操作员可按授权 ID 撤销一项群或个人对象授权；不影响其他范围，不删除历史。 |
 | `GET /api/admin/approvals` · `GET /api/admin/approvals/{id}` | 查询对象权限审批列表及详情。 |
-| `POST /api/admin/approvals` | `owner`／`operator`（需 CSRF）从主体目录选择个人，指定与 OA 一致的应用及租户，服务端用登记的 `open_id` 入队（`201`）；未登记返回 `404`，范围错配 `403`，群主体或无法使用的个人 ID `422`，未启用 OA `503`。无本地降级，也不直接授权。 |
+| `POST /api/admin/approvals` | `owner`／`operator`（需 CSRF）从主体目录选择个人，指定与 OA 一致的应用，租户取自网关配置，服务端用登记的 `open_id` 入队（`201`）；未登记返回 `404`，范围错配 `403`，群主体或无法使用的个人 ID `422`，未启用 OA `503`。无本地降级，也不直接授权。 |
 | `POST /api/admin/approvals/{id}/decisions` | 仅 `owner`／`approver` 可对他人的历史本地单作出决定；OA 申请返回 `409`，不能手工决定。 |
 | `GET /api/admin/execution-tokens` · `POST /api/admin/execution-tokens` | 查询与签发执行令牌；查询仅返回元数据，签发响应只显示一次令牌明文。 |
 | `DELETE /api/admin/execution-tokens/{id}` | 撤销令牌的执行权限，不删除审计记录；轮换用新签发加旧撤销。 |
@@ -175,15 +175,15 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `feishu_context.chat_id` | **必填** | 来源会话 ID：群聊时为群 ID，私聊时为私聊会话 ID，后者仅用于上下文绑定和审计。 |
 | `feishu_context.sender_open_id` | **必填** | 发起查询的真实用户 ID，草案统一采用发送人的 `open_id`；不使用群主、被 @ 的用户或机器人 ID 替代。 |
 | `feishu_context.app_id` | 建议必填 | 接收消息的飞书应用标识；与 `sender_open_id` 一起使用，避免混用不同应用的用户标识。 |
-| `feishu_context.tenant_key` | 建议必填 | 可信接入上下文中的租户标识，用于租户范围校验；首期建议不开放外部群和跨租户场景。 |
 | `feishu_context.message_id` | 建议必填 | 原始消息 ID，用于关联审计；同一消息可以触发多次 SQL 调用，不能只用该字段做执行去重。 |
 
 - **Agent 的责任**：Agent 直接对接飞书，验证消息来源、真实发起人及会话，拒绝不可信事件和机器人自触发。Agent 运行时把已验证的上下文绑定到当前工具调用后注入请求；模型只提供 SQL 等业务入参，不能填写或覆盖身份。执行令牌仅由 Agent 中负责该信任边界的组件持有。
+- **租户配置**：`GATEWAY_FEISHU_TENANT_KEY` 必填，不依赖 OA 开关；令牌、授权、OA 和执行均使用配置值。旧版本请求原位置多传 `tenant_key` 时静默忽略，不写入记录、不覆盖配置；其他未知 JSON 字段照常拒绝。异租户的历史令牌不可执行或读取 Agent 审批状态，历史授权不用于放行，历史 OA 单不轮询且不可在后台审批。历史读取及撤销能力保留。
 - **网关的责任**：首期 REST 只接受登记的 Agent 使用后台签发令牌直连，校验令牌、上下文完整性，以及飞书应用和租户是否与令牌绑定范围一致。飞书身份由 Agent 背书，网关不二次验飞书事件、不查群成员或用户资料，也无法独立识别受信 Agent 自身提交的不实声明。无法证明上下文来自该 Agent 的可信运行时，不开放正式执行权限；不能把「令牌有效 + 模型拼装的身份字段」当作可信来源。
 - **怎样授权**：来源校验后按会话类型选择唯一授权主体。群聊按有效群授权，用户 ID 仍必填且用于身份追溯，不查个人授权；私聊按发起用户的个人授权，不继承群权限。`data_source_id` 只用于路由。来源信息缺失、上下文格式错误或超出调用方绑定范围时，不访问业务库。
 - **怎样审计**：用网关请求 ID 关联服务调用方、已验证的会话类型、会话 ID、用户和飞书消息。未验证的身份不能写成真实操作者；拒绝事件记录能确认的调用方及原因，不记录消息正文。
 
-上述是 Agent 到网关的请求契约，不是飞书原始事件格式。用于授权的应用、租户、会话和用户范围必须可确定；字段由可信运行时传递，或在契约明确的情况下由 Agent 登记配置固定。实际字段映射与人工配置群、个人标识的方式在部门内联调验证。
+上述是 Agent 到网关的请求契约，不是飞书原始事件格式。用于授权的应用、租户、会话和用户范围必须可确定；租户由网关配置固定；应用、会话与用户标识由 Agent 核验后传递。实际字段映射与人工配置群、个人标识的方式在部门内联调验证。
 
 ### MCP 接入（可选，不阻塞 REST 首期）
 
@@ -309,6 +309,8 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 元数据验收：原 `information_schema.tables` 只读列表可用；`columns` 仅返回可见对象的限定字段。群聊和私聊互不继承；未授权、待审或已撤销对象不显示，无效令牌或审计不可用时拒绝。不开放其他系统目录或混合查询中的未授权表。
 
 直接授权验收：仅所有者可批量授予有效应用／租户范围内的目录对象，不生成审批单；搜索分页不丢失所选项，未确认、排除、缺失、不支持或审计失败时不得部分写入。只登记已复核且选中的候选，跳过已生效项，撤销后按原规则拒绝。
+
+配置租户验收：未启用 OA 时仍须配置租户；真实双库中验证旧字段即使传错也不改变配置租户，异租户历史令牌、授权与审批不可用，并确保当前租户的群／个人和应用隔离不变。
 
 审批验收：群和个人都须登记，申请和授权均关联主体表；迁移不会启用旧停用群或无登记群的授权；待审批或拒绝不产生授权；审批通过只为指定群或个人开通指定对象，不扩大到其他主体；同一申请并发作出决定至多成功一次，重复审批同一对象不创建第二条有效授权；审批审计写入失败时决定和新增授权都回滚；后续查询不需要提交审批 ID。
 

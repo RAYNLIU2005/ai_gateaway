@@ -22,6 +22,7 @@ from .common import (
     management_session,
     mutation,
     require,
+    services,
 )
 from .grant_service import grant_objects
 from .models import ApprovedObject, AuditEvent, ExecutionToken, FeishuSubject, ObjectGrant
@@ -70,8 +71,9 @@ def get_permission_change(event_id: EventID, request: Request, admin: User):
         )
 
 
-def active_scopes():
+def active_scopes(tenant_key: str):
     return select(ExecutionToken.app_id, ExecutionToken.tenant_key).where(
+        ExecutionToken.tenant_key == tenant_key,
         ExecutionToken.revoked_at.is_(None),
         ExecutionToken.expires_at > func.statement_timestamp(),
     )
@@ -83,7 +85,7 @@ def grant_scopes(request: Request, admin: User):
     with management_session(request) as session:
         return (
             session.execute(
-                active_scopes()
+                active_scopes(services(request).settings.feishu_tenant_key)
                 .distinct()
                 .order_by(ExecutionToken.app_id, ExecutionToken.tenant_key)
             )
@@ -157,6 +159,7 @@ def subject_granted_objects(
         .where(
             ObjectGrant.subject_type == subject_type,
             ObjectGrant.subject_id == subject_id,
+            ObjectGrant.tenant_key == services(request).settings.feishu_tenant_key,
             ObjectGrant.revoked_at.is_(None),
         )
         .order_by(
@@ -176,7 +179,6 @@ def subject_grant_catalog(
     request: Request,
     admin: User,
     app_id: s.Identifier,
-    tenant_key: s.Identifier,
     limit: Limit = 25,
     offset: Offset = 0,
     search: CatalogSearch = "",
@@ -192,7 +194,7 @@ def subject_grant_catalog(
         offset,
         search,
         schema_name,
-        (subject_type, subject_id, app_id, tenant_key),
+        (subject_type, subject_id, app_id, services(request).settings.feishu_tenant_key),
         grant_status,
     )
 
@@ -210,15 +212,11 @@ def create_direct_grants(
     admin: Editor,
 ) -> s.DirectGrantResult:
     require(admin, "owner")
+    tenant_key = services(request).settings.feishu_tenant_key
     with mutation(request, admin) as session:
         found(session.get(FeishuSubject, (subject_type, subject_id)))
         scope_exists = (
-            active_scopes()
-            .where(
-                ExecutionToken.app_id == payload.app_id,
-                ExecutionToken.tenant_key == payload.tenant_key,
-            )
-            .exists()
+            active_scopes(tenant_key).where(ExecutionToken.app_id == payload.app_id).exists()
         )
         if not session.scalar(select(scope_exists)):
             raise ApiError(
@@ -229,7 +227,7 @@ def create_direct_grants(
             session,
             subject_type=subject_type,
             subject_id=subject_id,
-            scope=payload,
+            scope=s.GrantScope(app_id=payload.app_id, tenant_key=tenant_key),
             refs=payload.objects,
             approval_id=None,
         )
@@ -242,7 +240,7 @@ def create_direct_grants(
                 subject_id,
                 subject_type=subject_type,
                 app_id=payload.app_id,
-                tenant_key=payload.tenant_key,
+                tenant_key=tenant_key,
                 grant_ids=ids,
             )
     return s.DirectGrantResult(created=len(ids), existing=len(payload.objects) - len(ids))

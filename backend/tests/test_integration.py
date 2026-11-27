@@ -68,6 +68,7 @@ def env() -> Environment:
 
     settings = Settings(
         management_dsn=setting("MANAGEMENT_DSN"),
+        feishu_tenant_key="tenant_pilot",
         sql_original_key=Fernet.generate_key().decode(),
         execution_dsn=setting("EXECUTION_DSN"),
         admin_origin=ORIGIN,
@@ -93,6 +94,7 @@ def env() -> Environment:
     # Do not pass unrelated local credentials or configuration into the child process.
     setup_env = {
         "GATEWAY_MANAGEMENT_DSN": settings.management_dsn,
+        "GATEWAY_FEISHU_TENANT_KEY": settings.feishu_tenant_key,
         "GATEWAY_SQL_ORIGINAL_KEY": settings.sql_original_key,
         "GATEWAY_MANAGEMENT_MIGRATION_DSN": output.migration_dsn,
         "GATEWAY_EXECUTION_DSN": settings.execution_dsn,
@@ -419,11 +421,36 @@ class Pilot:
         assert resp.status_code == 200, resp.text
         return resp.json()
 
+    def historical_token(self, app_id: str, tenant_key: str) -> dict[str, Any]:
+        token = self.post(
+            "execution-tokens",
+            {"name": "Historical fixture", "app_id": app_id, "expires_in_days": 1},
+        ).json()
+        with psycopg.connect(self.env.migration_dsn) as conn:
+            conn.execute(
+                "UPDATE gateway.execution_tokens SET tenant_key=%s WHERE id=%s",
+                (tenant_key, token["id"]),
+            )
+        return {**token, "tenant_key": tenant_key}
+
+    def historical_grant(
+        self, app_id: str, tenant_key: str, subject_id: str, object_name: str
+    ) -> str:
+        grant_id = uuid4().hex
+        with psycopg.connect(self.env.migration_dsn) as conn:
+            conn.execute(
+                "INSERT INTO gateway.object_grants "
+                "(id, subject_type, app_id, tenant_key, subject_id, schema, object_name) "
+                "VALUES (%s, 'group', %s, %s, %s, 'pilot', %s)",
+                (grant_id, app_id, tenant_key, subject_id, object_name),
+            )
+        return grant_id
+
     def execute(
         self,
         sql: str = "SELECT id FROM pilot.orders ORDER BY id",
         *,
-        context: dict[str, str] | None = None,
+        context: dict[str, Any] | None = None,
         parameters: list[Any] | None = None,
         token: str | None = None,
         expected: int = 200,
@@ -438,7 +465,6 @@ class Pilot:
                 "chat_id": "oc_pilot_group",
                 "sender_open_id": "ou_no_person_grant",
                 "app_id": "cli_pilot",
-                "tenant_key": "tenant_pilot",
                 "chat_type": "group",
                 "message_id": "om_fixture",
                 **(context or {}),
@@ -591,12 +617,19 @@ def test_department_pilot(env: Environment) -> None:
             }
             assert renamed.json()["updated_at"] > created_group["updated_at"]
         pilot.execute(token="not a credential", expected=401, code="invalid_execution_token")
-        pilot.execute(context={"tenant_key": "outside"}, expected=403, code="source_scope_mismatch")
+        historical = pilot.historical_token("cli_pilot", "outside")
+        pilot.execute(
+            context={"tenant_key": "outside"},
+            token=historical["token"],
+            expected=403,
+            code="source_scope_mismatch",
+        )
         pilot.execute(expected=403, code="object_not_granted")
         pilot.execute(TABLE_METADATA, token="invalid", expected=401, code="invalid_execution_token")
         pilot.execute(
             TABLE_METADATA,
             context={"tenant_key": "outside"},
+            token=historical["token"],
             expected=403,
             code="source_scope_mismatch",
         )
@@ -881,21 +914,22 @@ def test_department_pilot(env: Environment) -> None:
             requested_by=owner["id"],
             tenant_key="second_tenant",
         )
-        pilot.post(f"approvals/{scoped_app['id']}/decisions", decision, who="approver")
-        for scope in ({"tenant_key": "third_tenant"}, {"app_id": "other_app"}):
-            other_token = pilot.post(
-                "execution-tokens",
-                {
-                    "name": "scope test",
-                    "app_id": "cli_pilot",
-                    "tenant_key": "tenant_pilot",
-                    "expires_in_days": 1,
-                    **scope,
-                },
-            ).json()["token"]
-            pilot.execute(context=scope, token=other_token, expected=403, code="object_not_granted")
+        blocked = pilot.post(
+            f"approvals/{scoped_app['id']}/decisions", decision, who="approver", status=403
+        )
+        assert blocked.json()["error"]["code"] == "oa_scope_not_enabled"
+        pilot.historical_grant("cli_pilot", "second_tenant", "oc_pilot_group", "orders")
+        other_token = pilot.post(
+            "execution-tokens", {"name": "scope test", "app_id": "other_app", "expires_in_days": 1}
+        ).json()["token"]
+        pilot.execute(
+            context={"app_id": "other_app"},
+            token=other_token,
+            expected=403,
+            code="object_not_granted",
+        )
         subject_grants = pilot.get("feishu-subjects/group/oc_pilot_group/object-grants")["items"]
-        assert {row["tenant_key"] for row in subject_grants} == {"tenant_pilot", "second_tenant"}
+        assert {row["tenant_key"] for row in subject_grants} == {"tenant_pilot"}
         assert all(row["approval_id"] is not None for row in subject_grants)
         assert pilot.get("feishu-subjects/person/ou_declined/object-grants")["total"] == 0
         current = pilot.get(grant_route)
@@ -906,12 +940,12 @@ def test_department_pilot(env: Environment) -> None:
             ("person", "ou_direct", "Direct user"),
         }
         assert all(g["status"] == "effective" for g in current["items"])
-        assert pilot.get(f"{grant_route}&limit=1")["total"] == 3
+        assert pilot.get(f"{grant_route}&limit=1")["total"] == 2
         assert pilot.get(f"{grant_route}&subject_type=person")["total"] == 1
         groups = pilot.get(f"{grant_route}&subject_type=group&include_inactive=true")["items"]
         assert {(g["tenant_key"], g["subject_name"], g["status"]) for g in groups} == {
             ("tenant_pilot", "Pilot group renamed", "effective"),
-            ("second_tenant", "Pilot group renamed", "effective"),
+            ("second_tenant", "Pilot group renamed", "other_tenant"),
         }
         assert (
             pilot.get("object-catalog/grants?schema=pilot&object_name=order_summary")["total"] == 1
@@ -1026,7 +1060,7 @@ def test_direct_object_grants(env: Environment) -> None:
         pilot.approver_csrf = approver["csrf_token"]
         approvals = pilot.get("approvals")["total"]
         subject = "fixture_direct_grant"
-        scope = {"app_id": "direct_fixture", "tenant_key": "direct_tenant"}
+        scope = {"app_id": "direct_fixture", "tenant_key": env.settings.feishu_tenant_key}
         route = f"feishu-subjects/person/{subject}/object-grants"
         scopes = "object-grants/scopes"
         token_body = {"name": "direct fixture", "expires_in_days": 1, **scope}
@@ -1036,10 +1070,18 @@ def test_direct_object_grants(env: Environment) -> None:
             "feishu-subjects",
             {"subject_type": "person", "subject_id": subject, "name": "Direct fixture"},
         )
-        assert scope not in pilot.get(scopes)
-        pilot.post(route, payload, status=409)
-        token = pilot.post("execution-tokens", token_body).json()
-        second = pilot.post("execution-tokens", token_body).json()
+        historical = pilot.historical_token(scope["app_id"], "another_direct_tenant")
+        assert scope not in pilot.get(scopes) and historical["tenant_key"] not in str(
+            pilot.get(scopes)
+        )
+        pilot.post(route, {**payload, "tenant_key": historical["tenant_key"]}, status=409)
+        token = pilot.post(
+            "execution-tokens", {**token_body, "tenant_key": {"ignored": True}}
+        ).json()
+        assert token["tenant_key"] == env.settings.feishu_tenant_key
+        second = pilot.post(
+            "execution-tokens", {k: v for k, v in token_body.items() if k != "tenant_key"}
+        ).json()
         assert pilot.get(scopes).count(scope) == 1
         with pilot.as_role("approver") as headers:
             assert client.get(f"/api/admin/{scopes}", headers=headers).status_code == 403
@@ -1074,11 +1116,23 @@ def test_direct_object_grants(env: Environment) -> None:
                 conn.execute(
                     "ALTER TABLE gateway.audit_events DROP CONSTRAINT direct_test_audit_block"
                 )
-        assert pilot.post(route, payload).json() == {"created": 2, "existing": 0}
+        assert pilot.post(route, {**payload, "tenant_key": "another_direct_tenant"}).json() == {
+            "created": 2,
+            "existing": 0,
+        }
         assert pilot.post(route, payload).json() == {"created": 0, "existing": 2}
         picker = f"feishu-subjects/person/{subject}/object-catalog"
-        filters = "app_id=direct_fixture&tenant_key=direct_tenant"
+        filters = "app_id=direct_fixture"
         assert pilot.get(route)["total"] == 2
+        assert all(
+            row["tenant_key"] == env.settings.feishu_tenant_key for row in pilot.get(route)["items"]
+        )
+        assert (
+            pilot.get(f"{picker}?{filters}&tenant_key=ignored%20tenant&grant_status=granted")[
+                "total"
+            ]
+            == 2
+        )
         assert pilot.get(f"{picker}?{filters}&grant_status=granted&limit=1")["total"] == 2
         assert pilot.get(f"{picker}?{filters}&search=order_summary")["items"][0]["granted"] is True
         assert (
@@ -1122,18 +1176,22 @@ def test_direct_object_grants(env: Environment) -> None:
             expected=403,
             code="object_not_granted",
         )
-        for scope_delta in (
-            {"tenant_key": "another_direct_tenant"},
-            {"app_id": "another_direct_app"},
-        ):
-            other_token = pilot.post("execution-tokens", {**token_body, **scope_delta}).json()
-            pilot.execute(
-                context={**context, **scope_delta},
-                token=other_token["token"],
-                expected=403,
-                code="object_not_granted",
-            )
-            pilot.delete(f"execution-tokens/{other_token['id']}")
+        pilot.execute(context={**context, "tenant_key": {"ignored": True}}, token=token["token"])
+        pilot.execute(
+            context={**context, "tenant_key": historical["tenant_key"]},
+            token=historical["token"],
+            expected=403,
+            code="source_scope_mismatch",
+        )
+        other_scope = {"app_id": "another_direct_app"}
+        other_token = pilot.post("execution-tokens", {**token_body, **other_scope}).json()
+        pilot.execute(
+            context={**context, **other_scope},
+            token=other_token["token"],
+            expected=403,
+            code="object_not_granted",
+        )
+        pilot.delete(f"execution-tokens/{other_token['id']}")
         orders = next(g for g in active if g["object_name"] == "orders")
         pilot.delete(f"object-grants/{orders['id']}")
         assert pilot.get(route)["total"] == 1
@@ -1236,8 +1294,8 @@ def test_batch_revoke_subject_grants(env: Environment) -> None:
         group_route = f"feishu-subjects/group/{subject}/object-grants"
         person_route = f"feishu-subjects/person/{subject}/object-grants"
         revoke_route = f"{group_route}/revoke"
-        scope = {"app_id": "batch_fixture", "tenant_key": "batch_tenant"}
-        other_scope = {**scope, "tenant_key": "batch_other_tenant"}
+        scope = {"app_id": "batch_fixture"}
+        other_scope = {"app_id": "batch_other_app"}
         token_body = {"name": "Batch fixture", "expires_in_days": 1}
         token = pilot.post("execution-tokens", {**token_body, **scope}).json()
         other_token = pilot.post("execution-tokens", {**token_body, **other_scope}).json()
@@ -1251,7 +1309,7 @@ def test_batch_revoke_subject_grants(env: Environment) -> None:
         pilot.post(group_route, {**other_scope, "objects": refs[:1]})
         pilot.post(person_route, {**scope, "objects": refs[:1]})
         rows = pilot.get(group_route)["items"]
-        selected = {row["id"] for row in rows if row["tenant_key"] == scope["tenant_key"]}
+        selected = {row["id"] for row in rows if row["app_id"] == scope["app_id"]}
         retained = next(row["id"] for row in rows if row["id"] not in selected)
         foreign = pilot.get(person_route)["items"][0]["id"]
         body = {"grant_ids": sorted(selected)}
@@ -1310,11 +1368,11 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
         owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
         pilot.owner_csrf = owner["csrf_token"]
         subject_id = "fixture_discovery_subject"
-        scope = {"app_id": "discovery_fixture", "tenant_key": "discovery_tenant"}
+        scope = {"app_id": "discovery_fixture"}
         token_body = {"name": "Discovery fixture", "expires_in_days": 1, **scope}
         token = pilot.post("execution-tokens", token_body).json()
         other_scope = {"tenant_key": "discovery_other_tenant"}
-        other_token = pilot.post("execution-tokens", {**token_body, **other_scope}).json()
+        other_token = pilot.historical_token(scope["app_id"], other_scope["tenant_key"])
         headers = {"Authorization": f"Bearer {token['token']}"}
         ctx = {
             **scope,
@@ -1339,6 +1397,16 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
             "group", subject_id, ["order_summary"], requested_by=owner["id"], **scope
         )
         assert pending["status"] == "pending"
+        historic_grant = pilot.historical_grant(
+            scope["app_id"], other_scope["tenant_key"], subject_id, "order_summary"
+        )
+        pilot.execute(
+            "SELECT 1 FROM pilot.order_summary",
+            context={**ctx, **other_scope},
+            token=token["token"],
+            expected=403,
+            code="object_not_granted",
+        )
 
         def business_connection_forbidden() -> None:
             pytest.fail("Object discovery must not check out a business database connection")
@@ -1365,17 +1433,17 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
             json={**body, "feishu_context": {**ctx, **other_scope}},
             headers={"Authorization": f"Bearer {other_token['token']}"},
         )
-        assert ungranted.status_code == 200 and ungranted.json()["items"] == []
+        assert ungranted.status_code == 403
+        assert ungranted.json()["error"]["code"] == "source_scope_mismatch"
+        ignored = client.post(
+            path, json={**body, "feishu_context": {**ctx, **other_scope}}, headers=headers
+        )
+        assert ignored.status_code == 200 and ignored.json()["items"] == group.json()["items"]
+        pilot.delete(f"object-grants/{historic_grant}")
 
         for payload, auth, status, code in (
             (body, {}, 401, "invalid_execution_token"),
             ({**body, "data_source_id": "other"}, headers, 403, "data_source_not_allowed"),
-            (
-                {**body, "feishu_context": {**ctx, **other_scope}},
-                headers,
-                403,
-                "source_scope_mismatch",
-            ),
             (
                 {**body, "feishu_context": {**ctx, "app_id": "other_app"}},
                 headers,
@@ -1903,7 +1971,6 @@ def test_admin_approval_uses_registered_person_for_oa(
     config = FeishuOASettings(
         "cli_admin_oa_fixture",
         "synthetic-secret",
-        "tenant_admin_oa_fixture",
         "239BD14D-5C03-4EF3-9C90-B55F325614CB",
         "reason",
         "details",
@@ -1943,7 +2010,7 @@ def test_admin_approval_uses_registered_person_for_oa(
         pilot = Pilot(client, env)
         owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
         pilot.owner_csrf = owner["csrf_token"]
-        scope = {"app_id": config.app_id, "tenant_key": config.tenant_key}
+        scope = {"app_id": config.app_id}
         pilot.post(
             "feishu-subjects", {"subject_type": "person", "subject_id": person, "name": "OA person"}
         )
@@ -1956,12 +2023,13 @@ def test_admin_approval_uses_registered_person_for_oa(
             "objects": [{"schema": "pilot", "object_name": "orders"}],
             "reason": "OA admin fixture",
         }
-        created = pilot.post("approvals", payload)
+        created = pilot.post("approvals", {**payload, "tenant_key": {"ignored": True}})
         row = created.json()
         entry_id = row["id"]
         queued_at = row["updated_at"]
         assert queued_at is not None
         assert row["requested_by"] == owner["id"]
+        assert row["tenant_key"] == env.settings.feishu_tenant_key
         assert row["oa_status"] == "queued" and row["oa_applicant_open_id"] == person
         assert row["status"] == "pending" and row["oa_instance_code"] is None
         audits = pilot.get(f"audit-events?request_id={created.headers['x-request-id']}")["items"]
@@ -1986,7 +2054,7 @@ def test_admin_approval_uses_registered_person_for_oa(
         for body, status, code in (
             ({**payload, "subject_id": "ou_00000000000000000000000000000009"}, 404, "not_found"),
             ({**payload, "subject_id": invalid["subject_id"]}, 422, "invalid_oa_applicant"),
-            ({**payload, "tenant_key": "wrong_tenant"}, 403, "oa_scope_not_enabled"),
+            ({**payload, "app_id": "wrong_app"}, 403, "oa_scope_not_enabled"),
             ({**payload, **group}, 422, "oa_group_requires_agent"),
             ({**payload, "oa_applicant_open_id": "override"}, 422, "invalid_request"),
             (
@@ -2059,7 +2127,6 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
     config = FeishuOASettings(
         "cli_oa_fixture",
         "synthetic-secret",
-        "tenant_oa_fixture",
         "5E33F525-CA1D-4B10-B658-98C827647701",
         "reason",
         "details",
@@ -2114,16 +2181,17 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
         token_body = {
             "name": "OA fixture",
             "app_id": config.app_id,
-            "tenant_key": config.tenant_key,
             "expires_in_days": 1,
         }
         pilot.agent_token = pilot.post("execution-tokens", token_body).json()["token"]
-        other = pilot.post("execution-tokens", {**token_body, "tenant_key": "other_tenant"}).json()[
-            "token"
-        ]
+        historical = pilot.historical_token(config.app_id, "other_tenant")
+        other = historical["token"]
+        wrong_app_token = pilot.post(
+            "execution-tokens", {**token_body, "app_id": "wrong_app"}
+        ).json()["token"]
         same_scope = pilot.post("execution-tokens", token_body).json()["token"]
         headers = {"Authorization": f"Bearer {pilot.agent_token}"}
-        scope = {"app_id": config.app_id, "tenant_key": config.tenant_key}
+        scope = {"app_id": config.app_id}
         group = {"subject_type": "group", "subject_id": "oc_oa_fixture", "name": "OA fixture"}
         pilot.post("feishu-subjects", group)
         context = {
@@ -2144,9 +2212,9 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
             client.post(path, json=body, headers={"Authorization": f"Bearer {other}"}).status_code
             == 403
         )
-        unauthorized_app = {**body, "feishu_context": {**context, "tenant_key": "other_tenant"}}
+        unauthorized_app = {**body, "feishu_context": {**context, "app_id": "wrong_app"}}
         disabled = client.post(
-            path, json=unauthorized_app, headers={"Authorization": f"Bearer {other}"}
+            path, json=unauthorized_app, headers={"Authorization": f"Bearer {wrong_app_token}"}
         )
         assert (
             disabled.status_code == 403
@@ -2161,14 +2229,17 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
         initial = response.json()
         entry_id = initial["id"]
         assert initial["oa_status"] == "queued" and initial["status"] == "pending"
-        assert client.post(path, json=body, headers=headers).json() == initial
+        legacy = {**body, "feishu_context": {**context, "tenant_key": "other_tenant"}}
+        assert client.post(path, json=legacy, headers=headers).json() == initial
         assert (
             client.post(path, json={**body, "reason": "Different"}, headers=headers).status_code
             == 409
         )
         path += f"/{entry_id}"
-        for token in (other, same_scope):
-            assert client.get(path, headers={"Authorization": f"Bearer {token}"}).status_code == 404
+        assert client.get(path, headers={"Authorization": f"Bearer {other}"}).status_code == 403
+        assert (
+            client.get(path, headers={"Authorization": f"Bearer {same_scope}"}).status_code == 404
+        )
         admin = pilot.get(f"approvals/{entry_id}")
         assert (
             admin["requested_by"] is None
@@ -2199,6 +2270,18 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
             assert response.status_code == 200, response.text
             return response.json()
 
+        with psycopg.connect(env.migration_dsn) as conn:
+            conn.execute(
+                "UPDATE gateway.approvals SET tenant_key='other_tenant' WHERE id=%s", (entry_id,)
+            )
+        assert not oa_approvals.advance(app.state.services, fake)
+        assert client.get(path, headers=headers).status_code == 404
+        assert pilot.get(f"approvals/{entry_id}")["status"] == "pending"
+        with psycopg.connect(env.migration_dsn) as conn:
+            conn.execute(
+                "UPDATE gateway.approvals SET tenant_key=%s WHERE id=%s",
+                (env.settings.feishu_tenant_key, entry_id),
+            )
         assert oa_approvals.advance(app.state.services, fake)
         assert status()["oa_error"] == "oa_unreachable"
         assert not oa_approvals.advance(app.state.services, fake)

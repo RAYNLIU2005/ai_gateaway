@@ -3,7 +3,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Generic, Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 Role = Literal["owner", "operator", "approver", "auditor"]
 SubjectType = Literal["group", "person"]
@@ -27,6 +34,16 @@ class Input(BaseModel):
     model_config = ConfigDict(
         strict=True, extra="forbid", allow_inf_nan=False, str_max_length=32768
     )
+
+
+class LegacyTenantInput(Input):
+    # Older clients can still send the key, but it never enters the validated model.
+    @model_validator(mode="before")
+    @classmethod
+    def discard_legacy_tenant(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "tenant_key" in value:
+            return {key: item for key, item in value.items() if key != "tenant_key"}
+        return value
 
 
 class Output(BaseModel):
@@ -66,10 +83,9 @@ class Administrator(UpdatedRecord):
     last_login_at: datetime | None
 
 
-class TokenCreate(Input):
+class TokenCreate(LegacyTenantInput):
     name: Name
     app_id: Identifier
-    tenant_key: Identifier
     expires_in_days: Annotated[int, Field(ge=1, le=90)]
 
 
@@ -171,7 +187,8 @@ class GrantScope(Input):
     tenant_key: Identifier
 
 
-class DirectGrantCreate(GrantScope):
+class DirectGrantCreate(LegacyTenantInput):
+    app_id: Identifier
     objects: Annotated[list[ObjectRef], Field(min_length=1, max_length=50)]
     confirm_catalog_review: Annotated[bool, Field(strict=True)] = False
 
@@ -185,10 +202,9 @@ class BatchGrantRevoke(Input):
     grant_ids: Annotated[list[RecordId], Field(min_length=1, max_length=50)]
 
 
-class ApprovalCreate(Input):
+class ApprovalCreate(LegacyTenantInput):
     subject_type: SubjectType
     app_id: Identifier
-    tenant_key: Identifier
     subject_id: Identifier
     objects: Annotated[list[ObjectRef], Field(min_length=1, max_length=50)]
     reason: Reason
@@ -244,7 +260,7 @@ class GrantedSubjectObject(Grant):
 
 class CatalogGrant(Grant):
     subject_name: str
-    status: Literal["effective", "revoked", "object_unregistered"]
+    status: Literal["effective", "revoked", "object_unregistered", "other_tenant"]
 
 
 class SqlSummary(UpdatedRecord):
@@ -290,12 +306,11 @@ class AuditEvent(AuditSummary):
     details: dict[str, Any]
 
 
-class FeishuContext(Input):
+class FeishuContext(LegacyTenantInput):
     chat_type: ChatType
     chat_id: Identifier
     sender_open_id: Identifier
     app_id: Identifier
-    tenant_key: Identifier
     message_id: Identifier
 
     def subject(self) -> tuple[SubjectType, str]:

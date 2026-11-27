@@ -37,6 +37,7 @@ TERMINAL = {
 AGENT_SECURITY = [Depends(agent_bearer)]
 READ_ERRORS: dict[int | str, dict[str, Any]] = {
     401: {"model": s.ErrorResponse, "description": "Execution token is missing or invalid"},
+    403: {"model": s.ErrorResponse, "description": "Source scope is not allowed"},
     404: {"model": s.ErrorResponse, "description": "Scoped record was not found"},
     422: {"model": s.ErrorResponse, "description": "Invalid request"},
     503: {"model": s.ErrorResponse, "description": "Management storage unavailable or OA disabled"},
@@ -59,12 +60,11 @@ def audit(
     )
 
 
-def agent_token(request: Request) -> dict[str, Any]:
-    with services(request).management.connection() as conn:
+def agent_token(request: Request, *, app_id: str | None = None) -> dict[str, Any]:
+    sv = services(request)
+    with sv.management.connection() as conn:
         token = lookup_agent_token(conn, request.headers.getlist("authorization"))
-    if token is None:
-        raise ApiError(401, "invalid_execution_token", "A valid execution token is required")
-    return token
+    return require_agent_scope(token, sv.settings.feishu_tenant_key, app_id=app_id)
 
 
 @router.post(
@@ -84,11 +84,11 @@ def agent_token(request: Request) -> dict[str, Any]:
 )
 def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval:
     sv = services(request)
-    token = agent_token(request)
     ctx = payload.feishu_context
-    require_agent_scope(token, ctx)
+    token = agent_token(request, app_id=ctx.app_id)
+    tenant_key = sv.settings.feishu_tenant_key
     require_data_source(sv, payload.data_source_id)
-    config = require_oa_scope(sv.settings.feishu_oa, ctx.app_id, ctx.tenant_key)
+    config = require_oa_scope(sv.settings.feishu_oa, ctx.app_id)
     kind, subject_id = ctx.subject()
     objects = oa_object_snapshot(payload.objects)
     with management_session(request) as session, session.begin():
@@ -96,7 +96,7 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval:
         existing = session.scalar(
             select(Approval).where(
                 Approval.app_id == ctx.app_id,
-                Approval.tenant_key == ctx.tenant_key,
+                Approval.tenant_key == tenant_key,
                 Approval.oa_message_id == ctx.message_id,
             )
         )
@@ -117,6 +117,7 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval:
         row = queue_oa(
             session,
             config,
+            tenant_key=tenant_key,
             subject=subject,
             refs=payload.objects,
             reason=payload.reason,
@@ -145,7 +146,7 @@ def get_status(entry_id: ID, request: Request) -> Approval:
                     Approval.id == entry_id,
                     Approval.oa_token_id == token["id"],
                     Approval.app_id == token["app_id"],
-                    Approval.tenant_key == token["tenant_key"],
+                    Approval.tenant_key == services(request).settings.feishu_tenant_key,
                 )
             )
         )
@@ -157,7 +158,7 @@ def claim(sv: Services, config: FeishuOASettings) -> Approval | None:
             select(Approval)
             .where(
                 Approval.app_id == config.app_id,
-                Approval.tenant_key == config.tenant_key,
+                Approval.tenant_key == sv.settings.feishu_tenant_key,
                 Approval.oa_next_attempt_at <= func.now(),
             )
             .order_by(Approval.oa_next_attempt_at, Approval.id)
@@ -266,7 +267,12 @@ def store_outcome(
         if status in TERMINAL:
             session.execute(SUBJECT_LOCK)
         row = session.get(Approval, job.id, with_for_update=True)
-        if row is None or row.oa_attempt != job.oa_attempt or row.status != "pending":
+        if (
+            row is None
+            or row.tenant_key != sv.settings.feishu_tenant_key
+            or row.oa_attempt != job.oa_attempt
+            or row.status != "pending"
+        ):
             return
         now: datetime = session.execute(select(func.now())).scalar_one()
         row.oa_next_attempt_at = now + timedelta(seconds=poll_seconds)

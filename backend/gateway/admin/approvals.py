@@ -69,9 +69,8 @@ def get_approval(entry_id: ID, request: Request, admin: User):
 )
 def request_approval(payload: s.ApprovalCreate, request: Request, admin: Editor):
     require(admin, "owner", "operator")
-    config = approval_service.require_oa_scope(
-        services(request).settings.feishu_oa, payload.app_id, payload.tenant_key
-    )
+    settings = services(request).settings
+    config = approval_service.require_oa_scope(settings.feishu_oa, payload.app_id)
     if payload.subject_type != "person":
         raise ApiError(422, "oa_group_requires_agent", "Group OA must be requested by an Agent")
     with mutation(request, admin) as session:
@@ -79,6 +78,7 @@ def request_approval(payload: s.ApprovalCreate, request: Request, admin: Editor)
         row = approval_service.queue_oa(
             session,
             config,
+            tenant_key=settings.feishu_tenant_key,
             subject=subject,
             refs=payload.objects,
             reason=payload.reason,
@@ -93,7 +93,9 @@ def request_approval(payload: s.ApprovalCreate, request: Request, admin: Editor)
 def decide_approval(entry_id: ID, payload: s.DecisionCreate, request: Request, admin: Editor):
     require(admin, "owner", "approver")
     with mutation(request, admin) as session:
-        row, grant_ids = approval_service.decide(session, entry_id, payload, admin.id)
+        row, grant_ids = approval_service.decide(
+            session, entry_id, payload, admin.id, services(request).settings.feishu_tenant_key
+        )
         event(
             session, request, admin, f"approval.{payload.decision}", entry_id, grant_ids=grant_ids
         )

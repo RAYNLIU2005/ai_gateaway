@@ -9,7 +9,19 @@ from fastapi import APIRouter, Request, Response
 from sqlalchemy import func, select, update
 
 from .. import schemas as s
-from .common import ID, Editor, Limit, Offset, User, event, found, list_page, mutation, require
+from .common import (
+    ID,
+    Editor,
+    Limit,
+    Offset,
+    User,
+    event,
+    found,
+    list_page,
+    mutation,
+    require,
+    services,
+)
 from .models import ExecutionToken
 
 router = APIRouter()
@@ -39,7 +51,7 @@ def issue_token(payload: s.TokenCreate, request: Request, admin: Editor):
         token_hash=hashlib.sha256(secret.encode()).hexdigest(),
         name=payload.name,
         app_id=payload.app_id,
-        tenant_key=payload.tenant_key,
+        tenant_key=services(request).settings.feishu_tenant_key,
         created_by=admin.id,
         expires_at=datetime.now(UTC) + timedelta(days=payload.expires_in_days),
     )

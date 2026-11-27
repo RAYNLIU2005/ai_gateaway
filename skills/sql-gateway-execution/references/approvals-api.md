@@ -22,7 +22,6 @@
     "chat_id": "oc_example_group",
     "sender_open_id": "ou_00000000000000000000000000000001",
     "app_id": "cli_example_agent",
-    "tenant_key": "example_tenant",
     "message_id": "om_example_message"
   },
   "objects": [{"schema": "demo", "object_name": "orders"}],
@@ -30,7 +29,7 @@
 }
 ```
 
-上下文六个字段必填。应用和租户必须同时匹配执行令牌和网关 OA 配置；`sender_open_id` 是当前应用下已核验的实际消息发送者。群聊 `group` 的授权主体是 `chat_id`，私聊 `p2p` 的授权主体是 `sender_open_id`，不是私聊 `chat_id`。不传独立的发起人、主体、模板、审批人、状态或 SQL。
+上下文五个字段必填。应用与网关配置的租户必须匹配执行令牌及 OA 范围；不传 `tenant_key`，Agent 仍须核验事件租户。`sender_open_id` 是当前应用下已核验的实际消息发送者。群聊 `group` 的授权主体是 `chat_id`，私聊 `p2p` 的授权主体是 `sender_open_id`，不是私聊 `chat_id`。不传独立的发起人、主体、模板、审批人、状态或 SQL。
 
 提交结果不明确时，使用同一有效令牌、同一原始 `message_id`、相同上下文、对象和理由重试，网关返回原记录；同一应用、租户和消息绑定了不同令牌或不同内容时返回 `409 oa_message_conflict`。不要更换身份或伪造新消息 ID 来避开冲突。
 

@@ -15,12 +15,10 @@ from .models import Approval, FeishuSubject
 OPEN_ID = re.compile(r"ou_[0-9a-fA-F]{32}\Z")
 
 
-def require_oa_scope(
-    config: FeishuOASettings | None, app_id: str, tenant_key: str
-) -> FeishuOASettings:
+def require_oa_scope(config: FeishuOASettings | None, app_id: str) -> FeishuOASettings:
     if config is None:
         raise ApiError(503, "oa_disabled", "Feishu OA is not configured")
-    if (app_id, tenant_key) != (config.app_id, config.tenant_key):
+    if app_id != config.app_id:
         raise ApiError(403, "oa_scope_not_enabled", "Source is outside the Feishu OA scope")
     return config
 
@@ -63,6 +61,7 @@ def queue_oa(
     session: Session,
     config: FeishuOASettings,
     *,
+    tenant_key: str,
     subject: FeishuSubject,
     refs: list[s.ObjectRef],
     reason: str,
@@ -81,7 +80,7 @@ def queue_oa(
         subject_type=subject.subject_type,
         subject_id=subject.subject_id,
         app_id=config.app_id,
-        tenant_key=config.tenant_key,
+        tenant_key=tenant_key,
         objects=objects,
         reason=reason,
         requested_by=requested_by,
@@ -110,9 +109,11 @@ def activate_grants(session: Session, approval: Approval) -> list[str]:
 
 
 def decide(
-    session: Session, entry_id: str, payload: s.DecisionCreate, actor_id: str
+    session: Session, entry_id: str, payload: s.DecisionCreate, actor_id: str, tenant_key: str
 ) -> tuple[Approval, list[str]]:
     original = found(session.get(Approval, entry_id, with_for_update=True))
+    if original.tenant_key != tenant_key:
+        raise ApiError(403, "oa_scope_not_enabled", "Application is outside the configured tenant")
     if original.oa_status is not None:
         raise ApiError(
             409,

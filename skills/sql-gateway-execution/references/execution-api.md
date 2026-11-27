@@ -27,13 +27,12 @@
     "chat_id": "oc_example_group",
     "sender_open_id": "ou_example_user",
     "app_id": "cli_example_agent",
-    "tenant_key": "example_tenant",
     "message_id": "om_example_message"
   }
 }
 ```
 
-`parameters` 可省略，默认空数组；按占位符编号依次提供 JSON 标量。`feishu_context` 的六个字段全部必填，`chat_type` 只接受 `group` 或 `p2p`；应用和租户必须与执行令牌登记范围匹配。`sender_open_id` 必须是实际发送者，不用群主、被 @ 的人或机器人替换。
+`parameters` 可省略，默认空数组；按占位符编号依次提供 JSON 标量。`feishu_context` 的五个字段全部必填，`chat_type` 只接受 `group` 或 `p2p`；应用和网关配置的租户必须与执行令牌登记范围匹配。不传 `tenant_key`，Agent 仍须核验事件租户。`sender_open_id` 必须是实际发送者，不用群主、被 @ 的人或机器人替换。
 
 ## 发现可见对象
 

@@ -27,6 +27,7 @@ WITH grants AS (
     SELECT g.id, g.subject_type, g.subject_id, g.app_id, g.tenant_key, g.schema, g.object_name,
            g.approval_id, g.created_at, g.revoked_at, g.updated_at, c.name AS subject_name,
            CASE WHEN g.revoked_at IS NOT NULL THEN 'revoked'
+                WHEN g.tenant_key <> %s THEN 'other_tenant'
                 WHEN NOT %s THEN 'object_unregistered'
                 ELSE 'effective' END AS status
     FROM object_grants AS g
@@ -131,7 +132,14 @@ def object_grants(
                 (schema_name, object_name),
             ).fetchone()
         )
-        params = (obj["registered"], schema_name, object_name, subject_type, include_inactive)
+        params = (
+            services(request).settings.feishu_tenant_key,
+            obj["registered"],
+            schema_name,
+            object_name,
+            subject_type,
+            include_inactive,
+        )
         count = found(
             conn.execute(
                 GRANTS_QUERY + sql.SQL("SELECT count(*) AS total FROM filtered"), params

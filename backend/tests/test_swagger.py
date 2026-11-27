@@ -12,6 +12,8 @@ from gateway.main import create_app
 def gateway_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key, value in {
         "SQL_ORIGINAL_KEY": Fernet.generate_key().decode(),
+        "FEISHU_TENANT_KEY": "tenant_pilot",
+        "FEISHU_OA_ENABLED": "false",
         "MANAGEMENT_DSN": "dbname=management user=management_app",
         "EXECUTION_DSN": "dbname=business user=business_reader",
         "ADMIN_ORIGIN": "https://admin.example.invalid",
@@ -103,3 +105,26 @@ def test_invalid_swagger_switch_is_rejected(
     monkeypatch.setenv("GATEWAY_SWAGGER_UI_ENABLED", "yes")
     with pytest.raises(ValueError, match="GATEWAY_SWAGGER_UI_ENABLED must be true or false"):
         Settings.from_env()
+
+
+@pytest.mark.parametrize("value", [None, "", "invalid tenant"])
+def test_gateway_requires_configured_tenant_without_oa(
+    gateway_env: None, monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    assert Settings.from_env().feishu_tenant_key == "tenant_pilot"
+    if value is None:
+        monkeypatch.delenv("GATEWAY_FEISHU_TENANT_KEY")
+    else:
+        monkeypatch.setenv("GATEWAY_FEISHU_TENANT_KEY", value)
+    with pytest.raises(ValueError, match="GATEWAY_FEISHU_TENANT_KEY"):
+        Settings.from_env()
+
+
+def test_openapi_does_not_offer_tenant_as_an_input(gateway_env: None) -> None:
+    api = make_client().get("/openapi.json").json()
+    for name in ("TokenCreate", "ApprovalCreate", "DirectGrantCreate", "FeishuContext"):
+        assert "tenant_key" not in api["components"]["schemas"][name]["properties"]
+    params = api["paths"]["/api/admin/feishu-subjects/{subject_type}/{subject_id}/object-catalog"][
+        "get"
+    ]["parameters"]
+    assert "tenant_key" not in {param["name"] for param in params}

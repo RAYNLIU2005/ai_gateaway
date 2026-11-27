@@ -14,7 +14,6 @@ from psycopg.conninfo import conninfo_to_dict
 class FeishuOASettings:
     app_id: str
     app_secret: str = field(repr=False)
-    tenant_key: str
     approval_code: str
     reason_widget_id: str
     details_widget_id: str
@@ -26,7 +25,6 @@ class FeishuOASettings:
         if not (
             re.fullmatch(r"cli_[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*", self.app_id)
             and self.app_secret
-            and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", self.tenant_key)
             and re.fullmatch(
                 r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", self.approval_code
             )
@@ -47,6 +45,7 @@ class Settings:
     ldap_bind_dn: str
     ldap_bind_password: str = field(repr=False)
     sql_original_key: str = field(repr=False)
+    feishu_tenant_key: str
     sql_original_cipher: Fernet = field(init=False, repr=False, compare=False)
     ldap_ca_file: str | None = None
     ldap_allow_plaintext: bool = False
@@ -68,6 +67,8 @@ class Settings:
     feishu_oa: FeishuOASettings | None = None
 
     def __post_init__(self) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", self.feishu_tenant_key):
+            raise ValueError("Invalid GATEWAY_FEISHU_TENANT_KEY")
         try:
             object.__setattr__(self, "sql_original_cipher", Fernet(self.sql_original_key))
         except (ValueError, TypeError):
@@ -157,7 +158,6 @@ class Settings:
             oa = FeishuOASettings(
                 app_id=require("GATEWAY_FEISHU_APP_ID"),
                 app_secret=require("GATEWAY_FEISHU_APP_SECRET"),
-                tenant_key=require("GATEWAY_FEISHU_TENANT_KEY"),
                 approval_code=require("GATEWAY_FEISHU_APPROVAL_CODE"),
                 reason_widget_id=require("GATEWAY_FEISHU_APPROVAL_REASON_WIDGET_ID"),
                 details_widget_id=require("GATEWAY_FEISHU_APPROVAL_DETAILS_WIDGET_ID"),
@@ -166,6 +166,7 @@ class Settings:
             )
         return cls(
             feishu_oa=oa,
+            feishu_tenant_key=require("GATEWAY_FEISHU_TENANT_KEY"),
             management_dsn=require("GATEWAY_MANAGEMENT_DSN"),
             execution_dsn=require("GATEWAY_EXECUTION_DSN"),
             admin_origin=require("GATEWAY_ADMIN_ORIGIN"),
