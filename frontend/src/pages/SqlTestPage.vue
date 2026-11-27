@@ -1,17 +1,35 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import DetailState from '@/components/DetailState.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
-  buildSqlExecutionExample,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { show } from '@/lib/display'
+import { session } from '@/lib/session'
+import {
+  executeSqlTest,
+  executionTokenError,
+  SqlExecutionError,
+  type SqlExecutionResult,
+} from '@/lib/sql-execution'
+import {
   readSqlExecutionContext,
+  sqlExecutionIdentifiers,
+  validateSqlExecutionDraft,
   validateSqlTestInput,
-  type SqlTestInput,
+  type SqlExecutionDraftFields,
 } from '@/lib/sql-test'
 import { useRecordDetail } from '@/lib/use-record-detail'
 import { requestIdPattern, type FieldErrors } from '@/lib/validation'
@@ -19,17 +37,25 @@ import { requestIdPattern, type FieldErrors } from '@/lib/validation'
 const sql = ref('')
 const parameters = ref('')
 const errors = ref<FieldErrors>({})
-const exampleSql = 'SELECT id FROM example.orders WHERE id >= $1 LIMIT 10'
-const draft = ref<SqlTestInput | null>(null)
-const draftText = computed(() => (draft.value ? JSON.stringify(draft.value, null, 2) : ''))
-const executionExample = computed(() =>
-  JSON.stringify(
-    buildSqlExecutionExample(draft.value ?? { sql: exampleSql, parameters: [1] }),
-    null,
-    2,
-  ),
-)
+const context = reactive<SqlExecutionDraftFields>({
+  data_source_id: '',
+  chat_type: '',
+  chat_id: '',
+  sender_open_id: '',
+  app_id: '',
+  tenant_key: '',
+  message_id: '',
+})
+type DraftMode = 'full' | 'sql'
+const draft = ref<{ mode: DraftMode; json: string } | null>(null)
 const copyMessage = ref('')
+const token = ref('')
+const tokenError = ref('')
+const running = ref(false)
+const result = shallowRef<SqlExecutionResult | null>(null)
+const executionFault = shallowRef<SqlExecutionError | null>(null)
+let controller: AbortController | null = null
+
 const requestId = ref('')
 const requestError = ref('')
 const record = useRecordDetail('sql-requests')
@@ -38,7 +64,9 @@ const auditedContext = computed(() =>
   item.value ? JSON.stringify(readSqlExecutionContext(item.value), null, 2) : '',
 )
 
-watch([sql, parameters], () => {
+watch([sql, parameters, context], () => {
+  result.value = null
+  executionFault.value = null
   draft.value = null
   copyMessage.value = ''
   errors.value = {}
@@ -48,21 +76,86 @@ watch(requestId, () => {
   record.close()
 })
 
-function prepare() {
-  const verified = validateSqlTestInput(sql.value, parameters.value)
+function clearToken() {
+  token.value = ''
+  const input = document.getElementById('sql-execution-token')
+  if (input instanceof HTMLInputElement) input.value = ''
+}
+
+function clearExecution() {
+  clearToken()
+  controller?.abort()
+  controller = null
+  running.value = false
+  result.value = null
+  executionFault.value = null
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') clearToken()
+}
+
+watch(session.identity, clearExecution, { flush: 'sync' })
+window.addEventListener('pagehide', clearExecution)
+document.addEventListener('visibilitychange', onVisibilityChange)
+onScopeDispose(() => {
+  clearExecution()
+  window.removeEventListener('pagehide', clearExecution)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
+
+function prepare(mode: DraftMode) {
+  const verified =
+    mode === 'full'
+      ? validateSqlExecutionDraft(sql.value, parameters.value, context)
+      : validateSqlTestInput(sql.value, parameters.value)
   errors.value = verified.errors
   copyMessage.value = ''
-  draft.value = verified.input
+  draft.value = verified.input ? { mode, json: JSON.stringify(verified.input, null, 2) } : null
 }
 
 async function copyDraft() {
-  const value = draftText.value
+  const value = draft.value
   if (!value) return
   try {
-    await navigator.clipboard.writeText(value)
-    if (draftText.value === value) copyMessage.value = '已复制请求草稿。'
+    await navigator.clipboard.writeText(value.json)
+    if (draft.value === value) copyMessage.value = '已复制请求草稿。'
   } catch {
-    if (draftText.value === value) copyMessage.value = '无法访问剪贴板，请手动复制下方内容。'
+    if (draft.value === value) copyMessage.value = '无法访问剪贴板，请手动复制下方内容。'
+  }
+}
+
+async function run() {
+  if (running.value) return
+  const verified = validateSqlExecutionDraft(sql.value, parameters.value, context)
+  errors.value = verified.errors
+  tokenError.value = executionTokenError(token.value) ?? ''
+  if (!verified.input || tokenError.value) return
+
+  const pending = new AbortController()
+  controller = pending
+  running.value = true
+  result.value = null
+  executionFault.value = null
+  try {
+    const response = executeSqlTest(verified.input, token.value, pending.signal)
+    clearToken()
+    const data = await response
+    if (controller !== pending) return
+    result.value = data
+    requestId.value = data.request_id
+  } catch (error) {
+    if (controller !== pending) return
+    executionFault.value =
+      error instanceof SqlExecutionError
+        ? error
+        : new SqlExecutionError('EXECUTION_ERROR', '无法确认执行结果，请先核对运行记录。')
+    if (executionFault.value.requestId) requestId.value = executionFault.value.requestId
+  } finally {
+    if (controller === pending) {
+      controller = null
+      running.value = false
+    }
   }
 }
 
@@ -81,63 +174,162 @@ function lookUp() {
   <PageTitle
     eyebrow="运行与审计"
     title="SQL 运行验证"
-    description="通过已接入的 Agent 调用现有 SQL 执行接口，再用请求 ID 核对真实运行结果。后台不会代替 Agent 提交请求。"
+    description="使用 Agent 已核验的飞书上下文和后台签发的执行令牌，通过原有只读接口真实查询，再按请求 ID 核对运行记录。"
   />
   <Card>
-    <CardHeader><CardTitle>1. 准备测试请求</CardTitle></CardHeader>
+    <CardHeader><CardTitle>1. 准备并执行测试请求</CardTitle></CardHeader>
     <CardContent class="space-y-4">
-      <form novalidate class="space-y-4" @submit.prevent="prepare">
-        <FieldControl
-          v-model="sql"
-          name="test-sql"
-          label="SQL"
-          multiline
-          required
-          :placeholder="exampleSql"
-          :error="errors.sql"
-          hint="用已有授权的 schema.表名或视图名替换示例。实际只读规则和权限由执行接口校验。"
-        />
-        <FieldControl
-          v-model="parameters"
-          name="test-parameters"
-          label="参数（JSON）"
-          multiline
-          placeholder="[1]"
-          :error="errors.parameters"
-          hint="顺序对应 $1、$2 等占位符；没有参数时可留空。"
-        />
-        <div class="flex flex-wrap items-center gap-2">
-          <Button type="submit">生成请求草稿</Button>
-          <Button v-if="draft" type="button" variant="outline" @click="copyDraft">复制草稿</Button>
-          <p v-if="copyMessage" role="status" class="text-sm text-muted-foreground">
-            {{ copyMessage }}
-          </p>
-        </div>
+      <form novalidate @submit.prevent="prepare('full')">
+        <fieldset :disabled="running" class="min-w-0 space-y-4">
+          <FieldControl
+            v-model="sql"
+            name="test-sql"
+            label="SQL"
+            multiline
+            required
+            placeholder="SELECT id FROM example.orders WHERE id >= $1 LIMIT 10"
+            :error="errors.sql"
+            hint="用已有授权的 schema.表名或视图名替换示例。实际只读规则和权限由执行接口校验。"
+          />
+          <FieldControl
+            v-model="parameters"
+            name="test-parameters"
+            label="参数（JSON）"
+            multiline
+            placeholder="[1]"
+            :error="errors.parameters"
+            hint="顺序对应 $1、$2 等占位符；没有参数时可留空。"
+          />
+          <fieldset class="min-w-0 space-y-3 rounded-lg border p-4">
+            <legend class="px-2 text-sm font-medium">飞书参数与数据源</legend>
+            <p class="text-sm text-muted-foreground">
+              生成完整报文或运行时必填。请从 Agent 已核验的飞书事件取得上下文，并使用 Agent
+              配置的数据源。 后台不会校验飞书身份，也不会对接飞书。
+            </p>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <FieldControl
+                name="sql-context-chat_type"
+                label="会话类型（chat_type）"
+                :error="errors.chat_type"
+                required
+              >
+                <template #default="{ id, invalid, describedBy }">
+                  <select
+                    :id="id"
+                    v-model="context.chat_type"
+                    class="field-select"
+                    :aria-invalid="invalid"
+                    :aria-describedby="describedBy"
+                    required
+                  >
+                    <option value="" disabled>请选择会话类型</option>
+                    <option value="group">群聊（group）</option>
+                    <option value="p2p">私聊（p2p）</option>
+                  </select>
+                </template>
+              </FieldControl>
+              <FieldControl
+                v-for="[key, label] in sqlExecutionIdentifiers"
+                :key="key"
+                v-model="context[key]"
+                :name="`sql-context-${key}`"
+                :label="`${label}（${key}）`"
+                :error="errors[key]"
+                autocomplete="off"
+                required
+              />
+            </div>
+          </fieldset>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button type="submit">生成完整联调请求</Button>
+            <Button type="button" variant="secondary" @click="prepare('sql')"
+              >仅生成 SQL 草稿</Button
+            >
+            <Button v-if="draft" type="button" variant="outline" @click="copyDraft"
+              >复制草稿</Button
+            >
+            <p v-if="copyMessage" role="status" class="text-sm text-muted-foreground">
+              {{ copyMessage }}
+            </p>
+          </div>
+          <section class="space-y-3 border-t pt-4" aria-labelledby="sql-execution-title">
+            <h3 id="sql-execution-title" class="text-sm font-medium">实际执行</h3>
+            <FieldControl
+              v-model="token"
+              name="sql-execution-token"
+              label="Agent 执行令牌"
+              type="password"
+              autocomplete="new-password"
+              :error="tokenError"
+              hint="使用后台「执行令牌」签发的 qgw_ 令牌。仅在当次请求头使用，提交后清空。"
+              @update:model-value="tokenError = ''"
+            />
+            <Button type="button" :disabled="running" @click="run">
+              {{ running ? '正在执行…' : '实际执行 SQL' }}
+            </Button>
+          </section>
+        </fieldset>
       </form>
-      <div v-if="draft" class="space-y-2">
-        <p class="text-sm font-medium">请求草稿 · 尚未执行</p>
-        <pre class="max-h-56 overflow-auto rounded-md border bg-muted p-3 text-sm">{{
-          draftText
-        }}</pre>
-        <p class="text-sm text-muted-foreground">
-          在已授权的飞书群或私聊中，让接入的 Agent 使用这组 SQL 和参数调用
-          <code class="break-all">POST /api/sql-executions</code>。 Agent
-          从真实会话获取飞书上下文，并使用已配置的数据源和令牌，不要将令牌粘贴到聊天或后台。
-        </p>
-      </div>
-      <section class="space-y-2 border-t pt-4" aria-labelledby="sql-execution-example">
-        <h3 id="sql-execution-example" class="text-sm font-medium">完整接口请求示例</h3>
-        <p class="text-sm text-muted-foreground">
-          仅用于核对请求结构。<code>data_source_id</code> 取自 Agent 的配置；<code
-            >feishu_context</code
-          >
-          六项必填，由 Agent 从真实飞书事件获取，不使用下方示例值。群聊为 <code>group</code>，按
-          <code>chat_id</code> 检查授权；私聊为 <code>p2p</code>，按 <code>sender_open_id</code>
-          检查授权。
+      <div v-if="draft" class="min-w-0 space-y-2">
+        <p class="text-sm font-medium">
+          {{ draft.mode === 'full' ? '完整联调请求' : 'SQL 草稿' }} · 预览
         </p>
         <pre class="max-h-80 overflow-auto rounded-md border bg-muted p-3 text-sm">{{
-          executionExample
+          draft.json
         }}</pre>
+        <p v-if="draft.mode === 'full'" class="text-sm text-muted-foreground">
+          这是 <code>POST /api/sql-executions</code> 的报文预览，不含令牌。群聊按会话 ID
+          授权，私聊按发起用户 Open ID 授权。
+        </p>
+        <p v-else class="text-sm text-muted-foreground">
+          在已授权的飞书会话中交给 Agent 使用这组 SQL 和参数。Agent
+          从真实会话获取身份，不要将执行令牌粘贴到聊天或后台。
+        </p>
+      </div>
+      <Alert v-if="executionFault" variant="destructive" role="alert" class="break-all">
+        <AlertTitle>SQL 执行未成功</AlertTitle>
+        <AlertDescription>
+          <p>{{ executionFault.message }}</p>
+          <p>
+            错误码：{{ executionFault.code
+            }}<template v-if="executionFault.requestId">
+              · 请求 ID：{{ executionFault.requestId }}</template
+            >
+          </p>
+        </AlertDescription>
+      </Alert>
+      <section
+        v-if="result"
+        class="min-w-0 space-y-3 border-t pt-4"
+        aria-labelledby="sql-result-title"
+      >
+        <h3 id="sql-result-title" class="text-sm font-medium">SQL 执行结果</h3>
+        <p class="break-all text-sm" role="status">
+          请求 ID：{{ result.request_id }} · 返回 {{ result.row_count }} 行
+          <span v-if="result.truncated"> · 结果已截断</span>
+        </p>
+        <div v-if="result.columns.length" class="max-h-96 overflow-auto rounded-md border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead v-for="(column, index) in result.columns" :key="index">{{
+                  column
+                }}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="(row, index) in result.rows" :key="index">
+                <TableCell
+                  v-for="(cell, columnIndex) in row"
+                  :key="columnIndex"
+                  class="max-w-80 whitespace-pre-wrap break-all"
+                  >{{ cell === null ? 'NULL' : show(cell) }}</TableCell
+                >
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
+        <p v-if="!result.rows.length" class="text-sm text-muted-foreground">没有返回数据行。</p>
       </section>
     </CardContent>
   </Card>

@@ -1,9 +1,9 @@
 import type { SqlRequest } from './contracts'
-import { requiredFields, type FieldErrors } from './validation'
+import { requiredFields, scopeErrors, type FieldErrors } from './validation'
 
 type Parameter = string | number | boolean | null
 
-export type SqlTestInput = { sql: string; parameters: Parameter[] }
+type SqlTestInput = { sql: string; parameters: Parameter[] }
 
 function isParameter(value: unknown): value is Parameter {
   if (value === null || typeof value === 'boolean') return true
@@ -33,18 +33,52 @@ export function validateSqlTestInput(
   return { errors, input: errors.sql ? null : { sql, parameters: parsed } }
 }
 
-export function buildSqlExecutionExample({ sql, parameters }: SqlTestInput) {
+// Mirror the required identifiers in ExecutionCreate and FeishuContext.
+export const sqlExecutionIdentifiers = [
+  ['data_source_id', '数据源 ID'],
+  ['chat_id', '飞书会话 ID'],
+  ['sender_open_id', '发起用户 Open ID'],
+  ['app_id', '飞书应用 ID'],
+  ['tenant_key', '飞书租户标识'],
+  ['message_id', '飞书消息 ID'],
+] as const
+
+type IdentityKey = (typeof sqlExecutionIdentifiers)[number][0]
+export type SqlExecutionDraftFields = Record<IdentityKey | 'chat_type', string>
+
+export function validateSqlExecutionDraft(
+  sql: string,
+  parameterText: string,
+  fields: SqlExecutionDraftFields,
+) {
+  const query = validateSqlTestInput(sql, parameterText)
+  const errors = {
+    ...query.errors,
+    ...scopeErrors(
+      Object.fromEntries(
+        sqlExecutionIdentifiers.map(([key, label]) => [key, [fields[key], label]]),
+      ),
+    ),
+  }
+  const { chat_type } = fields
+  if (chat_type !== 'group' && chat_type !== 'p2p') {
+    errors.chat_type = '请选择群聊或私聊。'
+    return { errors, input: null }
+  }
+  if (!query.input || Object.keys(errors).length) return { errors, input: null }
   return {
-    data_source_id: 'example_source',
-    sql,
-    parameters,
-    feishu_context: {
-      chat_type: 'group',
-      chat_id: 'oc_example_chat',
-      sender_open_id: 'ou_example_sender',
-      app_id: 'cli_example_app',
-      tenant_key: 'example_tenant',
-      message_id: 'om_example_message',
+    errors,
+    input: {
+      data_source_id: fields.data_source_id.trim(),
+      ...query.input,
+      feishu_context: {
+        chat_type,
+        chat_id: fields.chat_id.trim(),
+        sender_open_id: fields.sender_open_id.trim(),
+        app_id: fields.app_id.trim(),
+        tenant_key: fields.tenant_key.trim(),
+        message_id: fields.message_id.trim(),
+      },
     },
   }
 }

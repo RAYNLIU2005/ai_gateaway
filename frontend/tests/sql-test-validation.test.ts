@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildSqlExecutionExample,
+  validateSqlExecutionDraft,
   readSqlExecutionContext,
   validateSqlTestInput,
 } from '@/lib/sql-test'
@@ -46,22 +46,62 @@ describe('Agent 测试请求草稿', () => {
 })
 
 describe('现有执行接口的飞书参数', () => {
-  it('完整模板包含数据源及所有必填飞书字段，但只使用示例身份', () => {
-    const input = { sql, parameters: [2] }
-    const example = buildSqlExecutionExample(input)
-    expect(example).toEqual({
-      ...input,
-      data_source_id: 'example_source',
-      feishu_context: {
-        chat_type: 'group',
-        chat_id: 'oc_example_chat',
-        sender_open_id: 'ou_example_sender',
-        app_id: 'cli_example_app',
-        tenant_key: 'example_tenant',
-        message_id: 'om_example_message',
+  const fields = {
+    data_source_id: ' fixture_source ',
+    chat_type: 'p2p',
+    chat_id: 'oc_fixture_chat',
+    sender_open_id: 'ou_fixture_sender',
+    app_id: 'cli_fixture_app',
+    tenant_key: 'fixture_tenant',
+    message_id: 'om_fixture_message',
+  }
+
+  it.each(['group', 'p2p'])('用表单值生成 %s 的完整联调请求', (chat_type) => {
+    const result = validateSqlExecutionDraft(sql, '[2]', { ...fields, chat_type })
+    expect(result).toEqual({
+      errors: {},
+      input: {
+        sql,
+        parameters: [2],
+        data_source_id: 'fixture_source',
+        feishu_context: {
+          chat_type,
+          chat_id: 'oc_fixture_chat',
+          sender_open_id: 'ou_fixture_sender',
+          app_id: 'cli_fixture_app',
+          tenant_key: 'fixture_tenant',
+          message_id: 'om_fixture_message',
+        },
       },
     })
-    expect(input).toEqual({ sql, parameters: [2] })
+  })
+
+  it.each(Object.keys(fields) as (keyof typeof fields)[])(
+    '拒绝缺少必填字段 %s 的联调请求',
+    (key) => {
+      expect(validateSqlExecutionDraft(sql, '[]', { ...fields, [key]: '' })).toMatchObject({
+        input: null,
+        errors: { [key]: expect.any(String) },
+      })
+    },
+  )
+
+  it('同时拒绝不符合后端契约的会话类型、标识和 SQL 参数', () => {
+    const result = validateSqlExecutionDraft(sql, '[{}]', {
+      ...fields,
+      chat_type: 'private',
+      chat_id: 'oc_invalid chat',
+      message_id: 'x'.repeat(129),
+    })
+    expect(result).toMatchObject({
+      input: null,
+      errors: {
+        chat_type: expect.any(String),
+        chat_id: expect.any(String),
+        message_id: expect.any(String),
+        parameters: expect.any(String),
+      },
+    })
   })
 
   it('按原始字段查看实际运行记录，保留私聊类型和缺失的审计值', () => {
