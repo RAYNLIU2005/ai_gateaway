@@ -48,7 +48,7 @@ const label = (start: string) => (hourly.value ? start.slice(11, 16) : start.sli
 <template>
   <PageTitle
     eyebrow="运行与审计"
-    title="运行概览"
+    title="首页"
     description="查看 SQL 请求趋势、对象使用量和当前待审批数量。统计时间为香港时间（UTC+8）。"
   >
     <template #actions>
@@ -65,7 +65,7 @@ const label = (start: string) => (hourly.value ? start.slice(11, 16) : start.sli
     </template>
   </PageTitle>
 
-  <ErrorNotice :error="error" title="无法加载运行概览" />
+  <ErrorNotice :error="error" title="无法加载首页统计" />
   <p
     v-if="loading"
     class="rounded-xl border bg-card p-6 text-sm text-muted-foreground"
