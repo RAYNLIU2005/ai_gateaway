@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import AppSidebar from '@/components/AppSidebar.vue'
 import ErrorNotice from '@/components/ErrorNotice.vue'
-import { roleLabels } from '@/lib/access'
 import { navigation } from '@/lib/navigation'
 import { session } from '@/lib/session'
 
@@ -54,19 +53,9 @@ async function logout() {
           >
           <span class="truncate font-medium text-foreground">{{ page || '管理控制台' }}</span>
         </div>
-        <div class="flex min-w-0 items-center gap-2 sm:gap-3">
-          <div class="min-w-0 text-right text-xs leading-tight sm:text-sm">
-            <span
-              class="block max-w-28 truncate font-medium sm:max-w-44"
-              :title="identity.username"
-              >{{ identity.username }}</span
-            >
-            <span class="text-xs text-muted-foreground">{{ roleLabels[identity.role] }}</span>
-          </div>
-          <Button variant="ghost" size="sm" :disabled="busy" @click="logout"
-            ><LogOut aria-hidden="true" />退出<span class="hidden sm:inline">登录</span></Button
-          >
-        </div>
+        <Button variant="ghost" size="sm" :disabled="busy" @click="logout">
+          <LogOut aria-hidden="true" />退出
+        </Button>
       </header>
       <main
         id="main-content"
