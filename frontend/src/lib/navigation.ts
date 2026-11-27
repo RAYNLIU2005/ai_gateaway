@@ -6,6 +6,7 @@ import {
   KeyRound,
   ListChecks,
   ShieldCheck,
+  Settings2,
   UsersRound,
 } from '@lucide/vue'
 
@@ -31,6 +32,12 @@ export const navigation = [
     label: '后台配置',
     links: [
       { name: 'administrators', label: '管理员管理', icon: ShieldCheck },
+      {
+        name: 'catalog-settings',
+        label: '对象目录配置',
+        icon: Settings2,
+        ability: 'manageCatalogSettings',
+      },
       { name: 'execution-tokens', label: '执行令牌', icon: KeyRound },
     ],
   },
