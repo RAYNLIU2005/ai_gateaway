@@ -14,6 +14,7 @@ const sqlSummary = {
   row_count: 4,
   elapsed_ms: 5,
   created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:01Z',
 }
 const auditSummary = {
   id: 42,
@@ -31,8 +32,10 @@ const approvalSummary = {
   subject_id: 'chat-fixture',
   status: 'pending',
   requested_by: 'other-admin',
+  oa_status: null,
   created_at: sqlSummary.created_at,
   decided_at: null,
+  updated_at: null,
 }
 const detailFields = { details: { fixture: true } }
 const auth = {

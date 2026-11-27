@@ -35,6 +35,7 @@ const columns: Column<Permission>[] = [
     value: (row) => row.approval_id ?? '直接授权',
   },
   { key: 'created_at', title: '授权时间', value: (row) => displayTime(row.created_at) },
+  { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 const fields = computed(() => {
   const row = selected.value
@@ -50,6 +51,7 @@ const fields = computed(() => {
         { label: '授权来源', value: row.approval_id ?? '直接授权' },
         { label: '授权时间（北京时间）', value: displayTime(row.created_at) },
         { label: '撤销时间（北京时间）', value: displayTime(row.revoked_at) },
+        { label: '更新时间（北京时间）', value: displayTime(row.updated_at) },
       ]
     : []
 })

@@ -25,6 +25,7 @@ def list_tokens(request: Request, _admin: User, limit: Limit = 25, offset: Offse
         ExecutionToken.expires_at,
         ExecutionToken.revoked_at,
         ExecutionToken.created_at,
+        ExecutionToken.updated_at,
     ).order_by(ExecutionToken.created_at.desc(), ExecutionToken.id.desc())
     return list_page(request, query, limit, offset)
 

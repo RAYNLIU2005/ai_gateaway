@@ -57,8 +57,9 @@ const columns: Column<ApprovalSummary>[] = [
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
   { key: 'subject_id', title: '主体 ID', mono: true, value: (row) => row.subject_id },
   { key: 'requested_by', title: '后台操作者', value: (row) => row.requested_by },
-  { key: 'decided_at', title: '决定时间', value: (row) => displayTime(row.decided_at) },
+  { key: 'decided_at', title: '审批时间', value: (row) => displayTime(row.decided_at) },
   { key: 'created_at', title: '申请时间', value: (row) => displayTime(row.created_at) },
+  { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 const fields = computed(() => {
   const row = selected.value
@@ -85,7 +86,8 @@ const fields = computed(() => {
         { label: '申请时间（北京时间）', value: displayTime(row.created_at) },
         { label: '审批人', value: row.oa_status ? '飞书 OA' : row.decided_by },
         { label: '决定理由', value: row.decision_reason },
-        { label: '决定时间（北京时间）', value: displayTime(row.decided_at) },
+        { label: '审批时间（北京时间）', value: displayTime(row.decided_at) },
+        { label: '更新时间（北京时间）', value: displayTime(row.updated_at) },
       ]
     : []
 })

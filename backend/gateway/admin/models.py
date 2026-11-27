@@ -13,7 +13,15 @@ class Base(DeclarativeBase):
     type_annotation_map = {datetime: DateTime(timezone=True)}
 
 
-class Administrator(Base):
+class UpdatedRow:
+    __mapper_args__ = {"eager_defaults": True}
+
+    updated_at: Mapped[datetime | None] = mapped_column(
+        server_default=FetchedValue(), server_onupdate=FetchedValue()
+    )
+
+
+class Administrator(UpdatedRow, Base):
     __tablename__ = "administrators"
     id: Mapped[str] = mapped_column(primary_key=True)
     directory_id: Mapped[str]
@@ -31,7 +39,7 @@ class AdminSession(Base):
     administrator_id: Mapped[str]
 
 
-class ExecutionToken(Base):
+class ExecutionToken(UpdatedRow, Base):
     __tablename__ = "execution_tokens"
     id: Mapped[str] = mapped_column(primary_key=True)
     token_hash: Mapped[str]
@@ -44,7 +52,7 @@ class ExecutionToken(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
 
 
-class FeishuSubject(Base):
+class FeishuSubject(UpdatedRow, Base):
     __tablename__ = "feishu_subjects"
     subject_type: Mapped[str] = mapped_column(primary_key=True)
     subject_id: Mapped[str] = mapped_column(primary_key=True)
@@ -58,7 +66,7 @@ class ApprovedObject(Base):
     kind: Mapped[str]
 
 
-class Approval(Base):
+class Approval(UpdatedRow, Base):
     __tablename__ = "approvals"
     id: Mapped[str] = mapped_column(primary_key=True)
     subject_type: Mapped[str]
@@ -87,7 +95,7 @@ class Approval(Base):
     oa_attempt: Mapped[int] = mapped_column(server_default=FetchedValue())
 
 
-class ObjectGrant(Base):
+class ObjectGrant(UpdatedRow, Base):
     __tablename__ = "object_grants"
     id: Mapped[str] = mapped_column(primary_key=True)
     subject_type: Mapped[str]
@@ -101,7 +109,7 @@ class ObjectGrant(Base):
     revoked_at: Mapped[datetime | None]
 
 
-class SqlRequest(Base):
+class SqlRequest(UpdatedRow, Base):
     __tablename__ = "sql_requests"
     request_id: Mapped[str] = mapped_column(primary_key=True)
     agent_name: Mapped[str | None]

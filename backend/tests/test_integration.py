@@ -568,7 +568,9 @@ def test_department_pilot(env: Environment) -> None:
         assert token["id"] == token_page["items"][0]["id"]
         assert "token" not in token_page["items"][0] and pilot.agent_token not in str(token_page)
         group = {"subject_type": "group", "subject_id": "oc_pilot_group", "name": "Pilot group"}
-        assert pilot.post("feishu-subjects", group).json() == group
+        created_group = pilot.post("feishu-subjects", group).json()
+        assert {key: created_group[key] for key in group} == group
+        assert created_group["updated_at"] is not None
         pilot.post("feishu-subjects", group, status=409)
         assert pilot.get("feishu-subjects?subject_type=person")["items"] == []
         with pilot.as_role("approver") as headers:
@@ -582,7 +584,12 @@ def test_department_pilot(env: Environment) -> None:
                 headers=headers,
                 json={"name": "Pilot group renamed"},
             )
-            assert renamed.json() == {**group, "name": "Pilot group renamed"}
+            assert renamed.json() == {
+                **created_group,
+                "name": "Pilot group renamed",
+                "updated_at": renamed.json()["updated_at"],
+            }
+            assert renamed.json()["updated_at"] > created_group["updated_at"]
         pilot.execute(token="not a credential", expected=401, code="invalid_execution_token")
         pilot.execute(context={"tenant_key": "outside"}, expected=403, code="source_scope_mismatch")
         pilot.execute(expected=403, code="object_not_granted")
@@ -641,7 +648,19 @@ def test_department_pilot(env: Environment) -> None:
             )
         assert sorted(response.status_code for response in outcomes) == [201, 409]
         grants = pilot.get("permissions")["items"]
-        assert len(grants) == 2
+        assert len(grants) == 2 and all(row["updated_at"] for row in grants)
+        with psycopg.connect(env.settings.management_dsn) as conn:
+            grant_id = grants[0]["id"]
+            stamp = conn.execute(
+                "SELECT updated_at FROM gateway.object_grants WHERE id=%s", (grant_id,)
+            ).fetchone()
+            assert (
+                conn.execute(
+                    "UPDATE gateway.object_grants SET updated_at=NULL WHERE id=%s RETURNING updated_at",
+                    (grant_id,),
+                ).fetchone()
+                == stamp
+            )
         metadata = pilot.execute(TABLE_METADATA).json()
         assert metadata["columns"] == ["table_schema", "table_name"]
         assert metadata["rows"] == [["pilot", "orders"]] and not metadata["truncated"]
@@ -806,8 +825,9 @@ def test_department_pilot(env: Environment) -> None:
         assert disabled.json()["error"]["code"] == "oa_disabled"
         assert pilot.get("approvals")["total"] == before_oa_disabled
         direct = {"subject_type": "person", "subject_id": "ou_direct", "name": "Direct user"}
-        assert pilot.post("feishu-subjects", direct).json() == direct
-        assert pilot.get("feishu-subjects?subject_type=person")["items"] == [direct]
+        created_direct = pilot.post("feishu-subjects", direct).json()
+        assert {key: created_direct[key] for key in direct} == direct
+        assert pilot.get("feishu-subjects?subject_type=person")["items"] == [created_direct]
         assert len(pilot.get("feishu-subjects")["items"]) == 2
         req = pilot.legacy_application("person", "ou_direct", ["orders"], requested_by=owner["id"])
         pilot.post(f"approvals/{req['id']}/decisions", decision, who="approver")
@@ -1689,7 +1709,12 @@ def test_catalog_schema_exclusions_apply_to_snapshot_and_scan(env: Environment) 
                 pilot.owner_csrf = owner["csrf_token"]
                 initial = client.get(settings_path)
                 assert initial.status_code == 200, initial.text
-                assert initial.json() == defaults
+                assert initial.json() == {**defaults, "updated_at": None}
+                with psycopg.connect(env.settings.management_dsn) as conn:
+                    assert conn.execute(
+                        "UPDATE gateway.catalog_settings SET revision=revision WHERE id=1 "
+                        "RETURNING updated_at"
+                    ).fetchone() == (None,)
                 view = wait_for_catalog(
                     client, lambda d: any(r["schema"] == "devxcatalog_rule" for r in d["items"])
                 )
@@ -1721,10 +1746,11 @@ def test_catalog_schema_exclusions_apply_to_snapshot_and_scan(env: Environment) 
                         }
                         saved = client.patch(settings_path, headers=headers, json=updated)
                         assert saved.status_code == 200, saved.text
-                        assert saved.json() == {
-                            "excluded_schemas": ["pilot"],
-                            "excluded_prefixes": ["devx"],
-                        }
+                        assert saved.json()["excluded_schemas"] == ["pilot"]
+                        assert saved.json()["excluded_prefixes"] == ["devx"]
+                        assert saved.json()["updated_at"] is not None
+                        same = client.patch(settings_path, headers=headers, json=updated)
+                        assert same.status_code == 200 and same.json() == saved.json()
                         assert management.execute(
                             "SELECT 1 FROM gateway.catalog_objects WHERE schema='pilot' LIMIT 1"
                         ).fetchone()
@@ -1744,7 +1770,10 @@ def test_catalog_schema_exclusions_apply_to_snapshot_and_scan(env: Environment) 
                         )["items"]
                         assert [e["action"] for e in events] == ["catalog.settings_updated"]
                         detail = pilot.get(f"audit-events/{events[0]['id']}")["details"]
-                        assert detail == {"before": defaults, "after": saved.json()}
+                        assert detail == {
+                            "before": defaults,
+                            "after": {key: saved.json()[key] for key in defaults},
+                        }
 
                 resynced = wait_for_catalog(
                     client, lambda d: any(r["schema"] == "dev_catalog_rule" for r in d["items"])
@@ -1923,6 +1952,8 @@ def test_admin_approval_uses_registered_person_for_oa(
         created = pilot.post("approvals", payload)
         row = created.json()
         entry_id = row["id"]
+        queued_at = row["updated_at"]
+        assert queued_at is not None
         assert row["requested_by"] == owner["id"]
         assert row["oa_status"] == "queued" and row["oa_applicant_open_id"] == person
         assert row["status"] == "pending" and row["oa_instance_code"] is None
@@ -1986,14 +2017,33 @@ def test_admin_approval_uses_registered_person_for_oa(
         assert oa_approvals.advance(app.state.services, remote)
         row = pilot.get(f"approvals/{entry_id}")
         assert row["oa_status"] == "pending" and row["oa_instance_code"] == instance
+        submitted_at = row["updated_at"]
+        assert submitted_at > queued_at
         pilot.execute(context=context, token=agent, expected=403, code="object_not_granted")
-        with psycopg.connect(env.settings.management_dsn) as conn:
-            conn.execute(
-                "UPDATE gateway.approvals SET oa_next_attempt_at = now() WHERE id = %s", (entry_id,)
-            )
+
+        def make_due() -> None:
+            with psycopg.connect(env.settings.management_dsn) as conn:
+                conn.execute(
+                    "UPDATE gateway.approvals SET oa_next_attempt_at=now(), updated_at=NULL "
+                    "WHERE id=%s",
+                    (entry_id,),
+                )
+
+        remote.remote["status"] = "PENDING"
+        make_due()
+        assert oa_approvals.advance(app.state.services, remote)
+        assert pilot.get(f"approvals/{entry_id}")["updated_at"] == submitted_at
+        remote.remote["status"] = "APPROVED"
+        make_due()
         assert oa_approvals.advance(app.state.services, remote)
         row = pilot.get(f"approvals/{entry_id}")
         assert row["oa_status"] == row["status"] == "approved"
+        assert row["updated_at"] > submitted_at
+        listing = pilot.get("approvals")["items"]
+        assert (
+            next(item for item in listing if item["id"] == entry_id)["updated_at"]
+            == row["updated_at"]
+        )
         pilot.execute(context=context, token=agent)
 
 
@@ -2261,3 +2311,84 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
             assert conn.execute(
                 "SELECT count(*) FROM gateway.object_grants WHERE approval_id=%s", (third_id,)
             ).fetchone() == (0,)
+
+
+@pytest.mark.integration
+def test_record_updates_use_database_timestamps_without_relaxing_acl(env: Environment) -> None:
+    with TestClient(create_app(env.settings), client=("127.0.0.18", 50000)) as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        administrators = pilot.get("administrators")["items"]
+        assert next(row for row in administrators if row["id"] == owner["id"])["updated_at"]
+
+        subject = pilot.post(
+            "feishu-subjects",
+            {"subject_type": "person", "subject_id": "ou_updated_at", "name": "Before"},
+        ).json()
+        assert subject["updated_at"] is not None
+        path = "/api/admin/feishu-subjects/person/ou_updated_at"
+        with pilot.as_role("owner") as headers:
+            unchanged = client.patch(path, headers=headers, json={"name": "Before"})
+            assert unchanged.status_code == 200
+            assert unchanged.json()["updated_at"] == subject["updated_at"]
+            changed = client.patch(path, headers=headers, json={"name": "After"})
+            assert changed.status_code == 200
+            assert changed.json()["updated_at"] > subject["updated_at"]
+            forbidden = client.patch(
+                path, headers=headers, json={"name": "After", "updated_at": None}
+            )
+            assert forbidden.status_code == 422
+
+        token = pilot.post(
+            "execution-tokens",
+            {
+                "name": "Timestamps",
+                "app_id": "cli_pilot",
+                "tenant_key": "tenant_pilot",
+                "expires_in_days": 1,
+            },
+        ).json()
+        assert token["updated_at"] is not None
+        pilot.delete(f"execution-tokens/{token['id']}")
+        listed = pilot.get("execution-tokens")["items"]
+        assert (
+            next(row for row in listed if row["id"] == token["id"])["updated_at"]
+            > token["updated_at"]
+        )
+
+    request_id = uuid4().hex
+    with psycopg.connect(env.settings.management_dsn, autocommit=True) as conn:
+        assert conn.execute(
+            "INSERT INTO gateway.sql_requests (request_id, status, updated_at) "
+            "VALUES (%s, 'executing', NULL) RETURNING updated_at IS NOT NULL",
+            (request_id,),
+        ).fetchone() == (True,)
+        with pytest.raises(InsufficientPrivilege):
+            conn.execute(
+                "UPDATE gateway.sql_requests SET updated_at=now() WHERE request_id=%s",
+                (request_id,),
+            )
+        assert conn.execute(
+            "UPDATE gateway.sql_requests SET status='failed' WHERE request_id=%s "
+            "RETURNING updated_at IS NOT NULL",
+            (request_id,),
+        ).fetchone() == (True,)
+        with pytest.raises(InsufficientPrivilege):
+            conn.execute("UPDATE gateway.catalog_settings SET updated_at=now() WHERE id=1")
+        assert conn.execute(
+            "UPDATE gateway.catalog_sync_state SET last_attempt_at=clock_timestamp() WHERE id=1 "
+            "RETURNING updated_at IS NOT NULL"
+        ).fetchone() == (True,)
+        rate_limit_stamp = conn.execute(
+            "INSERT INTO gateway.login_rate_limits (bucket, count, expires_at) "
+            "VALUES ('updated-at-fixture', 1, now()) RETURNING updated_at"
+        ).fetchone()
+        assert rate_limit_stamp is not None and rate_limit_stamp[0] is not None
+        assert (
+            conn.execute(
+                "UPDATE gateway.login_rate_limits SET updated_at='2000-01-01 00:00:00+00' "
+                "WHERE bucket='updated-at-fixture' RETURNING updated_at"
+            ).fetchone()
+            == rate_limit_stamp
+        )
