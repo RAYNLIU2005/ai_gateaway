@@ -7,10 +7,25 @@ const result = { items: [], total: 0, limit: 20, offset: 0 }
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('preserves the last synchronization state in paginated discovery responses', async () => {
-  const fetch = vi.fn(async () => Response.json({ ...result, sync }))
+it('sends both catalog filters to the server and preserves synchronization state', async () => {
+  const fetch = vi.fn<(input: string) => Promise<Response>>(async () =>
+    Response.json({ ...result, sync }),
+  )
   vi.stubGlobal('fetch', fetch)
-  const page = await list('object-catalog', { limit: 20, offset: 0 })
+  const page = await list('object-catalog', {
+    limit: 20,
+    offset: 0,
+    catalog_schema: 'dwd',
+    catalog_search: 'A/B & C',
+  })
+  const url = new URL(fetch.mock.calls[0]![0], 'http://fixture.invalid')
+  expect(url.pathname).toBe('/api/admin/object-catalog')
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    limit: '20',
+    offset: '0',
+    schema: 'dwd',
+    search: 'A/B & C',
+  })
   expect(page.sync).toEqual(sync)
 })
 
