@@ -968,6 +968,12 @@ def test_direct_object_grants(env: Environment) -> None:
             ][0]["granted"]
             is False
         )
+        pilot.post(
+            f"{route}/revoke",
+            {"grant_ids": [pilot.get(route)["items"][0]["id"]]},
+            who="approver",
+            status=403,
+        )
         with pilot.as_role("approver") as headers:
             assert client.get(f"/api/admin/{route}", headers=headers).json()["total"] == 2
             assert client.get(f"/api/admin/{picker}?{filters}", headers=headers).status_code == 403
@@ -1019,6 +1025,83 @@ def test_direct_object_grants(env: Environment) -> None:
         pilot.delete(f"execution-tokens/{second['id']}")
         assert scope not in pilot.get(scopes)
         pilot.post(route, payload, status=409)
+
+
+@pytest.mark.integration
+def test_batch_revoke_subject_grants(env: Environment) -> None:
+    with TestClient(
+        create_app(env.settings), base_url="http://127.0.0.1:8000", client=("127.0.0.3", 50000)
+    ) as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        subject = "fixture_batch_revoke"
+        group_route = f"feishu-subjects/group/{subject}/object-grants"
+        person_route = f"feishu-subjects/person/{subject}/object-grants"
+        revoke_route = f"{group_route}/revoke"
+        scope = {"app_id": "batch_fixture", "tenant_key": "batch_tenant"}
+        other_scope = {**scope, "tenant_key": "batch_other_tenant"}
+        token_body = {"name": "Batch fixture", "expires_in_days": 1}
+        token = pilot.post("execution-tokens", {**token_body, **scope}).json()
+        other_token = pilot.post("execution-tokens", {**token_body, **other_scope}).json()
+        refs = [{"schema": "pilot", "object_name": name} for name in ("orders", "order_summary")]
+        for kind in ("group", "person"):
+            pilot.post(
+                "feishu-subjects",
+                {"subject_type": kind, "subject_id": subject, "name": "Batch fixture"},
+            )
+        pilot.post(group_route, {**scope, "objects": refs})
+        pilot.post(group_route, {**other_scope, "objects": refs[:1]})
+        pilot.post(person_route, {**scope, "objects": refs[:1]})
+        rows = pilot.get(group_route)["items"]
+        selected = {row["id"] for row in rows if row["tenant_key"] == scope["tenant_key"]}
+        retained = next(row["id"] for row in rows if row["id"] not in selected)
+        foreign = pilot.get(person_route)["items"][0]["id"]
+        body = {"grant_ids": sorted(selected)}
+        context = {**scope, "chat_id": subject}
+        pilot.execute(context=context, token=token["token"])
+
+        with pilot.as_role("owner") as headers:
+            del headers["X-CSRF-Token"]
+            assert (
+                client.post(f"/api/admin/{revoke_route}", headers=headers, json=body).status_code
+                == 403
+            )
+        for ids in ([], [retained, retained], ["invalid"], [f"{i:032x}" for i in range(51)]):
+            pilot.post(revoke_route, {"grant_ids": ids}, status=422)
+        for invalid in (foreign, "0" * 32):
+            pilot.post(revoke_route, {"grant_ids": [*selected, invalid]}, status=404)
+        assert pilot.get(group_route)["items"] == rows
+
+        with psycopg.connect(env.migration_dsn, autocommit=True) as conn:
+            conn.execute(
+                "ALTER TABLE gateway.audit_events ADD CONSTRAINT batch_test_audit_block "
+                "CHECK (action <> 'grant.revoked') NOT VALID"
+            )
+            try:
+                pilot.post(revoke_route, body, status=503)
+                assert pilot.get(group_route)["items"] == rows
+            finally:
+                conn.execute(
+                    "ALTER TABLE gateway.audit_events DROP CONSTRAINT batch_test_audit_block"
+                )
+
+        for _ in range(2):
+            pilot.post(revoke_route, body, status=204)
+        assert [row["id"] for row in pilot.get(group_route)["items"]] == [retained]
+        assert [row["id"] for row in pilot.get(person_route)["items"]] == [foreign]
+        history = {row["id"]: row for row in pilot.get("permissions")["items"]}
+        assert all(history[grant_id]["revoked_at"] for grant_id in selected)
+        changes = [
+            row["resource"]
+            for row in pilot.get("permission-changes")["items"]
+            if row["action"] == "grant.revoked" and row["resource"] in selected
+        ]
+        assert sorted(changes) == sorted(selected)
+        pilot.execute(
+            context=context, token=token["token"], expected=403, code="object_not_granted"
+        )
+        pilot.execute(context={**context, **other_scope}, token=other_token["token"])
 
 
 @pytest.mark.integration

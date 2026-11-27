@@ -177,6 +177,10 @@ class DirectGrantResult(Output):
     existing: int
 
 
+class BatchGrantRevoke(Input):
+    grant_ids: Annotated[list[RecordId], Field(min_length=1, max_length=50)]
+
+
 class ApprovalCreate(Input):
     subject_type: SubjectType
     app_id: Identifier

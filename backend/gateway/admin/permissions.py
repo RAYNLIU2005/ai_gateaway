@@ -248,6 +248,38 @@ def create_direct_grants(
     return s.DirectGrantResult(created=len(ids), existing=len(payload.objects) - len(ids))
 
 
+@router.post("/feishu-subjects/{subject_type}/{subject_id}/object-grants/revoke", status_code=204)
+def batch_revoke_subject_grants(
+    subject_type: s.SubjectType,
+    subject_id: SubjectID,
+    payload: s.BatchGrantRevoke,
+    request: Request,
+    admin: Editor,
+) -> Response:
+    require(admin, "owner", "operator")
+    ids = set(payload.grant_ids)
+    if len(ids) != len(payload.grant_ids):
+        raise ApiError(422, "duplicate_grant", "Grant IDs must be unique in a revoke batch")
+    with mutation(request, admin) as session:
+        scope = (
+            ObjectGrant.subject_type == subject_type,
+            ObjectGrant.subject_id == subject_id,
+            ObjectGrant.id.in_(ids),
+        )
+        # Include historical rows in validation so retries are idempotent.
+        if len(session.scalars(select(ObjectGrant.id).where(*scope)).all()) != len(ids):
+            raise ApiError(404, "not_found", "Record not found")
+        rows = session.execute(
+            update(ObjectGrant)
+            .where(*scope, ObjectGrant.revoked_at.is_(None))
+            .values(revoked_at=func.now())
+            .returning(ObjectGrant.id, ObjectGrant.approval_id)
+        )
+        for entry_id, approval_id in rows:
+            event(session, request, admin, "grant.revoked", entry_id, approval_id=approval_id)
+    return Response(status_code=204)
+
+
 @router.delete("/object-grants/{entry_id}", status_code=204)
 def revoke_grant(entry_id: ID, request: Request, admin: Editor) -> Response:
     require(admin, "owner", "operator")
