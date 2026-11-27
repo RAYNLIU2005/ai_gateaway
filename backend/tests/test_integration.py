@@ -288,6 +288,25 @@ class Pilot:
         ).json()
 
 
+TABLE_METADATA = """
+SELECT table_schema, table_name
+FROM information_schema.tables
+WHERE table_type = 'BASE TABLE'
+  AND table_schema NOT IN ('pg_catalog', 'information_schema')
+ORDER BY table_schema, table_name;
+"""
+ALL_TABLE_METADATA = (
+    "SELECT table_name, table_type FROM information_schema.tables ORDER BY table_name"
+)
+COLUMN_METADATA = """
+SELECT c.column_name, c.ordinal_position, c.data_type, c.is_nullable
+FROM information_schema.tables AS t
+JOIN information_schema.columns AS c USING (table_schema, table_name)
+WHERE t.table_schema = $1 AND t.table_name = $2
+ORDER BY c.ordinal_position
+"""
+
+
 @pytest.mark.integration
 def test_department_pilot(env: Environment) -> None:
     with TestClient(create_app(env.settings), base_url="http://127.0.0.1:8000") as client:
@@ -366,6 +385,14 @@ def test_department_pilot(env: Environment) -> None:
         pilot.execute(token="not a credential", expected=401, code="invalid_execution_token")
         pilot.execute(context={"tenant_key": "outside"}, expected=403, code="source_scope_mismatch")
         pilot.execute(expected=403, code="group_disabled")
+        pilot.execute(TABLE_METADATA, expected=403, code="group_disabled")
+        pilot.execute(TABLE_METADATA, token="invalid", expected=401, code="invalid_execution_token")
+        pilot.execute(
+            TABLE_METADATA,
+            context={"tenant_key": "outside"},
+            expected=403,
+            code="source_scope_mismatch",
+        )
 
         pending = pilot.application("group", "oc_pilot_group", ["orders", "order_summary"])
         assert pending["status"] == "pending"
@@ -388,6 +415,9 @@ def test_department_pilot(env: Environment) -> None:
                 "AND application_name <> 'gateway-catalog'"
             ).fetchone()
             assert count == (0,), "a denied query should not even open the execution pool"
+        assert (
+            pilot.execute(TABLE_METADATA).json()["rows"] == []
+        )  # Registration and pending grants are not enough.
 
         decision = {"decision": "approved", "reason": "reviewed pilot tables"}
         route = f"/api/admin/approvals/{pending['id']}/decisions"
@@ -415,6 +445,33 @@ def test_department_pilot(env: Environment) -> None:
         assert sorted(response.status_code for response in outcomes) == [201, 409]
         grants = pilot.get("permissions")["items"]
         assert len(grants) == 2
+        metadata = pilot.execute(TABLE_METADATA).json()
+        assert metadata["columns"] == ["table_schema", "table_name"]
+        assert metadata["rows"] == [["pilot", "orders"]] and not metadata["truncated"]
+        metadata_audits = pilot.get(f"audit-events?request_id={metadata['request_id']}")["items"]
+        admission_event = next(
+            event for event in metadata_audits if event["action"] == "sql.admitted"
+        )
+        metadata_details = pilot.get(f"audit-events/{admission_event['id']}")["details"]
+        assert metadata_details["metadata_views"] == ["tables"]
+        assert pilot.execute(ALL_TABLE_METADATA).json()["rows"] == [
+            ["order_summary", "VIEW"],
+            ["orders", "BASE TABLE"],
+        ]
+        assert pilot.execute(COLUMN_METADATA, parameters=["pilot", "orders"]).json()["rows"] == [
+            ["id", 1, "integer", "NO"],
+            ["label", 2, "text", "NO"],
+        ]
+        assert pilot.execute(COLUMN_METADATA, parameters=["pilot", "denied"]).json()["rows"] == []
+        pilot.execute(
+            "SELECT * FROM information_schema.views", expected=422, code="unsupported_sql"
+        )
+        pilot.execute("SELECT * FROM pg_catalog.pg_class", expected=422, code="unsupported_sql")
+        pilot.execute(
+            "SELECT t.table_name FROM information_schema.tables t, pilot.denied d",
+            expected=403,
+            code="object_not_granted",
+        )
         duplicate = pilot.application("group", "oc_pilot_group", ["orders", "order_summary"])
         pilot.post(f"approvals/{duplicate['id']}/decisions", decision, who="approver")
         assert pilot.get("permissions")["items"] == grants
@@ -472,6 +529,15 @@ def test_department_pilot(env: Environment) -> None:
         req = pilot.application("person", "ou_direct", ["orders"])
         pilot.post(f"approvals/{req['id']}/decisions", decision, who="approver")
         pilot.execute(context=person)
+        assert pilot.execute(ALL_TABLE_METADATA, context=person).json()["rows"] == [
+            ["orders", "BASE TABLE"]
+        ]
+        assert (
+            pilot.execute(
+                ALL_TABLE_METADATA, context={**person, "sender_open_id": "ou_other"}
+            ).json()["rows"]
+            == []
+        )
         pilot.execute(
             context={**person, "chat_type": "group", "chat_id": "oc_unregistered"},
             expected=403,
@@ -543,6 +609,7 @@ def test_department_pilot(env: Environment) -> None:
         assert client.get(f"/api/admin/{grant_route}").status_code == 401
         pilot.delete(f"object-grants/{personal_grant['id']}")
         pilot.execute(context=person, expected=403, code="object_not_granted")
+        assert pilot.execute(ALL_TABLE_METADATA, context=person).json()["rows"] == []
         assert pilot.get(f"{grant_route}&subject_type=person")["items"] == []
         history = pilot.get(f"{grant_route}&subject_type=person&include_inactive=true")["items"]
         assert [(g["id"], g["status"]) for g in history] == [(personal_grant["id"], "revoked")]
@@ -551,6 +618,7 @@ def test_department_pilot(env: Environment) -> None:
             management.execute("ALTER TABLE gateway.audit_events RENAME TO audit_unavailable")
             try:
                 pilot.execute(expected=503, code="audit_unavailable")
+                pilot.execute(TABLE_METADATA, expected=503, code="audit_unavailable")
             finally:
                 management.execute("ALTER TABLE gateway.audit_unavailable RENAME TO audit_events")
         with psycopg.connect(env.migration_dsn, autocommit=True) as management:

@@ -1,6 +1,6 @@
 import pytest
 
-from gateway.sql_policy import SqlPolicyError, inspect_sql
+from gateway.sql_policy import SqlPolicyError, inspect_sql, prepare_sql
 
 
 @pytest.fixture
@@ -149,7 +149,9 @@ def test_safe_expressions_and_lateral_select(orders):
         "SELECT * FROM sales.orders, (VALUES (1)) AS x(id)",
         "SELECT o.tableoid FROM sales.orders AS o",
         "SELECT * FROM sales.orders, pg_catalog.pg_class",
-        "SELECT * FROM information_schema.tables",
+        "SELECT * FROM information_schema.views",
+        'SELECT * FROM "Information_Schema".tables',
+        "SELECT * FROM warehouse.information_schema.tables",
         "SELECT * FROM pg_temp.orders",
         'SELECT * FROM "pg_temp_42".orders',
         "SELECT * FROM sales.orders FETCH FIRST 1 ROWS WITH TIES",
@@ -200,8 +202,6 @@ def test_rejection_does_not_echo_input():
 def test_prepared_query_disables_inheritance_without_renaming_ctes():
     from pglast import parse_sql
 
-    from gateway.sql_policy import prepare_sql
-
     result = prepare_sql(
         "WITH x AS (SELECT '部门', id FROM sales.orders WHERE id = $1) "
         "SELECT * FROM x JOIN sales.locations l ON l.id = x.id",
@@ -214,3 +214,35 @@ def test_prepared_query_disables_inheritance_without_renaming_ctes():
     assert not query.fromClause[0].rarg.inh
     assert "部门" in result.statement and "$1" in result.statement
     assert "部门" not in repr(result)
+
+
+def test_metadata_scans_are_rewritten_and_do_not_replace_business_authorization():
+    prepared = prepare_sql(
+        "SELECT c.column_name FROM information_schema.tables AS t "
+        "JOIN information_schema.columns AS c USING (table_schema, table_name) "
+        "JOIN sales.orders AS o ON o.id = $1",
+        1,
+    )
+    assert prepared.metadata_views == {"tables", "columns"}
+    assert prepared.references == {("sales", "orders")}
+    assert prepared.statement.count("AS MATERIALIZED") == 2
+    assert prepared.statement.count("$2") == 2  # Shared internal scope, after caller parameters.
+    assert "ONLY sales.orders AS o" in prepared.statement
+
+
+def test_user_cannot_reference_the_internal_metadata_scope():
+    with pytest.raises(SqlPolicyError, match="parameter index"):
+        prepare_sql("SELECT table_name FROM information_schema.tables WHERE table_name = $1", 0)
+
+
+def test_metadata_scans_in_ctes_and_nested_queries_use_the_same_scope():
+    prepared = prepare_sql(
+        "WITH visible_metadata AS (SELECT table_schema FROM information_schema.tables) "
+        "SELECT * FROM visible_metadata WHERE EXISTS "
+        "(SELECT 1 FROM information_schema.tables AS t WHERE t.table_name = 'orders')",
+        0,
+    )
+    assert not prepared.references
+    assert prepared.metadata_views == {"tables"}
+    assert prepared.statement.count("AS MATERIALIZED") == 2
+    assert prepared.statement.count("$1") == 2

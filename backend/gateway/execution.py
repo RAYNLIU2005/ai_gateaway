@@ -34,7 +34,7 @@ from .sql_policy import SqlPolicyError, prepare_sql
 
 router = APIRouter(tags=["agent execution"])
 EXECUTION_PATH = "/api/sql-executions"
-POLICY_VERSION = "postgres17-mvp-2"
+POLICY_VERSION = "postgres17-mvp-3"
 agent_bearer = HTTPBearer(auto_error=False, scheme_name="AgentExecutionToken")
 TOKEN = re.compile(r"(?i:Bearer) (qgw_[A-Za-z0-9_-]{43})\Z")
 log = logging.getLogger("gateway.execution")
@@ -45,6 +45,7 @@ Conn = Connection[dict[str, Any]]
 class Admission:
     token_id: str
     statement: str = field(repr=False)
+    metadata_scope: list[dict[str, str]] | None = field(repr=False)
 
     @property
     def actor(self) -> str:
@@ -76,6 +77,7 @@ def write_admission(
     source: str | None,
     shape: str | None,
     grants: list[str],
+    metadata_views: frozenset[str],
     error: ApiError | None,
 ) -> None:
     token_id = token["id"] if token else None
@@ -114,6 +116,8 @@ def write_admission(
         details.update({"subject_type": subject_type, "subject_id": subject_id})
     if grants:
         details["grant_ids"] = grants
+    if metadata_views:
+        details["metadata_views"] = sorted(metadata_views)
     record(
         conn,
         request_id=rid,
@@ -153,12 +157,32 @@ def resolve_grants(conn: Conn, ctx: FeishuContext, refs: frozenset[tuple[str, st
     return ids
 
 
+def metadata_scope(conn: Conn, ctx: FeishuContext) -> list[dict[str, str]]:
+    subject_type, subject_id = ctx.subject()
+    return [
+        {"table_schema": row["schema"], "table_name": row["object_name"]}
+        for row in conn.execute(
+            """
+            SELECT o.schema, o.object_name FROM object_grants AS g
+            JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
+            WHERE g.subject_type=%s AND g.app_id=%s AND g.tenant_key=%s AND g.subject_id=%s
+              AND g.revoked_at IS NULL
+              AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'
+              AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
+            """,
+            (subject_type, ctx.app_id, ctx.tenant_key, subject_id),
+        )
+    ]
+
+
 def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCreate) -> Admission:
     token: dict[str, Any] | None = None
     trusted_context: FeishuContext | None = None
     shape: str | None = None
     source: str | None = None
     grants: list[str] = []
+    metadata_views: frozenset[str] = frozenset()
+    scope: list[dict[str, str]] | None = None
     error: ApiError | None = None
     statement: str | None = None
     with sv.management.connection() as conn:
@@ -189,19 +213,24 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
                     raise SqlPolicyError("Too many referenced objects")
                 shape = fingerprint(payload.sql)
                 statement = prepared.statement
+                metadata_views = prepared.metadata_views
             except (SqlPolicyError, ValueError, UnicodeError, RecursionError):
                 raise ApiError(
                     422, "unsupported_sql", "SQL is outside the supported read-only subset"
                 ) from None
             grants = resolve_grants(conn, ctx, prepared.references)
+            if metadata_views:
+                scope = metadata_scope(conn, ctx)
         except ApiError as exc:
             error = exc
-        write_admission(conn, rid, token, trusted_context, source, shape, grants, error)
+        write_admission(
+            conn, rid, token, trusted_context, source, shape, grants, metadata_views, error
+        )
     # The connection context above committed the decision and audit.
     if error:
         raise error
     assert token is not None and statement is not None
-    return Admission(token["id"], statement)
+    return Admission(token["id"], statement, scope)
 
 
 def finish(
@@ -265,7 +294,10 @@ async def read_business(
                 )
             await conn.execute("SET TRANSACTION READ ONLY")
             async with AsyncRawServerCursor(conn, f"gw_{uuid4().hex}") as cursor:
-                await cursor.execute(admission.statement, payload.parameters or None)
+                parameters: list[Any] = list(payload.parameters)
+                if admission.metadata_scope is not None:
+                    parameters.append(Jsonb(admission.metadata_scope))
+                await cursor.execute(admission.statement, parameters or None)
                 columns = [column.name for column in cursor.description or ()]
                 base = ExecutionResult(
                     request_id=rid, columns=columns, rows=[], row_count=0, truncated=False
@@ -312,7 +344,16 @@ async def with_disconnect(request: Request, work: Awaitable[ExecutionResult]) ->
 
 
 # Document the scheme in OpenAPI; admission checks raw headers and audits failures.
-@router.post(EXECUTION_PATH, response_model=ExecutionResult, dependencies=[Depends(agent_bearer)])
+@router.post(
+    EXECUTION_PATH,
+    response_model=ExecutionResult,
+    dependencies=[Depends(agent_bearer)],
+    description=(
+        "Execute one supported read-only SELECT. The restricted information_schema.tables "
+        "and information_schema.columns views show metadata only for the current subject's "
+        "authorized objects. Every direct business relation still requires an object grant."
+    ),
+)
 async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult:
     sv = cast(Services, request.app.state.services)
     rid: str = request.state.request_id

@@ -120,6 +120,25 @@ Swagger UI 默认关闭。需要浏览接口时，可在后端环境中设置 `G
 
 成功返回 `{request_id, columns, rows, row_count, truncated}`，`row_count` 为实际返回行数；错误返回 `{error: {code, message, request_id}}`。不要在获得超时、未知执行结果或断线时自动重试同一次 SQL；`message_id` 只用于追溯，不是幂等键。令牌支持撤销，轮换可先签发新令牌再撤销旧令牌，明文只在签发响应提供一次。
 
+### 查询表和列结构
+
+Agent 可用同一个 `POST /api/sql-executions` 查询下列两个受限元数据视图，无需单独审批元数据视图。仍需有效执行令牌、匹配的应用/租户和数据源，以及受信任的飞书上下文；群聊必须已启用。只返回**已登记且当前主体获授权**的对象：群聊只看群授权，私聊只看个人授权。没有可见对象时返回空结果；管理员的「对象目录」不是 Agent 的授权清单。
+
+| SQL 引用 | 可查询字段 |
+| --- | --- |
+| `information_schema.tables` | `table_schema`、`table_name`、`table_type` |
+| `information_schema.columns` | `table_schema`、`table_name`、`column_name`、`ordinal_position`、`data_type`、`is_nullable` |
+
+```sql
+SELECT table_schema, table_name
+FROM information_schema.tables
+WHERE table_type = 'BASE TABLE'
+  AND table_schema NOT IN ('pg_catalog', 'information_schema')
+ORDER BY table_schema, table_name;
+```
+
+要同时看到视图，可去掉 `table_type = 'BASE TABLE'`，或直接查询 `table_type`。查看列结构时可用 `SELECT column_name, ordinal_position, data_type, is_nullable FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position`，并把 Schema 和对象名作为请求参数传入。联表时使用别名限定列名，例如 `c.column_name`。其他系统目录、列默认表达式及额外元数据字段不开放。混合查询中的实际业务表或视图仍须逐个授权，元数据查询仍受审计、执行时间和结果限制。
+
 ## 审计和故障处理
 
 - 执行前 SQL 请求记录与放行审计同事务提交；失败直接返回 `audit_unavailable`，不会访问业务库。权限批准、令牌签发、撤销及相关审计也同事务提交。

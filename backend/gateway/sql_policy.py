@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pglast import ast, enums, get_postgresql_version, parse_sql
 from pglast.parser import ParseError
 from pglast.stream import RawStream
+from pglast.visitors import Visitor
 
 
 class SqlPolicyError(ValueError):
@@ -104,6 +105,17 @@ _CAST_TYPES = frozenset(
     }
 )
 _SYSTEM_COLUMNS = frozenset({"tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"})
+_METADATA_FIELDS = {
+    "tables": ("table_schema", "table_name", "table_type"),
+    "columns": (
+        "table_schema",
+        "table_name",
+        "column_name",
+        "ordinal_position",
+        "data_type",
+        "is_nullable",
+    ),
+}
 
 
 def _check_fields(node: ast.Node) -> None:
@@ -181,6 +193,7 @@ class _Inspector:
         self.parameter_count = parameter_count
         self.parameters: set[int] = set()
         self.relations: set[tuple[str, str]] = set()
+        self.metadata_ranges: list[ast.RangeVar] = []
         self.range_vars: list[ast.RangeVar] = []
 
     def _cte_scope(self, with_clause: ast.WithClause, visible: frozenset[str]) -> frozenset[str]:
@@ -228,6 +241,8 @@ class _Inspector:
                 if schema is None:
                     if value.relname not in visible:
                         raise SqlPolicyError("Tables and views must be schema-qualified")
+                elif schema == "information_schema" and value.relname in _METADATA_FIELDS:
+                    self.metadata_ranges.append(value)
                 elif schema.lower().startswith("pg_") or schema.lower() == "information_schema":
                     raise SqlPolicyError("System schemas are not permitted")
                 else:
@@ -293,13 +308,13 @@ def _parse(sql: str, parameter_count: int) -> tuple[ast.SelectStmt, _Inspector]:
 
     if len(inspector.parameters) != parameter_count:
         raise SqlPolicyError("SQL parameter references do not match the supplied count")
-    if not inspector.relations:
+    if not (inspector.relations or inspector.metadata_ranges):
         raise SqlPolicyError("At least one schema-qualified table or view is required")
     return statements[0].stmt, inspector
 
 
 def inspect_sql(sql: str, parameter_count: int) -> frozenset[tuple[str, str]]:
-    """Return all direct table/view references in one supported read-only SELECT."""
+    """Return direct business relations that require individual grants."""
     _, inspector = _parse(sql, parameter_count)
     return frozenset(inspector.relations)
 
@@ -308,18 +323,70 @@ def inspect_sql(sql: str, parameter_count: int) -> frozenset[tuple[str, str]]:
 class PreparedQuery:
     references: frozenset[tuple[str, str]]
     statement: str = field(repr=False)
+    metadata_views: frozenset[str]
+
+
+class _ScopeMetadata(Visitor):
+    """Replace catalog references with a fixed projection over the bound grant scope."""
+
+    def __init__(self, ranges: list[ast.RangeVar], scope_parameter: int) -> None:
+        self.remaining = {id(node) for node in ranges}
+        self.scans = {
+            name: self._scan(name, scope_parameter) for name in {n.relname for n in ranges}
+        }
+
+    @staticmethod
+    def _scan(name: str, scope_parameter: int) -> ast.SelectStmt:
+        fields = ", ".join(f"source.{field}" for field in _METADATA_FIELDS[name])
+        # A MATERIALIZED fence prevents user expressions from being pushed below the
+        # grant filter. Names are compared bytewise, not with database collation.
+        # The interpolated text contains only fixed identifiers and an internal slot number.
+        scan = parse_sql(f"""
+            WITH visible_metadata AS MATERIALIZED (
+                SELECT {fields}
+                FROM information_schema.{name} AS source
+                WHERE EXISTS (
+                    SELECT 1 FROM pg_catalog.jsonb_to_recordset(${scope_parameter}::pg_catalog.jsonb)
+                        AS allowed(table_schema pg_catalog.text, table_name pg_catalog.text)
+                    WHERE source.table_schema::pg_catalog.text COLLATE pg_catalog."C" = allowed.table_schema
+                      AND source.table_name::pg_catalog.text COLLATE pg_catalog."C" = allowed.table_name
+                )
+            )
+            SELECT * FROM visible_metadata
+        """)[0].stmt
+        assert isinstance(scan, ast.SelectStmt)
+        return scan
+
+    def visit_RangeVar(self, ancestors: object, node: ast.RangeVar) -> ast.RangeSubselect | None:
+        if id(node) not in self.remaining:
+            return None
+        self.remaining.remove(id(node))
+        return ast.RangeSubselect(
+            lateral=False,
+            subquery=self.scans[node.relname],
+            alias=node.alias if node.alias is not None else ast.Alias(aliasname=node.relname),
+        )
 
 
 def prepare_sql(sql: str, parameter_count: int) -> PreparedQuery:
-    """Disable inherited scans and execute only a round-trip-equivalent query."""
+    """Disable inherited scans, scope metadata and verify the emitted SQL round trip."""
     query, inspector = _parse(sql, parameter_count)
     for relation in inspector.range_vars:
         relation.inh = False
     try:
+        if inspector.metadata_ranges:
+            scope = _ScopeMetadata(inspector.metadata_ranges, parameter_count + 1)
+            scope(query)
+            if scope.remaining:
+                raise SqlPolicyError("Metadata references could not be safely scoped")
         statement = RawStream()(query)
         rendered = parse_sql(statement)
         if len(rendered) != 1 or rendered[0].stmt != query:
             raise SqlPolicyError("SQL cannot be safely normalized")
     except (ParseError, UnicodeError, RecursionError, NotImplementedError, TypeError):
         raise SqlPolicyError("SQL cannot be safely normalized") from None
-    return PreparedQuery(frozenset(inspector.relations), statement)
+    return PreparedQuery(
+        frozenset(inspector.relations),
+        statement,
+        frozenset(node.relname for node in inspector.metadata_ranges),
+    )
