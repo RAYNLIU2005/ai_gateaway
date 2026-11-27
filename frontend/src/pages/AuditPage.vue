@@ -37,7 +37,7 @@ const fields = computed(() => {
     ? [
         { label: '事件 ID', value: row.id },
         { label: '请求 ID', value: row.request_id },
-        { label: '事件时间（北京时间）', value: displayTime(row.created_at) },
+        { label: '事件时间', value: displayTime(row.created_at) },
         { label: '操作者', value: row.actor },
         { label: '行为', value: row.action },
         { label: '资源', value: row.resource },

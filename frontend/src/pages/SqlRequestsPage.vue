@@ -47,7 +47,7 @@ const fields = computed(() => {
     ? [
         { label: '请求 ID', value: row.request_id },
         { label: '状态', value: statusLabel(row.status) },
-        { label: '发生时间（北京时间）', value: displayTime(row.created_at) },
+        { label: '发生时间', value: displayTime(row.created_at) },
         { label: 'Agent', value: row.agent_name },
         { label: '会话类型', value: chatType(row.chat_type) },
         { label: '飞书会话 ID', value: row.chat_id },
@@ -58,7 +58,7 @@ const fields = computed(() => {
         { label: '返回列数', value: row.column_count },
         { label: '结果截断', value: row.truncated == null ? null : row.truncated ? '是' : '否' },
         { label: '耗时（毫秒）', value: row.elapsed_ms },
-        { label: '更新时间（北京时间）', value: displayTime(row.updated_at) },
+        { label: '更新时间', value: displayTime(row.updated_at) },
       ]
     : []
 })

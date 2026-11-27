@@ -19,6 +19,13 @@ it('在刷新按钮旁提供时间下拉框，默认选中最近 7 天', async (
   }
 })
 
+it('首页说明不单独标注统计时区', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})))
+  const html = await renderToString(createSSRApp(DashboardPage))
+  expect(html).toContain('查看 SQL 请求趋势、对象使用量和当前待审批数量。')
+  expect(html).not.toMatch(/香港时间|北京时间|UTC\+8/)
+})
+
 it('按所选时间读取同源统计，并可取消过时的请求', async () => {
   const fetch = vi.fn().mockImplementation(() => Response.json({}))
   vi.stubGlobal('fetch', fetch)

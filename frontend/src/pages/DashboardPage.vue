@@ -49,7 +49,7 @@ const label = (start: string) => (hourly.value ? start.slice(11, 16) : start.sli
   <PageTitle
     eyebrow="运行与审计"
     title="首页"
-    description="查看 SQL 请求趋势、对象使用量和当前待审批数量。统计时间为香港时间（UTC+8）。"
+    description="查看 SQL 请求趋势、对象使用量和当前待审批数量。"
   >
     <template #actions>
       <div class="w-36">

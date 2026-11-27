@@ -83,11 +83,11 @@ const fields = computed(() => {
         { label: '申请理由', value: row.reason },
         { label: '后台操作者', value: row.requested_by },
         ...(row.oa_status ? [{ label: '飞书发起人', value: row.oa_applicant_open_id }] : []),
-        { label: '申请时间（北京时间）', value: displayTime(row.created_at) },
+        { label: '申请时间', value: displayTime(row.created_at) },
         { label: '审批人', value: row.oa_status ? '飞书 OA' : row.decided_by },
         { label: '决定理由', value: row.decision_reason },
-        { label: '审批时间（北京时间）', value: displayTime(row.decided_at) },
-        { label: '更新时间（北京时间）', value: displayTime(row.updated_at) },
+        { label: '审批时间', value: displayTime(row.decided_at) },
+        { label: '更新时间', value: displayTime(row.updated_at) },
       ]
     : []
 })

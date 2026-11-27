@@ -94,7 +94,7 @@ onScopeDispose(() => controller.abort())
     <ErrorNotice :error="fault" :title="loaded ? '无法保存配置' : '无法加载配置'" />
     <Button v-if="!loaded && fault" type="button" variant="outline" @click="load">重试</Button>
     <p v-if="loaded" class="text-sm text-muted-foreground">
-      更新时间（北京时间）：{{ displayTime(updatedAt) }}
+      更新时间：{{ displayTime(updatedAt) }}
     </p>
     <form v-if="loaded" @submit.prevent="save">
       <fieldset :disabled="saving" class="space-y-5">
