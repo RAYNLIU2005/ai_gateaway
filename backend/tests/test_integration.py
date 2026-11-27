@@ -6,7 +6,8 @@ import logging
 import os
 import subprocess
 import sys
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -383,7 +384,8 @@ def test_department_pilot(env: Environment) -> None:
         )
         with psycopg.connect(env.business_owner_dsn) as business:
             count = business.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE usename='gw_reader'"
+                "SELECT count(*) FROM pg_stat_activity WHERE usename='gw_reader' "
+                "AND application_name <> 'gateway-catalog'"
             ).fetchone()
             assert count == (0,), "a denied query should not even open the execution pool"
 
@@ -571,3 +573,117 @@ def test_plaintext_ldap_login_without_certificate(env: Environment) -> None:
         )
         assert response.status_code == 200
         assert "admin_session" in response.cookies
+
+
+def wait_for_catalog(client: TestClient, condition: Callable[[dict[str, Any]], bool]):
+    deadline = time.monotonic() + 8
+    while True:
+        response = client.get("/api/admin/object-catalog", params={"limit": 100})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        if condition(data) or time.monotonic() >= deadline:
+            assert condition(data), data
+            return data
+        time.sleep(0.1)
+
+
+@pytest.mark.integration
+def test_periodic_catalog_preserves_registration_and_last_good_snapshot(env: Environment) -> None:
+    settings = replace(env.settings, catalog_sync_interval_seconds=1)
+    with (
+        psycopg.connect(env.business_owner_dsn, autocommit=True) as business,
+        psycopg.connect(env.migration_dsn, autocommit=True) as management,
+    ):
+        business.execute("CREATE SCHEMA catalog_fixture")
+        business.execute('CREATE TABLE catalog_fixture."Mixed.Name" (id integer)')
+        business.execute("CREATE MATERIALIZED VIEW catalog_fixture.mv AS SELECT 1 AS value")
+        business.execute("CREATE TABLE catalog_fixture.parts (id integer) PARTITION BY RANGE (id)")
+        business.execute("CREATE SEQUENCE catalog_fixture.skip_me")
+        management.execute(
+            "INSERT INTO gateway.approved_objects VALUES ('catalog_fixture', 'missing', 'table')"
+        )
+        try:
+
+            def find(items: list[dict[str, Any]], schema: str, name: str):
+                return next(
+                    (r for r in items if (r["schema"], r["object_name"]) == (schema, name)), None
+                )
+
+            with management.transaction():
+                management.execute("SELECT pg_advisory_xact_lock(740617093)")
+                management.execute("UPDATE gateway.catalog_sync_state SET last_attempt_at = NULL")
+                with TestClient(create_app(settings)) as client:
+                    assert client.get("/api/admin/object-catalog").status_code == 401
+                    Pilot(client, env).login(env.owner_username, env.owner_password)
+                    assert (
+                        find(
+                            client.get("/api/admin/object-catalog").json()["items"],
+                            "catalog_fixture",
+                            "Mixed.Name",
+                        )
+                        is None
+                    )
+                    # Keep this worker alive while another process holds the lock.
+                    assert find(
+                        client.get("/api/admin/objects").json()["items"],
+                        "catalog_fixture",
+                        "missing",
+                    )
+
+            with TestClient(create_app(settings)) as client:
+                Pilot(client, env).login(env.owner_username, env.owner_password)
+                first = wait_for_catalog(
+                    client, lambda d: find(d["items"], "catalog_fixture", "Mixed.Name") is not None
+                )
+                assert first["sync"]["status"] == "ok" and first["sync"]["last_success_at"]
+                assert (
+                    client.get("/api/admin/object-catalog", params={"limit": 1}).json()["total"]
+                    == first["total"]
+                )
+                assert find(first["items"], "catalog_fixture", "Mixed.Name") == {
+                    "schema": "catalog_fixture",
+                    "object_name": "Mixed.Name",
+                    "kind": "table",
+                    "registered": False,
+                    "discovered": True,
+                }
+                assert find(first["items"], "catalog_fixture", "mv")["kind"] == "materialized_view"
+                assert (
+                    find(first["items"], "catalog_fixture", "parts")["kind"] == "partitioned_table"
+                )
+                assert find(first["items"], "catalog_fixture", "missing")["discovered"] is False
+                assert find(first["items"], "pilot", "order_summary")["registered"] is True
+                assert not any(
+                    r["schema"].startswith("pg_")
+                    or r["schema"] == "information_schema"
+                    or r["object_name"] == "skip_me"
+                    for r in first["items"]
+                )
+                assert (
+                    find(
+                        client.get("/api/admin/objects").json()["items"],
+                        "catalog_fixture",
+                        "Mixed.Name",
+                    )
+                    is None
+                )
+                business.execute('DROP TABLE catalog_fixture."Mixed.Name"')
+                second = wait_for_catalog(
+                    client, lambda d: find(d["items"], "catalog_fixture", "Mixed.Name") is None
+                )
+                assert second["sync"]["last_success_at"] > first["sync"]["last_success_at"]
+
+            invalid = replace(
+                settings,
+                execution_dsn=make_conninfo(settings.execution_dsn, dbname="does_not_exist"),
+            )
+            with TestClient(create_app(invalid)) as client:
+                Pilot(client, env).login(env.owner_username, env.owner_password)
+                failed = wait_for_catalog(client, lambda d: d["sync"]["status"] == "failed")
+                assert failed["items"] == second["items"]
+                assert failed["sync"]["last_success_at"] == second["sync"]["last_success_at"]
+        finally:
+            management.execute(
+                "DELETE FROM gateway.approved_objects WHERE schema = 'catalog_fixture'"
+            )
+            business.execute("DROP SCHEMA catalog_fixture CASCADE")

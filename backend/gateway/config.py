@@ -34,6 +34,7 @@ class Settings:
     execution_concurrency: int = 4
     management_pool_size: int = 6
     swagger_ui_enabled: bool = False
+    catalog_sync_interval_seconds: int = 900
 
     def __post_init__(self) -> None:
         try:
@@ -92,6 +93,7 @@ class Settings:
             and 100 <= self.execution_timeout_ms <= 30000
             and 1 <= self.execution_concurrency <= 16
             and 1 <= self.management_pool_size <= 32
+            and 1 <= self.catalog_sync_interval_seconds <= 86400
         ):
             raise ValueError("One or more gateway limits are out of range")
 
@@ -139,4 +141,5 @@ class Settings:
             execution_timeout_ms=number("GATEWAY_EXECUTION_TIMEOUT_MS", 3000),
             execution_concurrency=number("GATEWAY_EXECUTION_CONCURRENCY", 4),
             management_pool_size=number("GATEWAY_MANAGEMENT_POOL_SIZE", 6),
+            catalog_sync_interval_seconds=number("GATEWAY_CATALOG_SYNC_INTERVAL_SECONDS", 900),
         )

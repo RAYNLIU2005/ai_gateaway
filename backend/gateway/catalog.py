@@ -1,0 +1,99 @@
+"""Periodic metadata-only discovery. Never used for SQL admission or registration."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from starlette.concurrency import run_in_threadpool
+
+from .config import Settings
+from .db import ManagementPool
+
+log = logging.getLogger("gateway.catalog")
+SYNC_LOCK = 740617093
+DISCOVERY_QUERY = """
+SELECT n.nspname AS schema, c.relname AS object_name,
+       CASE c.relkind WHEN 'r' THEN 'table' WHEN 'p' THEN 'partitioned_table'
+                      WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized_view'
+                      WHEN 'f' THEN 'foreign_table' END AS kind
+FROM pg_catalog.pg_class AS c
+JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.relpersistence <> 't'
+  AND lower(left(n.nspname, 3)) <> 'pg_' AND lower(n.nspname) <> 'information_schema'
+"""
+
+
+def discover(settings: Settings) -> list[dict[str, Any]]:
+    # Isolate background metadata work from the execution pool and never use management credentials.
+    with psycopg.connect(
+        settings.execution_dsn,
+        application_name="gateway-catalog",
+        connect_timeout=3,
+        options=(
+            "-c search_path=pg_catalog -c default_transaction_read_only=on -c client_encoding=UTF8 "
+            f"-c statement_timeout={settings.execution_timeout_ms} "
+            f"-c lock_timeout={settings.execution_timeout_ms}"
+        ),
+        row_factory=dict_row,
+    ) as business:
+        return business.execute(DISCOVERY_QUERY).fetchall()
+
+
+def sync_if_due(settings: Settings, management: ManagementPool) -> None:
+    with management.connection() as conn:
+        lock = conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS held", (SYNC_LOCK,)).fetchone()
+        if not lock or not lock["held"]:
+            return
+        due = conn.execute(
+            """
+            SELECT 1 FROM catalog_sync_state WHERE id=1 AND (
+                last_attempt_at IS NULL OR
+                last_attempt_at <= clock_timestamp() - make_interval(secs => %s)
+            )
+            """,
+            (settings.catalog_sync_interval_seconds,),
+        ).fetchone()
+        if not due:
+            return
+        try:
+            with conn.transaction():
+                snapshot = discover(settings)
+                conn.execute("DELETE FROM catalog_objects")
+                conn.execute(
+                    """
+                    INSERT INTO catalog_objects (schema, object_name, kind)
+                    SELECT schema, object_name, kind FROM jsonb_to_recordset(%s)
+                        AS o(schema text, object_name text, kind text)
+                    """,
+                    (Jsonb(snapshot),),
+                )
+        except psycopg.Error:
+            conn.execute("""
+                UPDATE catalog_sync_state SET status='failed', last_attempt_at=clock_timestamp()
+                WHERE id=1
+                """)
+            log.warning("Could not refresh the object catalog; retaining the previous snapshot")
+        else:
+            conn.execute("""
+                UPDATE catalog_sync_state SET status='ok', last_attempt_at=statement_timestamp(),
+                    last_success_at=statement_timestamp() WHERE id=1
+                """)
+
+
+async def run(settings: Settings, management: ManagementPool, stop: asyncio.Event) -> None:
+    # Check the shared timestamp so startup/restarts and multiple workers do not duplicate scans.
+    poll_seconds = min(settings.catalog_sync_interval_seconds, 5)
+    while not stop.is_set():
+        try:
+            await run_in_threadpool(sync_if_due, settings, management)
+        except psycopg.Error:
+            log.warning("Object catalog management state unavailable")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=poll_seconds)
+        except TimeoutError:
+            pass
