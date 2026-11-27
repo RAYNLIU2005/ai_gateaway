@@ -43,6 +43,19 @@ describe('管理 API 契约', () => {
     expect(fetch.mock.calls[1]?.[0]).toBe('/api/admin/feishu-subjects/person/ou%3Atest')
   })
 
+  it('为当前飞书主体提交所选授权 ID 和 CSRF', async () => {
+    const fetch = vi.fn().mockResolvedValue(reply(undefined, 204))
+    vi.stubGlobal('fetch', fetch)
+    const ids = ['a'.repeat(32), 'b'.repeat(32)]
+    const signal = new AbortController().signal
+    await adminApi.revokeSubjectGrants('group', 'oc:test', ids, me.csrf_token, signal)
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/admin/feishu-subjects/group/oc%3Atest/object-grants/revoke',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ grant_ids: ids }), signal }),
+    )
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('X-CSRF-Token')).toBe(me.csrf_token)
+  })
+
   it('登录不发送 CSRF；变更使用当前 me 的 CSRF；退出清除身份', async () => {
     const fresh = { ...me, csrf_token: 'fresh-fixture' }
     const fetch = vi

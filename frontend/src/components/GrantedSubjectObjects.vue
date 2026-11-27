@@ -4,6 +4,7 @@ import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import RecordSheet from '@/components/RecordSheet.vue'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { adminApi } from '@/lib/api'
 import type { FeishuSubject, GrantedSubjectObject } from '@/lib/contracts'
 import { kindLabel, subjectLabels } from '@/lib/display'
@@ -18,18 +19,28 @@ const grants = usePage('subject-object-grants', {
   enabled: open,
 })
 const canRevoke = computed(() => may('revokeGrant'))
-const revoking = shallowRef<GrantedSubjectObject | null>(null)
+type Revocation = { row: GrantedSubjectObject } | { ids: GrantedSubjectObject['id'][] }
+const revoking = shallowRef<Revocation | null>(null)
+const selection = ref(new Set<GrantedSubjectObject['id']>())
+const pageItems = computed(() => grants.page.value?.items ?? [])
+const pageChecked = computed(() => {
+  if (!selection.value.size) return false
+  return selection.value.size === pageItems.value.length ? true : 'indeterminate'
+})
 const revokeOpen = ref(false)
 const notice = ref('')
 watch([open, () => props.subject], () => {
   revokeOpen.value = false
   revoking.value = null
   notice.value = ''
+  selection.value.clear()
 })
+watch(grants.page, () => selection.value.clear())
 watch(canRevoke, (allowed) => {
   if (!allowed) {
     revokeOpen.value = false
     revoking.value = null
+    selection.value.clear()
   }
 })
 const columns: Column<GrantedSubjectObject>[] = [
@@ -41,23 +52,53 @@ const columns: Column<GrantedSubjectObject>[] = [
   { key: 'source', title: '来源', value: (row) => (row.approval_id ? '审批授权' : '直接授权') },
 ]
 
-function startRevoke(row: GrantedSubjectObject) {
+function choose(row: GrantedSubjectObject, checked: boolean) {
+  if (checked) selection.value.add(row.id)
+  else selection.value.delete(row.id)
+}
+
+function choosePage(checked: boolean) {
+  selection.value = new Set(checked ? pageItems.value.map((row) => row.id) : [])
+}
+
+function startRevoke(target: Revocation) {
   notice.value = ''
-  revoking.value = row
+  revoking.value = target
   revokeOpen.value = true
 }
 
 async function revoke(signal: AbortSignal) {
-  const row = revoking.value
-  if (!row) return false
-  await session.change((csrf) => adminApi.revokeGrant(row.id, csrf, signal), signal, 'revokeGrant')
+  const target = revoking.value
+  if (!target) return false
+  const { subject_type, subject_id } = props.subject
+  await session.change(
+    (csrf) =>
+      'row' in target
+        ? adminApi.revokeGrant(target.row.id, csrf, signal)
+        : adminApi.revokeSubjectGrants(subject_type, subject_id, target.ids, csrf, signal),
+    signal,
+    'revokeGrant',
+  )
 }
 
 function revoked() {
+  const target = revoking.value
   revoking.value = null
-  notice.value = '对象授权已移除。'
+  selection.value.clear()
+  notice.value =
+    target && 'ids' in target ? `所选 ${target.ids.length} 条授权已移除。` : '对象授权已移除。'
   void grants.reload()
 }
+
+const revokeDescription = computed(() => {
+  const target = revoking.value
+  if (!target) return ''
+  if ('ids' in target) {
+    return `移除 ${subjectLabels[props.subject.subject_type]}「${props.subject.name}」所选的 ${target.ids.length} 条授权。未选中的授权不受影响，历史记录保留。`
+  }
+  const row = target.row
+  return `移除 ${props.subject.name} 对 ${objectLabel(row)} 的授权（应用：${row.app_id}，租户：${row.tenant_key}）。其他范围的授权不受影响，历史记录保留。`
+})
 </script>
 
 <template>
@@ -82,13 +123,39 @@ function revoked() {
       :item-key="(row) => row.id"
       center-actions
     >
+      <template v-if="canRevoke" #toolbar>
+        <Button
+          type="button"
+          size="sm"
+          variant="destructive"
+          :disabled="!selection.size || !grants.page.value"
+          @click="startRevoke({ ids: [...selection] })"
+          >批量移除（{{ selection.size }}）</Button
+        >
+      </template>
+      <template v-if="canRevoke" #actionsHeader>
+        <div class="flex items-center justify-center gap-2">
+          <Checkbox
+            :model-value="pageChecked"
+            :aria-label="pageChecked === true ? '取消全选本页授权' : '全选本页授权'"
+            @update:model-value="(value) => choosePage(value === true)"
+          />
+          <span>操作</span>
+        </div>
+      </template>
       <template v-if="canRevoke" #actions="{ item }">
+        <Checkbox
+          class="self-center"
+          :model-value="selection.has(item.id)"
+          :aria-label="`选择 ${objectLabel(item)} 的授权（应用：${item.app_id}，租户：${item.tenant_key}）`"
+          @update:model-value="(value) => choose(item, value === true)"
+        />
         <Button
           type="button"
           size="sm"
           variant="ghost"
           class="text-destructive"
-          @click="startRevoke(item)"
+          @click="startRevoke({ row: item })"
           >移除授权</Button
         >
       </template>
@@ -96,12 +163,8 @@ function revoked() {
     <ActionDialog
       v-if="open && canRevoke"
       v-model:open="revokeOpen"
-      title="移除对象授权"
-      :description="
-        revoking
-          ? `移除 ${subject.name} 对 ${objectLabel(revoking)} 的授权（应用：${revoking.app_id}，租户：${revoking.tenant_key}）。其他范围的授权不受影响，历史记录保留。`
-          : '移除后，此项授权不再生效。'
-      "
+      :title="revoking && 'ids' in revoking ? '批量移除对象授权' : '移除对象授权'"
+      :description="revokeDescription"
       submit-label="确认移除"
       destructive
       :submit="revoke"

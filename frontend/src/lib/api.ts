@@ -267,6 +267,20 @@ export const adminApi = {
       body,
       signal,
     ),
+  revokeSubjectGrants: (
+    type: SubjectType,
+    id: Identifier,
+    grantIds: Identifier[],
+    csrf: string,
+    signal?: AbortSignal,
+  ) =>
+    mutate(
+      'POST',
+      `/feishu-subjects/${type}/${part(id)}/object-grants/revoke`,
+      csrf,
+      { grant_ids: grantIds },
+      signal,
+    ),
   revokeGrant: (id: Identifier, csrf: string, signal?: AbortSignal) =>
     mutate('DELETE', `/object-grants/${part(id)}`, csrf, undefined, signal),
   apply: (body: Application, csrf: string, signal?: AbortSignal) =>
