@@ -644,6 +644,18 @@ def test_department_pilot(env: Environment) -> None:
         assert sorted(response.status_code for response in outcomes) == [201, 409]
         grants = pilot.get("permissions")["items"]
         assert len(grants) == 2 and all(row["updated_at"] for row in grants)
+        with psycopg.connect(env.settings.management_dsn) as conn:
+            grant_id = grants[0]["id"]
+            stamp = conn.execute(
+                "SELECT updated_at FROM gateway.object_grants WHERE id=%s", (grant_id,)
+            ).fetchone()
+            assert (
+                conn.execute(
+                    "UPDATE gateway.object_grants SET updated_at=NULL WHERE id=%s RETURNING updated_at",
+                    (grant_id,),
+                ).fetchone()
+                == stamp
+            )
         metadata = pilot.execute(TABLE_METADATA).json()
         assert metadata["columns"] == ["table_schema", "table_name"]
         assert metadata["rows"] == [["pilot", "orders"]] and not metadata["truncated"]
@@ -1554,6 +1566,11 @@ def test_catalog_schema_exclusions_apply_to_snapshot_and_scan(env: Environment) 
                 initial = client.get(settings_path)
                 assert initial.status_code == 200, initial.text
                 assert initial.json() == {**defaults, "updated_at": None}
+                with psycopg.connect(env.settings.management_dsn) as conn:
+                    assert conn.execute(
+                        "UPDATE gateway.catalog_settings SET revision=revision WHERE id=1 "
+                        "RETURNING updated_at"
+                    ).fetchone() == (None,)
                 view = wait_for_catalog(
                     client, lambda d: any(r["schema"] == "devxcatalog_rule" for r in d["items"])
                 )
@@ -1863,7 +1880,8 @@ def test_admin_approval_uses_registered_person_for_oa(
         def make_due() -> None:
             with psycopg.connect(env.settings.management_dsn) as conn:
                 conn.execute(
-                    "UPDATE gateway.approvals SET oa_next_attempt_at = now() WHERE id = %s",
+                    "UPDATE gateway.approvals SET oa_next_attempt_at=now(), updated_at=NULL "
+                    "WHERE id=%s",
                     (entry_id,),
                 )
 
@@ -2199,9 +2217,9 @@ def test_record_updates_use_database_timestamps_without_relaxing_acl(env: Enviro
     with psycopg.connect(env.settings.management_dsn, autocommit=True) as conn:
         assert conn.execute(
             "INSERT INTO gateway.sql_requests (request_id, status, updated_at) "
-            "VALUES (%s, 'executing', NULL) RETURNING updated_at",
+            "VALUES (%s, 'executing', NULL) RETURNING updated_at IS NOT NULL",
             (request_id,),
-        ).fetchone() == (None,)
+        ).fetchone() == (True,)
         with pytest.raises(InsufficientPrivilege):
             conn.execute(
                 "UPDATE gateway.sql_requests SET updated_at=now() WHERE request_id=%s",
@@ -2218,7 +2236,15 @@ def test_record_updates_use_database_timestamps_without_relaxing_acl(env: Enviro
             "UPDATE gateway.catalog_sync_state SET last_attempt_at=clock_timestamp() WHERE id=1 "
             "RETURNING updated_at IS NOT NULL"
         ).fetchone() == (True,)
-        assert conn.execute(
+        rate_limit_stamp = conn.execute(
             "INSERT INTO gateway.login_rate_limits (bucket, count, expires_at) "
-            "VALUES ('updated-at-fixture', 1, now()) RETURNING updated_at IS NOT NULL"
-        ).fetchone() == (True,)
+            "VALUES ('updated-at-fixture', 1, now()) RETURNING updated_at"
+        ).fetchone()
+        assert rate_limit_stamp is not None and rate_limit_stamp[0] is not None
+        assert (
+            conn.execute(
+                "UPDATE gateway.login_rate_limits SET updated_at='2000-01-01 00:00:00+00' "
+                "WHERE bucket='updated-at-fixture' RETURNING updated_at"
+            ).fetchone()
+            == rate_limit_stamp
+        )
