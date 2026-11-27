@@ -51,14 +51,14 @@ const fields = computed(() => {
   <PageTitle
     eyebrow="运行与审计"
     title="审计记录"
-    description="查看管理操作、访问决策和关联请求。审计记录只读，不可编辑或删除。"
+    description="查看管理操作、权限变更及其他非 SQL 执行事件。SQL 执行请前往「SQL 执行记录」。"
   />
   <nav class="flex flex-wrap gap-2" aria-label="审计记录类型">
     <Button as-child :variant="permissionHistory ? 'outline' : 'secondary'">
       <RouterLink
         :to="{ name: 'audit-events' }"
         :aria-current-value="permissionHistory ? 'false' : 'page'"
-        >全部审计事件</RouterLink
+        >审计事件</RouterLink
       >
     </Button>
     <Button as-child :variant="permissionHistory ? 'secondary' : 'outline'">
@@ -77,7 +77,7 @@ const fields = computed(() => {
         ? '权限变更发生后将显示在这里。'
         : requestId
           ? '没有找到关联事件，请核对完整请求 ID 或清除筛选。'
-          : '管理与执行事件记录后将显示在这里。'
+          : '管理操作和其他非 SQL 执行事件记录后将显示在这里。'
     "
     :source="records"
     :columns="columns"
@@ -102,7 +102,10 @@ const fields = computed(() => {
   >
     <DetailState :loading="loading" :error="fault" @retry="record.reload()" />
     <template #actions
-      ><Button v-if="selected?.request_id" variant="outline" as-child
+      ><Button
+        v-if="selected?.action === 'sql.original_read' && selected.request_id"
+        variant="outline"
+        as-child
         ><RouterLink :to="{ name: 'sql-requests', query: { request_id: selected.request_id } }"
           >查找关联 SQL 请求<ArrowUpRight aria-hidden="true" /></RouterLink></Button
     ></template>

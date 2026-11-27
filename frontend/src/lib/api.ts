@@ -154,6 +154,7 @@ export function list<K extends Collection>(
 ): Promise<CollectionPage<K>> {
   const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) })
   if (query.request_id) params.set('request_id', query.request_id)
+  if (collection === 'audit-events') params.set('exclude_sql_execution', 'true')
   if (collection === 'object-catalog' || collection === 'subject-object-catalog') {
     if (query.catalog_search) params.set('search', query.catalog_search)
     if (query.catalog_schema) params.set('schema', query.catalog_schema)

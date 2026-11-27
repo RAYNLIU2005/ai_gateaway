@@ -110,9 +110,14 @@ def audit_events(
     limit: Limit = 25,
     offset: Offset = 0,
     request_id: RequestFilter = None,
+    exclude_sql_execution: bool = False,
 ):
     require(admin, *RECORD_READ_ROLES)
     query = audit_summary_query()
+    if exclude_sql_execution:
+        query = query.where(
+            ~AuditEvent.action.startswith("sql.") | (AuditEvent.action == "sql.original_read")
+        )
     if request_id is not None:
         query = query.where(AuditEvent.request_id == request_id)
     return list_page(request, query, limit, offset)

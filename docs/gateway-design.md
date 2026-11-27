@@ -77,7 +77,7 @@ flowchart LR
 | 首页（登录默认页） | 今天、昨天、最近 7 天、最近 30 天 | 请求状态、成功率、分时趋势、已放行对象排行与当前待审批数；按香港时间汇总，不读业务库。 |
 | SQL 执行记录 | 时间、请求 ID、调用方、会话类型、飞书会话 ID、用户 ID、数据源、状态 | 显示 SQL 指纹、耗时、实际返回行列数、是否截断、错误分类及审批关联；仅所有者可单独查看原文，并审计每次读取。 |
 | SQL 运行验证 | 所有者可填写 SQL、数据源和已核验的飞书上下文，并按请求 ID 查询 | 联调时可在当前页面复用临时输入的执行令牌，请求原有接口并展示当次结果或错误；不持久化令牌或结果行。 |
-| 审计记录 | 时间、请求 ID、行为、主体、会话类型、飞书会话 ID、用户 ID、决策结果 | 查看放行或拒绝原因、策略版本、管理操作对象及必要的脱敏变更摘要。 |
+| 审计记录 | 时间、请求 ID、行为、主体、会话类型、飞书会话 ID、用户 ID、决策结果 | 查看管理操作、权限变更、对象发现决策及必要的脱敏摘要；包括 SQL 原文读取审计，但不展示 SQL 执行放行、拒绝或完成事件。执行状态在 SQL 执行记录页查看，后端仍保留执行审计。 |
 | 执行令牌 | 调用方、令牌标识、状态、到期时间 | 经授权的管理员创建、轮换或撤销智能体令牌；明文只在创建时显示，不出现在列表或日志。 |
 | 对象目录配置 | 按完整名称或字面前缀排除 Schema | 仅 `owner` 可读取和保存。规则与审计在管理库同事务保存，立即过滤目录、授权明细和直接授权候选，并触发后台重新扫描；不改变已有登记、审批或执行权限。 |
 | 对象目录 | Schema、对象名、类型、登记及发现状态、最近成功同步时间 | 从管理库读取后台定时发现快照，支持组合检索 Schema 与关键词并分页；未登记对象不会进入申请清单，快照失败保留上次成功结果。可逐对象查看个人及群的授权，并筛选未生效或已撤销记录。 |
@@ -112,7 +112,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `GET /api/admin/dashboard?range=last_7_days` | 四个后台角色可读；仅管理会话。`range` 为 `today`、`yesterday`、`last_7_days`（默认）、`last_30_days`，其他值返回 `422`。返回 `timezone`、`granularity`、各状态 `counts`、`pending_approvals`、按时间升序且补零的 `trend`（`start`、`total`）、已放行 `objects`（`schema`、`object_name`、`request_count`）。 |
 | `GET /api/admin/sql-requests` · `GET /api/admin/sql-requests/{id}` | 分页查询 SQL 请求及脱敏详情。 |
 | `GET /api/admin/sql-requests/{id}/sql` | 仅 `owner`，审计写入成功后返回 `{"sql":"..."}`，响应禁止缓存。其他管理员返回 `403`；不存在、未留存或过期返回 `404 sql_original_unavailable`。 |
-| `GET /api/admin/audit-events` · `GET /api/admin/audit-events/{id}` | 分页查询审计摘要（支持按请求 ID 过滤）与事件详情。 |
+| `GET /api/admin/audit-events` · `GET /api/admin/audit-events/{id}` | 分页查询审计摘要（支持按请求 ID 过滤）与事件详情。管理后台列表传 `exclude_sql_execution=true`，在统计总数和分页前排除 `sql.*` 执行事件，但保留 `sql.original_read`；不传时仍返回全部事件。 |
 | `GET /api/admin/object-catalog` · `GET /api/admin/objects` | 前者根据目录排除规则分页返回发现与登记对象的并集、同步状态及每项 `direct_grant_state`（`registered`、`review_required`、`unsupported`）；`schema` 为区分大小写的精确名称筛选，可与 `search` 组合；`search` 为最多 127 字符的 `schema.对象名` 不区分大小写字面子串搜索。后者仍只返回登记对象，供审批申请选择。四个后台角色均可读取。 |
 | `GET /api/admin/object-catalog/settings` · `PATCH /api/admin/object-catalog/settings` | 仅 `owner` 可读取或整体保存 `excluded_schemas`、`excluded_prefixes` 两组规则。PATCH 沿用管理端 CSRF 校验，发生变更时记录 `catalog.settings_updated`。 |
 | `GET /api/admin/object-catalog/grants` | 四个后台角色均可通过 `schema` + `object_name` 分页查询对象授权；可按 `subject_type` 筛选，默认只返回有效网关授权，`include_inactive=true` 同时返回未生效和撤销记录。返回 `subject_name`，群和个人名称来自同一主体目录；授权范围仍按应用与租户隔离。对象不存在于目录时返回 404。 |

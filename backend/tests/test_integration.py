@@ -732,6 +732,9 @@ def test_department_pilot(env: Environment) -> None:
         assert all("details" not in event for event in audits)
         assert "details" in pilot.get(f"audit-events/{audits[0]['id']}")
         audit_id = audits[0]["id"]
+        filtered_path = f"audit-events?request_id={rid}&exclude_sql_execution=true&limit=1"
+        filtered = pilot.get(filtered_path)
+        assert filtered["total"] == 0 and filtered["items"] == []
         path = f"/api/admin/sql-requests/{rid}/sql"
         with pilot.as_role("approver") as headers:
             assert client.get(path, headers=headers).status_code == 403
@@ -757,6 +760,10 @@ def test_department_pilot(env: Environment) -> None:
                 event["action"] == "sql.original_read"
                 for event in pilot.get(f"audit-events?request_id={rid}")["items"]
             )
+            filtered = pilot.get(filtered_path)
+            assert filtered["total"] == 1
+            assert [item["action"] for item in filtered["items"]] == ["sql.original_read"]
+            assert pilot.get(f"{filtered_path}&offset=1")["items"] == []
             with psycopg.connect(env.migration_dsn) as management:
                 stored = management.execute(
                     "SELECT ciphertext, expires_at - created_at "

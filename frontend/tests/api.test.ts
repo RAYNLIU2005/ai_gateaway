@@ -30,6 +30,19 @@ describe('管理 API 契约', () => {
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).has('X-CSRF-Token')).toBe(false)
   })
 
+  it('审计列表在服务端分页和请求 ID 筛选前排除 SQL 执行事件', async () => {
+    const fetch = vi.fn().mockResolvedValue(reply({ items: [], total: 0, limit: 20, offset: 20 }))
+    vi.stubGlobal('fetch', fetch)
+    await list('audit-events', { limit: 20, offset: 20, request_id: 'req-1' })
+    const url = new URL(fetch.mock.calls[0]?.[0], 'https://example.test')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      limit: '20',
+      offset: '20',
+      request_id: 'req-1',
+      exclude_sql_execution: 'true',
+    })
+  })
+
   it('按类型筛选主体，并使用联合键改名', async () => {
     const fetch = vi
       .fn()

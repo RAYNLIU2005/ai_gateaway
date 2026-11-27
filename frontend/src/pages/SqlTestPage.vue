@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
-import { RouterLink } from 'vue-router'
 import DetailState from '@/components/DetailState.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
@@ -357,15 +356,10 @@ function lookUp() {
         </div>
         <p class="break-all text-muted-foreground">请求 ID：{{ item.request_id }}</p>
         <h3 class="font-medium">实际数据源与飞书参数</h3>
-        <p class="text-muted-foreground">以下来自该请求的审计记录；未记录的值显示为 null。</p>
+        <p class="text-muted-foreground">以下来自该请求的运行记录；未记录的值显示为 null。</p>
         <pre class="max-h-72 overflow-auto rounded-md border bg-muted p-3">{{
           auditedContext
         }}</pre>
-        <Button variant="outline" size="sm" as-child>
-          <RouterLink :to="{ name: 'audit-events', query: { request_id: item.request_id } }">
-            查看关联审计
-          </RouterLink>
-        </Button>
       </div>
     </CardContent>
   </Card>

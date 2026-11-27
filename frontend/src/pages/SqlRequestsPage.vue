@@ -132,7 +132,7 @@ const fields = computed(() => {
       </section>
       <Button v-if="selected" variant="outline" as-child
         ><RouterLink :to="{ name: 'audit-events', query: { request_id: selected.request_id } }"
-          >查看关联审计<ArrowUpRight aria-hidden="true" /></RouterLink
+          >查看原文读取审计<ArrowUpRight aria-hidden="true" /></RouterLink
       ></Button>
     </template>
   </RecordSheet>
