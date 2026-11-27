@@ -6,13 +6,14 @@ import {
   toValue,
   watch,
   type MaybeRefOrGetter,
+  type ShallowRef,
 } from 'vue'
 import { list } from './api'
-import type { Collection, Collections, Page } from './contracts'
+import type { Collection, CollectionPage, Collections, ObjectGrantFilter, Page } from './contracts'
 import { session } from './session'
 
-export type PageSource<T> = {
-  page: Readonly<{ value: Page<T> | null }>
+export type PageSource<T, P extends Page<T> = Page<T>> = {
+  page: Readonly<{ value: P | null }>
   loading: Readonly<{ value: boolean }>
   fault: Readonly<{ value: unknown }>
   previous: () => void
@@ -26,13 +27,15 @@ export function usePage<K extends Collection>(
     limit?: number
     filter?: MaybeRefOrGetter<string>
     enabled?: MaybeRefOrGetter<boolean>
+    objectGrants?: MaybeRefOrGetter<ObjectGrantFilter | undefined>
   } = {},
-): PageSource<Collections[K]> {
-  const page = shallowRef<Page<Collections[K]> | null>(null)
+): PageSource<Collections[K], CollectionPage<K>> {
+  const page: ShallowRef<CollectionPage<K> | null> = shallowRef(null)
   const fault = shallowRef<unknown>(null)
   const loading = ref(false)
   const source = computed(() => toValue(collection))
   const requestId = computed(() => toValue(options.filter)?.trim() ?? '')
+  const objectGrants = computed(() => toValue(options.objectGrants))
   const enabled = computed(() => toValue(options.enabled) ?? true)
   const limit = options.limit ?? 20
   let controller: AbortController | undefined
@@ -50,7 +53,12 @@ export function usePage<K extends Collection>(
     try {
       const filters = requestId.value ? { request_id: requestId.value } : {}
       const result = await session.read(
-        () => list(source.value, { limit, offset, ...filters }, pending.signal),
+        () =>
+          list(
+            source.value,
+            { limit, offset, ...filters, object_grants: objectGrants.value },
+            pending.signal,
+          ),
         pending.signal,
       )
       if (pending.signal.aborted) return
@@ -67,7 +75,9 @@ export function usePage<K extends Collection>(
     }
   }
 
-  watch([source, requestId, enabled, session.identity], () => void load(0), { immediate: true })
+  watch([source, requestId, objectGrants, enabled, session.identity], () => void load(0), {
+    immediate: true,
+  })
   onScopeDispose(() => controller?.abort())
   return {
     page,

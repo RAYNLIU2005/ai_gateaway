@@ -179,6 +179,11 @@ class Grant(Output):
     revoked_at: datetime | None
 
 
+class CatalogGrant(Grant):
+    group_name: str | None
+    status: Literal["effective", "group_disabled", "revoked", "object_unregistered"]
+
+
 class SqlSummary(Output):
     request_id: str
     agent_name: str | None

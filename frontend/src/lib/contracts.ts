@@ -26,6 +26,7 @@ export interface PageQuery {
   limit: number
   offset: number
   request_id?: string
+  object_grants?: ObjectGrantFilter
 }
 export interface Administrator extends Identity {
   enabled: boolean
@@ -66,6 +67,19 @@ export interface ObjectRef {
 export interface RegistryObject extends ObjectRef {
   kind: string
 }
+export interface CatalogObject extends RegistryObject {
+  registered: boolean
+  discovered: boolean
+}
+export interface CatalogSync {
+  status: 'pending' | 'ok' | 'failed'
+  last_attempt_at: string | null
+  last_success_at: string | null
+}
+export interface ObjectGrantFilter extends ObjectRef {
+  subject_type?: SubjectType
+  include_inactive?: boolean
+}
 export interface Subject {
   subject_type: SubjectType
   app_id: string
@@ -77,6 +91,10 @@ export interface Permission extends Subject, ObjectRef {
   approval_id: Identifier | null
   created_at: string
   revoked_at: string | null
+}
+export interface CatalogGrant extends Permission {
+  group_name: string | null
+  status: 'effective' | 'group_disabled' | 'revoked' | 'object_unregistered'
 }
 export interface Application extends Subject {
   objects: ObjectRef[]
@@ -132,6 +150,8 @@ export interface Collections {
   'execution-tokens': ExecutionToken
   groups: Group
   objects: RegistryObject
+  'object-catalog': CatalogObject
+  'object-catalog/grants': CatalogGrant
   permissions: Permission
   approvals: ApprovalSummary
   'sql-requests': SqlRequestSummary
@@ -139,6 +159,8 @@ export interface Collections {
   'permission-changes': AuditEventSummary
 }
 export type Collection = keyof Collections
+export type CollectionPage<K extends Collection> = Page<Collections[K]> &
+  (K extends 'object-catalog' ? { sync: CatalogSync } : unknown)
 export interface Details {
   approvals: Approval
   'sql-requests': SqlRequest

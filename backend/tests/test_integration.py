@@ -491,8 +491,61 @@ def test_department_pilot(env: Environment) -> None:
         personal_grant = next(
             row for row in pilot.get("permissions")["items"] if row["subject_type"] == "person"
         )
+        grant_route = "object-catalog/grants?schema=pilot&object_name=orders"
+        scoped = pilot.post(
+            "groups",
+            {
+                "app_id": "cli_pilot",
+                "tenant_key": "second_tenant",
+                "chat_id": "oc_pilot_group",
+                "name": "Disabled group in another tenant",
+            },
+        ).json()
+        assert not scoped["enabled"]
+        scoped_app = pilot.post(
+            "approvals",
+            {
+                "subject_type": "group",
+                "app_id": "cli_pilot",
+                "tenant_key": "second_tenant",
+                "subject_id": "oc_pilot_group",
+                "objects": [{"schema": "pilot", "object_name": "orders"}],
+                "reason": "check tenant isolation",
+            },
+        ).json()
+        pilot.post(f"approvals/{scoped_app['id']}/decisions", decision, who="approver")
+        current = pilot.get(grant_route)
+        assert {(g["subject_type"], g["subject_id"]) for g in current["items"]} == {
+            ("group", "oc_pilot_group"),
+            ("person", "ou_direct"),
+        }
+        assert all(g["status"] == "effective" for g in current["items"])
+        assert pilot.get(f"{grant_route}&limit=1")["total"] == 2
+        assert pilot.get(f"{grant_route}&subject_type=person")["items"][0]["group_name"] is None
+        groups = pilot.get(f"{grant_route}&subject_type=group&include_inactive=true")["items"]
+        assert {(g["tenant_key"], g["group_name"], g["status"]) for g in groups} == {
+            ("tenant_pilot", "Pilot group", "effective"),
+            ("second_tenant", "Disabled group in another tenant", "group_disabled"),
+        }
+        assert (
+            pilot.get("object-catalog/grants?schema=pilot&object_name=order_summary")["total"] == 1
+        )
+        with pilot.as_role("approver") as headers:
+            assert client.get(f"/api/admin/{grant_route}", headers=headers).status_code == 200
+            assert (
+                client.get(
+                    "/api/admin/object-catalog/grants?schema=wrong&object_name=orders",
+                    headers=headers,
+                ).status_code
+                == 404
+            )
+        client.cookies.clear()
+        assert client.get(f"/api/admin/{grant_route}").status_code == 401
         pilot.delete(f"object-grants/{personal_grant['id']}")
         pilot.execute(context=person, expected=403, code="object_not_granted")
+        assert pilot.get(f"{grant_route}&subject_type=person")["items"] == []
+        history = pilot.get(f"{grant_route}&subject_type=person&include_inactive=true")["items"]
+        assert [(g["id"], g["status"]) for g in history] == [(personal_grant["id"], "revoked")]
 
         with psycopg.connect(env.migration_dsn, autocommit=True) as management:
             management.execute("ALTER TABLE gateway.audit_events RENAME TO audit_unavailable")
