@@ -26,6 +26,7 @@ export interface PageQuery {
   limit: number
   offset: number
   request_id?: string
+  subject_type?: SubjectType
   object_grants?: ObjectGrantFilter
 }
 export interface Administrator extends Identity {
@@ -50,16 +51,12 @@ export interface IssueToken extends Pick<ExecutionToken, 'name' | 'app_id' | 'te
 export interface IssuedToken extends ExecutionToken {
   token: string
 }
-export interface Group {
-  id: Identifier
-  app_id: string
-  tenant_key: string
-  chat_id: string
+export interface FeishuSubject {
+  subject_type: SubjectType
+  subject_id: string
   name: string
-  enabled: boolean
 }
-export type CreateGroup = Omit<Group, 'id' | 'enabled'> & { enabled?: boolean }
-export type UpdateGroup = Partial<Pick<Group, 'name' | 'enabled'>>
+export type UpdateFeishuSubject = Pick<FeishuSubject, 'name'>
 export interface ObjectRef {
   schema: string
   object_name: string
@@ -93,8 +90,8 @@ export interface Permission extends Subject, ObjectRef {
   revoked_at: string | null
 }
 export interface CatalogGrant extends Permission {
-  group_name: string | null
-  status: 'effective' | 'group_disabled' | 'revoked' | 'object_unregistered'
+  subject_name: string
+  status: 'effective' | 'revoked' | 'object_unregistered'
 }
 export interface Application extends Subject {
   objects: ObjectRef[]
@@ -148,7 +145,7 @@ export interface AuditEvent extends AuditEventSummary {
 export interface Collections {
   administrators: Administrator
   'execution-tokens': ExecutionToken
-  groups: Group
+  'feishu-subjects': FeishuSubject
   objects: RegistryObject
   'object-catalog': CatalogObject
   'object-catalog/grants': CatalogGrant

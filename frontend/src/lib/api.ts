@@ -12,8 +12,9 @@ import type {
   UpdateAdministrator,
   IssueToken,
   IssuedToken,
-  CreateGroup,
-  UpdateGroup,
+  FeishuSubject,
+  SubjectType,
+  UpdateFeishuSubject,
   Application,
   ApprovalDecision,
 } from './contracts'
@@ -142,6 +143,8 @@ export function list<K extends Collection>(
 ): Promise<CollectionPage<K>> {
   const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) })
   if (query.request_id) params.set('request_id', query.request_id)
+  if (collection === 'feishu-subjects' && query.subject_type)
+    params.set('subject_type', query.subject_type)
   if (collection === 'object-catalog/grants' && query.object_grants) {
     const { schema, object_name, subject_type, include_inactive } = query.object_grants
     params.set('schema', schema)
@@ -213,10 +216,15 @@ export const adminApi = {
     mutate<IssuedToken>('POST', '/execution-tokens', csrf, body, signal),
   revokeToken: (id: Identifier, csrf: string, signal?: AbortSignal) =>
     mutate('DELETE', `/execution-tokens/${part(id)}`, csrf, undefined, signal),
-  createGroup: (body: CreateGroup, csrf: string, signal?: AbortSignal) =>
-    mutate('POST', '/groups', csrf, body, signal),
-  updateGroup: (id: Identifier, body: UpdateGroup, csrf: string, signal?: AbortSignal) =>
-    mutate('PATCH', `/groups/${part(id)}`, csrf, body, signal),
+  createFeishuSubject: (body: FeishuSubject, csrf: string, signal?: AbortSignal) =>
+    mutate('POST', '/feishu-subjects', csrf, body, signal),
+  updateFeishuSubject: (
+    type: SubjectType,
+    id: string,
+    body: UpdateFeishuSubject,
+    csrf: string,
+    signal?: AbortSignal,
+  ) => mutate('PATCH', `/feishu-subjects/${type}/${part(id)}`, csrf, body, signal),
   revokeGrant: (id: Identifier, csrf: string, signal?: AbortSignal) =>
     mutate('DELETE', `/object-grants/${part(id)}`, csrf, undefined, signal),
   apply: (body: Application, csrf: string, signal?: AbortSignal) =>

@@ -34,7 +34,12 @@ export const router = createRouter({
           name: 'approvals',
           component: () => import('@/pages/ApprovalsPage.vue'),
         },
-        { path: 'groups', name: 'groups', component: () => import('@/pages/GroupsPage.vue') },
+        { path: 'groups', redirect: { name: 'feishu-subjects' } },
+        {
+          path: 'feishu-subjects',
+          name: 'feishu-subjects',
+          component: () => import('@/pages/FeishuSubjectsPage.vue'),
+        },
         { path: 'objects', name: 'objects', component: () => import('@/pages/ObjectsPage.vue') },
         {
           path: 'administrators',

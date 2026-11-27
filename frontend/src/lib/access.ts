@@ -11,7 +11,7 @@ const abilities = {
   manageAdministrators: ['owner'],
   manageTokens: ['owner'],
   useSqlTestConsole: ['owner'],
-  manageGroups: ['owner', 'operator'],
+  manageFeishuSubjects: ['owner', 'operator'],
   applyGrant: ['owner', 'operator'],
   revokeGrant: ['owner', 'operator'],
   decideApproval: ['owner', 'approver'],

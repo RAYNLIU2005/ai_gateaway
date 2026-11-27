@@ -9,7 +9,14 @@ import {
   type ShallowRef,
 } from 'vue'
 import { list } from './api'
-import type { Collection, CollectionPage, Collections, ObjectGrantFilter, Page } from './contracts'
+import type {
+  Collection,
+  CollectionPage,
+  Collections,
+  ObjectGrantFilter,
+  Page,
+  SubjectType,
+} from './contracts'
 import { session } from './session'
 
 export type PageSource<T, P extends Page<T> = Page<T>> = {
@@ -26,6 +33,7 @@ export function usePage<K extends Collection>(
   options: {
     limit?: number
     filter?: MaybeRefOrGetter<string>
+    subjectType?: MaybeRefOrGetter<SubjectType | undefined>
     enabled?: MaybeRefOrGetter<boolean>
     objectGrants?: MaybeRefOrGetter<ObjectGrantFilter | undefined>
   } = {},
@@ -36,6 +44,7 @@ export function usePage<K extends Collection>(
   const source = computed(() => toValue(collection))
   const requestId = computed(() => toValue(options.filter)?.trim() ?? '')
   const objectGrants = computed(() => toValue(options.objectGrants))
+  const subjectType = computed(() => toValue(options.subjectType))
   const enabled = computed(() => toValue(options.enabled) ?? true)
   const limit = options.limit ?? 20
   let controller: AbortController | undefined
@@ -56,7 +65,13 @@ export function usePage<K extends Collection>(
         () =>
           list(
             source.value,
-            { limit, offset, ...filters, object_grants: objectGrants.value },
+            {
+              limit,
+              offset,
+              ...filters,
+              subject_type: subjectType.value,
+              object_grants: objectGrants.value,
+            },
             pending.signal,
           ),
         pending.signal,
@@ -75,9 +90,13 @@ export function usePage<K extends Collection>(
     }
   }
 
-  watch([source, requestId, objectGrants, enabled, session.identity], () => void load(0), {
-    immediate: true,
-  })
+  watch(
+    [source, requestId, objectGrants, subjectType, enabled, session.identity],
+    () => void load(0),
+    {
+      immediate: true,
+    },
+  )
   onScopeDispose(() => controller?.abort())
   return {
     page,
