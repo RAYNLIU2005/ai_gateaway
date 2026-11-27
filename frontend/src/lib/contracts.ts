@@ -68,6 +68,10 @@ export interface CatalogObject extends RegistryObject {
   registered: boolean
   discovered: boolean
 }
+export interface CatalogSettings {
+  excluded_schemas: string[]
+  excluded_prefixes: string[]
+}
 export interface CatalogSync {
   status: 'pending' | 'ok' | 'failed'
   last_attempt_at: string | null

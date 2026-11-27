@@ -3,6 +3,7 @@ import type {
   Collection,
   PageQuery,
   CollectionPage,
+  CatalogSettings,
   Identifier,
   DetailCollection,
   Details,
@@ -204,6 +205,10 @@ export const adminApi = {
   login: (body: LoginInput, signal?: AbortSignal) =>
     request<SessionResponse>('/auth/login', { method: 'POST', body, signal }),
   logout: (csrf: string) => mutate('POST', '/auth/logout', csrf),
+  catalogSettings: (signal?: AbortSignal) =>
+    request<CatalogSettings>('/object-catalog/settings', { signal }),
+  updateCatalogSettings: (body: CatalogSettings, csrf: string, signal?: AbortSignal) =>
+    mutate<CatalogSettings>('PATCH', '/object-catalog/settings', csrf, body, signal),
   createAdministrator: (body: CreateAdministrator, csrf: string, signal?: AbortSignal) =>
     mutate('POST', '/administrators', csrf, body, signal),
   updateAdministrator: (

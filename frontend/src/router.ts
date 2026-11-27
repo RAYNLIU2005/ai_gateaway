@@ -42,6 +42,11 @@ export const router = createRouter({
         },
         { path: 'objects', name: 'objects', component: () => import('@/pages/ObjectsPage.vue') },
         {
+          path: 'catalog-settings',
+          name: 'catalog-settings',
+          component: () => import('@/pages/CatalogSettingsPage.vue'),
+        },
+        {
           path: 'administrators',
           name: 'administrators',
           component: () => import('@/pages/AdministratorsPage.vue'),
@@ -81,6 +86,7 @@ router.beforeEach(async (to, from) => {
   if (to.name === 'login') return session.identity.value ? { name: 'sql-requests' } : true
   if (session.identity.value) {
     if (to.name === 'sql-test' && !may('useSqlTestConsole')) return { name: 'sql-requests' }
+    if (to.name === 'catalog-settings' && !may('manageCatalogSettings')) return { name: 'objects' }
     return true
   }
   redirectingToLogin = true
