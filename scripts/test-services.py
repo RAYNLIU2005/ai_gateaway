@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run a command with disposable PostgreSQL 17 and loopback LDAPS/LDAP test fixtures.
+"""Run a command with disposable PostgreSQL and loopback LDAPS/LDAP test fixtures.
 
-Requires a non-root user, PostgreSQL 17, OpenLDAP (with MDB), and openssl.
+Requires a non-root user, PostgreSQL, OpenLDAP (with MDB), and openssl.
 PG_BIN, SLAPD, and LDAP_SCHEMA_DIR override native installation discovery.
 """
 
@@ -25,12 +25,12 @@ from contextlib import ExitStack, closing, suppress
 from pathlib import Path
 
 HOST = "127.0.0.1"
-PG_HOMEBREW = Path("/opt/homebrew/opt/postgresql@17/bin")
 LDAP_HOMEBREW = Path("/opt/homebrew/opt/openldap")
 SCHEMAS = ("core.schema", "cosine.schema", "inetorgperson.schema")
 SUFFIX = "dc=gateway,dc=test"
 BASE_DN = f"ou=people,{SUFFIX}"
 BIND_DN = f"cn=lookup,{SUFFIX}"
+PG_TOOLS = ("initdb", "postgres", "pg_ctl", "psql")
 PG_ROLES = (
     ("MANAGEMENT", "gw_management_app", "gw_management"),
     ("MIGRATION", "gw_migrator", "gw_management"),
@@ -69,14 +69,25 @@ def executable(name: str | Path) -> Path:
 def postgres_bin() -> Path:
     if override := os.environ.get("PG_BIN"):
         return Path(override).expanduser().absolute()
-    if sys.platform == "darwin" and (PG_HOMEBREW / "initdb").is_file():
-        return PG_HOMEBREW
+    directories = [Path(directory) for directory in os.get_exec_path()]
     if initdb := shutil.which("initdb"):
-        return Path(initdb).resolve().parent
-    for directory in (Path("/usr/lib/postgresql/17/bin"), Path("/usr/pgsql-17/bin")):
-        if (directory / "initdb").is_file():
-            return directory
-    raise FixtureError("PostgreSQL 17 not found; add initdb to PATH or set PG_BIN")
+        directories.append(Path(initdb).resolve().parent)
+    if sys.platform == "darwin":
+        directories += [
+            directory
+            for prefix in (Path("/opt/homebrew/opt"), Path("/usr/local/opt"))
+            for directory in (
+                prefix / "postgresql/bin",
+                *sorted(prefix.glob("postgresql@*/bin"), reverse=True),
+            )
+        ]
+    else:
+        directories += sorted(Path("/usr/lib/postgresql").glob("*/bin"), reverse=True)
+        directories += sorted(Path("/usr").glob("pgsql-*/bin"), reverse=True)
+    for directory in directories:
+        if all(shutil.which(str(directory.absolute() / name)) for name in PG_TOOLS):
+            return directory.absolute()
+    raise FixtureError("PostgreSQL server tools not found; add their bin to PATH or set PG_BIN")
 
 
 def private_postgres_bin(root: Path, bin_dir: Path) -> Path:
@@ -237,12 +248,7 @@ def start_postgres(
     stack: ExitStack, root: Path, reservation: socket.socket, shutdown: Shutdown
 ) -> dict[str, str]:
     bin_dir = private_postgres_bin(root, postgres_bin())
-    initdb, postgres, pg_ctl, psql = (
-        executable(bin_dir / name) for name in ("initdb", "postgres", "pg_ctl", "psql")
-    )
-    version = checked([initdb, "--version"])
-    if not re.search(r"\(PostgreSQL\) 17\.", version):
-        raise FixtureError(f"need PostgreSQL 17 (set PG_BIN); found {version.strip()}")
+    initdb, postgres, pg_ctl, psql = (executable(bin_dir / name) for name in PG_TOOLS)
     # Do not let a developer's libpq settings or psqlrc redirect bootstrap connections.
     env = {name: value for name, value in os.environ.items() if not name.startswith("PG")}
     port = reservation.getsockname()[1]

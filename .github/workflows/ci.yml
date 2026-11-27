@@ -47,7 +47,8 @@ jobs:
         env:
           UV_PYTHON: '3.12'
         run: |
-          brew install postgresql@17 openldap
-          export PG_BIN="$(brew --prefix postgresql@17)/bin"
+          brew install postgresql@16 postgresql@17 openldap
           export SLAPD="$(brew --prefix openldap)/libexec/slapd"
-          make integration
+          for formula in postgresql@16 postgresql@17; do
+            PG_BIN="$(brew --prefix "$formula")/bin" make integration
+          done

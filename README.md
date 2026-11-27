@@ -3,7 +3,7 @@
 一个用于部门内部试点的只读 SQL 网关。外部 Agent 验证飞书身份，再提交 SQL 和可信会话；本项目只认证 Agent 和范围，不直接对接飞书。管理后台使用 shadcn-vue，后端使用 FastAPI，业务库和管理库分别使用 PostgreSQL。
 
 - **群聊**按群授权，**私聊**按个人授权；两者互不兜底。
-- 首期仅允许 PostgreSQL 17 单条、受限 `SELECT`。所有真实引用须带 schema，且逐个匹配 `schema + 对象名`；直接查询不隐式读取继承子表或分区。
+- 首期仅允许 PostgreSQL 单条、受限 `SELECT`。所有真实引用须带 schema，且逐个匹配 `schema + 对象名`；直接查询不隐式读取继承子表或分区。
 - 所有者可从对象目录批量直接授权选中的表或视图（未登记项须先复核），也可使用审批流程；两者均不按单条 SQL 审批。撤销后后续请求立即失去权限。
 - 网关不保存 SQL 原文、参数、聊天正文和结果行。SQL 记录提供结构指纹、对象授权 ID 和执行结果状态。数据库及其他部署组件的日志也必须按下文验收。
 
@@ -24,11 +24,11 @@ make check
 使用真实测试服务验收（不会访问现有数据库或企业 LDAP）：
 
 ```sh
-# macOS，可按需安装而不要启动常驻服务：brew install postgresql@17 openldap
+# macOS 示例：安装目标版本的 PostgreSQL 和 OpenLDAP，不需要启动常驻服务
 make integration
 ```
 
-测试启动器在临时目录、随机回环端口启动两套数据库和生成测试 CA 的 OpenLDAP，结束后清理。原生二进制未在 PATH 时可设置 `PG_BIN`、`SLAPD`、`LDAP_SCHEMA_DIR`。覆盖管理登录、令牌、权限审批、群聊/私聊隔离、拒绝审计、双库角色隔离和查询资源限制。该链路用模拟 Agent 请求；真实飞书消息映射由试点 Agent 维护人联调。
+测试启动器在临时目录、随机回环端口启动两套数据库和生成测试 CA 的 OpenLDAP，结束后清理。原生二进制未在 PATH 时可设置 `PG_BIN`、`SLAPD`、`LDAP_SCHEMA_DIR`。覆盖管理登录、令牌、权限审批、群聊/私聊隔离、拒绝审计、双库角色隔离和查询资源限制。该链路用模拟 Agent 请求；真实飞书消息映射由试点 Agent 维护人联调。CI 在 PostgreSQL 16 和 17 上运行此验收，这不是部署版本限制。部署或升级前，用 `PG_BIN` 指向目标版本的二进制目录运行 `make integration`；如果两库版本不同，两个目标版本都应验证，并在目标部署组合上验证迁移、执行与权限边界。
 
 ## 部门试点配置
 
@@ -152,7 +152,7 @@ ORDER BY table_schema, table_name;
 
 ### 生产上线门槛：业务 PostgreSQL 日志
 
-应用脱敏错误响应不能阻止 PostgreSQL 自己记录 SQL。由有参数配置权限的 DBA 在业务 PostgreSQL 17 实例上设置角色与数据库的会话默认值。下例用 `gw_reader` 和 `gw_business` 代指实际执行角色和数据库；连接使用预先配置的 libpq service 和独立凭证文件，命令行不填写密码。无需给网关运行账号授予超级用户或参数 `SET` 权限。
+应用脱敏错误响应不能阻止 PostgreSQL 自己记录 SQL。由有参数配置权限的 DBA 在业务 PostgreSQL 实例上设置角色与数据库的会话默认值，并核对目标版本是否支持所用参数。下例用 `gw_reader` 和 `gw_business` 代指实际执行角色和数据库；连接使用预先配置的 libpq service 和独立凭证文件，命令行不填写密码。无需给网关运行账号授予超级用户或参数 `SET` 权限。
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 'service=gateway-business-dba' <<'SQL'

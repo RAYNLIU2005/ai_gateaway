@@ -1,4 +1,4 @@
-"""Department-pilot acceptance over isolated PostgreSQL 17 and OpenLDAP."""
+"""Department-pilot acceptance over isolated PostgreSQL databases and OpenLDAP."""
 
 from __future__ import annotations
 

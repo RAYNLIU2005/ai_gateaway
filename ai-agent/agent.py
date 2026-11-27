@@ -37,7 +37,6 @@ KNOWN_ERRORS = frozenset(
         "execution_outcome_pending",
         "execution_timed_out",
         "execution_unavailable",
-        "execution_version_unsupported",
         "invalid_execution_token",
         "object_not_granted",
         "query_failed",

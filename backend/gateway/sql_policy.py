@@ -1,4 +1,4 @@
-"""Fail-closed syntactic policy for the PostgreSQL 17 gateway.
+"""Fail-closed syntactic policy using the pinned PostgreSQL 17 parser.
 
 The executor must bind parameters out of band and parse the same SQL under the
 same lexer settings (UTF-8, standard_conforming_strings=on), with search_path
