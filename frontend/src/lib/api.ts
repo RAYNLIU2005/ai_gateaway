@@ -2,7 +2,7 @@ import type {
   Collections,
   Collection,
   PageQuery,
-  Page,
+  CollectionPage,
   Identifier,
   DetailCollection,
   Details,
@@ -139,10 +139,17 @@ export function list<K extends Collection>(
   collection: K,
   query: PageQuery,
   signal?: AbortSignal,
-): Promise<Page<Collections[K]>> {
+): Promise<CollectionPage<K>> {
   const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) })
   if (query.request_id) params.set('request_id', query.request_id)
-  return request<Page<Collections[K]>>(`/${collection}?${params}`, { signal }).then((page) => {
+  if (collection === 'object-catalog/grants' && query.object_grants) {
+    const { schema, object_name, subject_type, include_inactive } = query.object_grants
+    params.set('schema', schema)
+    params.set('object_name', object_name)
+    if (subject_type) params.set('subject_type', subject_type)
+    if (include_inactive) params.set('include_inactive', 'true')
+  }
+  return request<CollectionPage<K>>(`/${collection}?${params}`, { signal }).then((page) => {
     if (
       !page ||
       !Array.isArray(page.items) ||

@@ -1,9 +1,31 @@
-from fastapi import APIRouter, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request
+from psycopg import sql
 
 from .. import schemas as s
 from .common import RECORD_READ_ROLES, Limit, Offset, User, found, require, services
 
 router = APIRouter(prefix="/object-catalog")
+
+
+GRANTS_QUERY = sql.SQL("""
+WITH grants AS (
+    SELECT g.id, g.subject_type, g.subject_id, g.app_id, g.tenant_key, g.schema, g.object_name,
+           g.approval_id, g.created_at, g.revoked_at, c.name AS group_name,
+           CASE WHEN g.revoked_at IS NOT NULL THEN 'revoked'
+                WHEN NOT %s THEN 'object_unregistered'
+                WHEN g.subject_type = 'group' AND c.enabled IS DISTINCT FROM TRUE THEN 'group_disabled'
+                ELSE 'effective' END AS status
+    FROM object_grants AS g
+    LEFT JOIN chat_groups AS c ON g.subject_type = 'group' AND c.app_id = g.app_id
+        AND c.tenant_key = g.tenant_key AND c.chat_id = g.subject_id
+    WHERE g.schema = %s AND g.object_name = %s
+      AND g.subject_type = coalesce(%s, g.subject_type)
+), filtered AS (
+    SELECT * FROM grants WHERE %s OR status = 'effective'
+)
+""")
 
 
 @router.get("", response_model=s.CatalogPage)
@@ -25,3 +47,42 @@ def objects(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0
             (limit, offset),
         ).fetchall()
     return {"items": rows, "total": count["total"], "limit": limit, "offset": offset, "sync": sync}
+
+
+@router.get("/grants", response_model=s.Page[s.CatalogGrant])
+def object_grants(
+    request: Request,
+    admin: User,
+    schema_name: Annotated[
+        str, Query(alias="schema", min_length=1, max_length=63, pattern=r"^[^\x00]+$")
+    ],
+    object_name: Annotated[str, Query(min_length=1, max_length=63, pattern=r"^[^\x00]+$")],
+    subject_type: s.SubjectType | None = None,
+    include_inactive: bool = False,
+    limit: Limit = 25,
+    offset: Offset = 0,
+):
+    require(admin, *RECORD_READ_ROLES)
+    with services(request).management.connection() as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        obj = found(
+            conn.execute(
+                "SELECT registered FROM object_catalog WHERE schema=%s AND object_name=%s",
+                (schema_name, object_name),
+            ).fetchone()
+        )
+        params = (obj["registered"], schema_name, object_name, subject_type, include_inactive)
+        count = found(
+            conn.execute(
+                GRANTS_QUERY + sql.SQL("SELECT count(*) AS total FROM filtered"), params
+            ).fetchone()
+        )
+        rows = conn.execute(
+            GRANTS_QUERY
+            + sql.SQL("""
+                SELECT * FROM filtered ORDER BY subject_type, created_at DESC, id DESC
+                LIMIT %s OFFSET %s
+                """),
+            (*params, limit, offset),
+        ).fetchall()
+    return {"items": rows, "total": count["total"], "limit": limit, "offset": offset}

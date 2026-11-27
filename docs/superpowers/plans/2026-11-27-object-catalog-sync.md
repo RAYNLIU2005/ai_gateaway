@@ -18,6 +18,6 @@
 
 ## Task 2: Per-object grants and directory UI
 
-- [ ] Add real integration cases for application, tenant, and object scoping and effective/disabled/revoked statuses. Add frontend tests for qualified names and request filters.
-- [ ] Add paginated `GET /api/admin/object-catalog/grants`, and connect the directory to snapshot status and a row-level authorization detail panel. Preserve the approved-only picker.
-- [ ] Update role/API acceptance documentation and run `make check` and `make integration`; commit the module.
+- [x] Add real integration cases for application, tenant, and object scoping and effective/disabled/revoked statuses. Add frontend tests for qualified names and request filters.
+- [x] Add paginated `GET /api/admin/object-catalog/grants`, and connect the directory to snapshot status and a row-level authorization detail panel. Preserve the approved-only picker.
+- [x] Update role/API acceptance documentation and run `make check` and `make integration`; commit the module.

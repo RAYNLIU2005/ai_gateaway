@@ -17,7 +17,13 @@ export const displayTime = (value: string | null | undefined) => {
 }
 export const subjectLabels: Record<SubjectType, string> = { group: '飞书群', person: '私聊用户' }
 export const kindLabel = (kind: string) =>
-  ({ table: '表', view: '视图', materialized_view: '物化视图' })[kind] ?? kind
+  ({
+    table: '表',
+    partitioned_table: '分区表',
+    foreign_table: '外部表',
+    view: '视图',
+    materialized_view: '物化视图',
+  })[kind] ?? kind
 export const statusLabels: Record<string, string> = {
   pending: '待审批',
   approved: '已批准',
