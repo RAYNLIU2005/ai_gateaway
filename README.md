@@ -30,6 +30,24 @@ make integration
 
 测试启动器在临时目录、随机回环端口启动两套数据库和生成测试 CA 的 OpenLDAP，结束后清理。原生二进制未在 PATH 时可设置 `PG_BIN`、`SLAPD`、`LDAP_SCHEMA_DIR`。覆盖管理登录、令牌、权限审批、群聊/私聊隔离、拒绝审计、双库角色隔离和查询资源限制。该链路用模拟 Agent 请求；真实飞书消息映射由试点 Agent 维护人联调。CI 在 PostgreSQL 16 和 17 上运行此验收，这不是部署版本限制。部署或升级前，用 `PG_BIN` 指向目标版本的二进制目录运行 `make integration`；如果两库版本不同，两个目标版本都应验证，并在目标部署组合上验证迁移、执行与权限边界。
 
+## Docker Compose 部署（外部双库）
+
+Compose 只构建和运行 `backend` 与 `frontend`（Nginx），不创建 PostgreSQL、LDAP 或测试 Agent。两个数据库必须提前配置，管理库与业务库使用**不同库名、不同账号**，业务账号只读。先在受控环境执行下节的管理库迁移和首次 Owner 初始化；Compose 不自动迁移，也不会把迁移凭证传入运行容器。
+
+1. 使用支持 `env_file.format: raw` 的 Docker Compose（2.30.0 或更高版本）。在仓库根目录执行 `install -m 600 .env.compose.example .env.compose`，然后编辑未纳入 Git 的 `.env.compose`。这一文件按字面读取：每行 `KEY=value`，不要给值再加引号，也不要用 `source` 加载。
+2. 分别填写 `GATEWAY_MANAGEMENT_DB_` 和 `GATEWAY_EXECUTION_DB_` 下的 `HOST`（IP 或域名）、`PORT`（默认 `5432`）、`NAME`、`USER`、`PASSWORD`。`HOST` 必须是从容器可达的地址，容器里的 `127.0.0.1` 不指向宿主机。旧部署也可分别改用 `GATEWAY_MANAGEMENT_DSN`、`GATEWAY_EXECUTION_DSN`；同一库只能选一种写法，使用 DSN 时删掉该库的全部拆分字段行。
+3. 拆分字段默认 `SSLMODE=verify-full`。将 PostgreSQL CA 放入 `deploy/certs/`，按库设置 `SSLROOTCERT` 为 `/run/gateway-certs/` 下的证书路径。使用 IP 时证书必须与 IP 匹配。LDAP 使用私有 CA 时也将 CA 放在同一目录，并设置 `GATEWAY_LDAP_CA_FILE`。如需改用其他证书目录，设置 `GATEWAY_CERT_DIR`；证书需允许容器内非特权用户读取，容器只读挂载该目录，不要放入私钥。
+4. 配置 `GATEWAY_ADMIN_ORIGIN` 为实际 HTTPS 源，保留 `GATEWAY_SECURE_COOKIE=true`。默认仅发布宿主机 `127.0.0.1:8080`，可通过 `GATEWAY_HTTP_PORT` 更改；宿主机 HTTPS 反代转发到此入口，前端页面和 `/api` 同源。后端不发布端口，也不信任转发的客户端 IP，因此该部署的登录 IP 限流由所有经同一 Nginx 实例进入的客户端共享。
+
+```sh
+# --env-file /dev/null 防止 Compose 自动读取开发用的 .env；后端仍读取 .env.compose。
+docker compose --env-file /dev/null config --quiet
+docker compose --env-file /dev/null up --build -d --wait
+curl --fail http://127.0.0.1:8080/readyz
+```
+
+`/readyz` 检查管理库连接和迁移表，不验证业务查询权限；上线前仍须按下节验证真实双库权限。不要把展开后的 Compose 配置、数据库密码或应用密钥输出到日志。
+
 ## 部门试点配置
 
 1. 建立**不同数据库、不同角色、不同连接池**。管理库需要迁移所有者及非所有者的应用账号；业务库需要只读执行账号。业务账号不授予 `TEMP`、写操作或管理库连接权限，仅授予测试对象所需的 `USAGE`/`SELECT`。同一实例也须显式撤销两库面向 `PUBLIC` 的连接权并分别授权。生产连接请配置 PostgreSQL TLS 证书校验。

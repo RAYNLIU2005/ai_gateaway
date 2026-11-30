@@ -1,0 +1,13 @@
+**
+!pyproject.toml
+!uv.lock
+!gateway/
+!gateway/**
+!migrations/
+!migrations/*.sql
+!swagger/
+!swagger/package.json
+!swagger/package-lock.json
+**/__pycache__
+**/*.pyc
+**/.env*
