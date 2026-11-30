@@ -2780,3 +2780,75 @@ def test_record_updates_use_database_timestamps_without_relaxing_acl(env: Enviro
             ).fetchone()
             == rate_limit_stamp
         )
+
+
+@pytest.mark.integration
+def test_regex_grant_sources_reconcile_and_respect_explicit_revocation(env: Environment) -> None:
+    from gateway.admin.grant_service import exclude_automatic, grant_objects
+    from gateway.regex_grants import reconcile
+    from gateway.schemas import ObjectRef
+
+    settings = replace(env.settings, regex_grant_schemas=("pilot",))
+    subject = "oc_" + uuid4().hex
+    with (
+        psycopg.connect(env.migration_dsn, options="-c search_path=gateway") as owner,
+        management_pool(settings) as pool,
+    ):
+        owner.execute("INSERT INTO feishu_subjects VALUES ('group', %s, 'Regex test')", (subject,))
+        owner.execute(
+            "INSERT INTO catalog_objects VALUES ('pilot', 'orders', 'table') ON CONFLICT DO NOTHING"
+        )
+        rule_a, rule_b = uuid4().hex, uuid4().hex
+        for rule in (rule_a, rule_b):
+            owner.execute(
+                """INSERT INTO regex_grant_rules (id, subject_type, subject_id, app_id, schema, approved_pattern)
+                   VALUES (%s, 'group', %s, 'cli_regex_test', 'pilot', 'orders')""",
+                (rule, subject),
+            )
+        owner.execute("""UPDATE catalog_sync_state SET status='ok', last_success_at=now(),
+                   attempted_rules_revision=(SELECT revision FROM catalog_settings)""")
+        owner.commit()
+        engine = management_engine(pool)
+
+        def grants() -> tuple[int, int]:
+            return owner.execute(
+                """SELECT count(*) FILTER (WHERE revoked_at IS NULL),
+                          (SELECT count(*) FROM regex_grant_sources s JOIN regex_grant_rules r
+                           ON r.id=s.rule_id WHERE r.subject_id=%s)
+                   FROM object_grants WHERE subject_id=%s""",
+                (subject, subject),
+            ).fetchone()  # type: ignore[return-value]
+
+        try:
+            with Session(engine) as session, session.begin():
+                reconcile(session, settings)
+            assert grants() == (1, 2)
+            with Session(engine) as session, session.begin():
+                grant_objects(
+                    session,
+                    subject_type="group",
+                    subject_id=subject,
+                    app_id="cli_regex_test",
+                    refs=[ObjectRef(schema="pilot", object_name="orders")],
+                    approval_id=None,
+                )
+            owner.execute("UPDATE regex_grant_rules SET active_pattern=NULL WHERE id=%s", (rule_a,))
+            owner.execute("UPDATE catalog_sync_state SET status='failed'")
+            owner.commit()
+            with Session(engine) as session, session.begin():
+                reconcile(session, settings)
+            assert grants() == (1, 2)
+            with Session(engine) as session, session.begin():
+                exclude_automatic(session, ("group", subject, "cli_regex_test", "pilot", "orders"))
+            assert grants() == (1, 0)  # The independent manual source remains.
+            owner.execute("UPDATE catalog_sync_state SET status='ok', last_success_at=now()")
+            owner.commit()
+            with Session(engine) as session, session.begin():
+                reconcile(session, settings)
+            assert grants() == (1, 0)
+        finally:
+            engine.dispose()
+            owner.execute("DELETE FROM regex_grant_rules WHERE subject_id=%s", (subject,))
+            owner.execute("DELETE FROM regex_grant_exclusions WHERE subject_id=%s", (subject,))
+            owner.execute("DELETE FROM object_grants WHERE subject_id=%s", (subject,))
+            owner.execute("DELETE FROM feishu_subjects WHERE subject_id=%s", (subject,))

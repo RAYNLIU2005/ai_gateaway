@@ -106,6 +106,7 @@ class ObjectGrant(UpdatedRow, Base):
     approval_id: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
     revoked_at: Mapped[datetime | None]
+    manual_source: Mapped[bool] = mapped_column(server_default=FetchedValue())
 
 
 class SqlRequest(UpdatedRow, Base):
@@ -140,4 +141,37 @@ class AuditEvent(Base):
     action: Mapped[str]
     resource: Mapped[str]
     details: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
+
+
+class RegexGrantRule(Base):
+    __tablename__ = "regex_grant_rules"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    subject_type: Mapped[str]
+    subject_id: Mapped[str]
+    app_id: Mapped[str]
+    schema: Mapped[str]
+    generation: Mapped[int] = mapped_column(BigInteger, server_default=FetchedValue())
+    active_pattern: Mapped[str | None]
+    active_generation: Mapped[int | None] = mapped_column(BigInteger)
+    approved_pattern: Mapped[str | None]
+    last_snapshot_at: Mapped[datetime | None]
+    last_sync_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
+
+
+class RegexGrantSource(Base):
+    __tablename__ = "regex_grant_sources"
+    rule_id: Mapped[str] = mapped_column(primary_key=True)
+    object_name: Mapped[str] = mapped_column(primary_key=True)
+    grant_id: Mapped[str]
+
+
+class RegexGrantExclusion(Base):
+    __tablename__ = "regex_grant_exclusions"
+    subject_type: Mapped[str] = mapped_column(primary_key=True)
+    subject_id: Mapped[str] = mapped_column(primary_key=True)
+    app_id: Mapped[str] = mapped_column(primary_key=True)
+    schema: Mapped[str] = mapped_column(primary_key=True)
+    object_name: Mapped[str] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())

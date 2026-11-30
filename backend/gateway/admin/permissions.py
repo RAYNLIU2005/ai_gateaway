@@ -24,7 +24,7 @@ from .common import (
     require,
     services,
 )
-from .grant_service import grant_objects
+from .grant_service import exclude_automatic, grant_key, grant_objects
 from .models import ApprovedObject, AuditEvent, ExecutionToken, FeishuSubject, ObjectGrant
 from .records import audit_summary_query
 
@@ -274,10 +274,19 @@ def batch_revoke_subject_grants(
             update(ObjectGrant)
             .where(*scope, ObjectGrant.revoked_at.is_(None))
             .values(revoked_at=func.now())
-            .returning(ObjectGrant.id, ObjectGrant.approval_id)
+            .returning(ObjectGrant)
         )
-        for entry_id, approval_id in rows:
-            event(session, request, admin, "grant.revoked", entry_id, approval_id=approval_id)
+        for row in rows.scalars():
+            if exclude_automatic(session, grant_key(row)):
+                event(
+                    session,
+                    request,
+                    admin,
+                    "regex_rule.object_excluded",
+                    row.id,
+                    key=grant_key(row),
+                )
+            event(session, request, admin, "grant.revoked", row.id, approval_id=row.approval_id)
     return Response(status_code=204)
 
 
@@ -290,10 +299,19 @@ def revoke_grant(entry_id: ID, request: Request, admin: Editor) -> Response:
             update(ObjectGrant)
             .where(ObjectGrant.id == entry_id, ObjectGrant.revoked_at.is_(None))
             .values(revoked_at=func.now())
-            .returning(ObjectGrant.approval_id)
-        ).one_or_none()
+            .returning(ObjectGrant)
+        ).scalar_one_or_none()
         if row is None:
             found(session.get(ObjectGrant, entry_id))
         else:
+            if exclude_automatic(session, grant_key(row)):
+                event(
+                    session,
+                    request,
+                    admin,
+                    "regex_rule.object_excluded",
+                    row.id,
+                    key=grant_key(row),
+                )
             event(session, request, admin, "grant.revoked", entry_id, approval_id=row.approval_id)
     return Response(status_code=204)

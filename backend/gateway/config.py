@@ -65,10 +65,18 @@ class Settings:
     swagger_ui_enabled: bool = False
     catalog_sync_interval_seconds: int = 900
     feishu_oa: FeishuOASettings | None = None
+    regex_grant_schemas: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", self.feishu_tenant_key):
             raise ValueError("Invalid GATEWAY_FEISHU_TENANT_KEY")
+        if len(set(self.regex_grant_schemas)) != len(self.regex_grant_schemas) or any(
+            not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", name)
+            or name.startswith("pg_")
+            or name == "information_schema"
+            for name in self.regex_grant_schemas
+        ):
+            raise ValueError("Invalid GATEWAY_REGEX_GRANT_SCHEMAS")
         try:
             object.__setattr__(self, "sql_original_cipher", Fernet(self.sql_original_key))
         except (ValueError, TypeError):
@@ -196,6 +204,11 @@ class Settings:
             )
         return cls(
             feishu_oa=oa,
+            regex_grant_schemas=tuple(
+                value.strip()
+                for value in os.getenv("GATEWAY_REGEX_GRANT_SCHEMAS", "").split(",")
+                if value.strip()
+            ),
             feishu_tenant_key=require("GATEWAY_FEISHU_TENANT_KEY"),
             management_dsn=database_dsn("MANAGEMENT"),
             execution_dsn=database_dsn("EXECUTION"),

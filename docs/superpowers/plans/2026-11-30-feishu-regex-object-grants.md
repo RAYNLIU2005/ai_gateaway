@@ -22,9 +22,9 @@
 - [x] 添加 `backend/gateway/regex_matcher.py` 和锁定依赖；跑 `make check-backend`，独立提交。
 
 ### 2. 来源和对账
-- [ ] 在真实库测试旧授权保留、已匹配未授权补齐、重叠来源、独立人工来源、全撤销排除及扫描失败不变更。
-- [ ] 添加管理迁移、运行权限、规则和来源的持久化、共享并发锁；复用 `admin/grant_service.py` 与 `admin/permissions.py` 的人工入口。
-- [ ] 接入 `catalog.py`，按实际发现快照对账，逐对象写入有效授权和审计。运行 `make check-backend`、`make integration` 后提交。
+- [x] 在真实库测试旧授权保留、已匹配未授权补齐、重叠来源、独立人工来源、全撤销排除及扫描失败不变更。
+- [x] 添加管理迁移、运行权限、规则和来源的持久化、共享并发锁；复用 `admin/grant_service.py` 与 `admin/permissions.py` 的人工入口。
+- [x] 接入 `catalog.py`，按实际发现快照对账，逐对象写入有效授权和审计。运行 `make check-backend`、`make integration` 后提交。
 
 ### 3. 管理 API 与独立 OA 表单
 - [ ] 先测试预览、角色和 CSRF、OA 待审及不一致终态、迟到与重复终态、版本替换、取消排除的 OA 前置条件。

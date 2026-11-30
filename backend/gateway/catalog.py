@@ -1,14 +1,16 @@
-"""Periodic metadata-only discovery. Never used for SQL admission or registration."""
+"""Periodic metadata-only discovery, separate from SQL admission."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from sqlalchemy.exc import DBAPIError
 from starlette.concurrency import run_in_threadpool
 
 from .config import Settings
@@ -72,6 +74,8 @@ def sync_if_due(settings: Settings, management: ManagementPool) -> None:
         try:
             with conn.transaction():
                 snapshot = discover(settings, rules["excluded_schemas"], rules["excluded_prefixes"])
+                # Fence application of rules and admin edits against snapshot publication.
+                conn.execute("SELECT pg_advisory_xact_lock(740617092)")
                 conn.execute("DELETE FROM catalog_objects")
                 conn.execute(
                     """
@@ -82,6 +86,7 @@ def sync_if_due(settings: Settings, management: ManagementPool) -> None:
                     (Jsonb(snapshot),),
                 )
         except psycopg.Error:
+            conn.execute("SELECT pg_advisory_xact_lock(740617092)")
             conn.execute(
                 """
                 UPDATE catalog_sync_state SET status='failed', last_attempt_at=clock_timestamp(),
@@ -100,14 +105,21 @@ def sync_if_due(settings: Settings, management: ManagementPool) -> None:
             )
 
 
-async def run(settings: Settings, management: ManagementPool, stop: asyncio.Event) -> None:
+async def run(
+    settings: Settings,
+    management: ManagementPool,
+    stop: asyncio.Event,
+    after_scan: Callable[[], None] | None = None,
+) -> None:
     # Check the shared timestamp so startup/restarts and multiple workers do not duplicate scans.
     poll_seconds = min(settings.catalog_sync_interval_seconds, 5)
     while not stop.is_set():
         try:
             await run_in_threadpool(sync_if_due, settings, management)
-        except psycopg.Error:
-            log.warning("Object catalog management state unavailable")
+            if after_scan is not None:
+                await run_in_threadpool(after_scan)
+        except (psycopg.Error, DBAPIError):
+            log.warning("Object catalog or automatic grant reconciliation unavailable")
         try:
             await asyncio.wait_for(stop.wait(), timeout=poll_seconds)
         except TimeoutError:

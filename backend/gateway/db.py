@@ -158,6 +158,11 @@ def migrate(dsn: str, *, expected_database: str, app_role: str, tenant_key: str)
                   approvals, object_grants TO {}
             """).format(role)
         )
+        conn.execute(sql.SQL("GRANT INSERT, UPDATE ON regex_grant_rules TO {}").format(role))
+        conn.execute(
+            sql.SQL("GRANT INSERT, UPDATE, DELETE ON regex_grant_sources TO {}").format(role)
+        )
+        conn.execute(sql.SQL("GRANT INSERT, DELETE ON regex_grant_exclusions TO {}").format(role))
         # Reconcile the ACL even when all schema migrations were already applied.
         conn.execute(sql.SQL("REVOKE UPDATE ON TABLE gateway.sql_requests FROM {}").format(role))
         conn.execute(

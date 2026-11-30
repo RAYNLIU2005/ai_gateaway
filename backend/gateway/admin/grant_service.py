@@ -1,12 +1,20 @@
+from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
-from .models import ApprovedObject, ObjectGrant
+from .models import (
+    ApprovedObject,
+    AuditEvent,
+    ObjectGrant,
+    RegexGrantExclusion,
+    RegexGrantRule,
+    RegexGrantSource,
+)
 
 
 def ensure_objects(session: Session, refs: list[s.ObjectRef]) -> None:
@@ -48,7 +56,7 @@ def grant_objects(
                 for ref in refs
             ]
         )
-        .on_conflict_do_nothing(
+        .on_conflict_do_update(
             index_elements=[
                 ObjectGrant.subject_type,
                 ObjectGrant.app_id,
@@ -57,7 +65,90 @@ def grant_objects(
                 ObjectGrant.object_name,
             ],
             index_where=ObjectGrant.revoked_at.is_(None),
+            set_={"manual_source": True, "approval_id": approval_id},
+            where=ObjectGrant.manual_source.is_(False),
         )
         .returning(ObjectGrant.id)
     )
     return list(session.scalars(statement))
+
+
+GrantKey = tuple[str, str, str, str, str]
+
+
+def grant_key(grant: Any) -> GrantKey:
+    return (grant.subject_type, grant.subject_id, grant.app_id, grant.schema, grant.object_name)
+
+
+def system_event(session: Session, action: str, resource: str, **details: Any) -> None:
+    session.add(
+        AuditEvent(actor="system:regex_grants", action=action, resource=resource, details=details)
+    )
+
+
+def detach_sources(session: Session, *conditions: Any, reason: str) -> None:
+    rows = session.execute(
+        delete(RegexGrantSource)
+        .where(*conditions)
+        .returning(
+            RegexGrantSource.rule_id, RegexGrantSource.object_name, RegexGrantSource.grant_id
+        )
+    ).all()
+    for row in rows:
+        system_event(
+            session,
+            "grant.regex_source_removed",
+            row.grant_id,
+            rule_id=row.rule_id,
+            object_name=row.object_name,
+            reason=reason,
+        )
+    if not rows:
+        return
+    orphaned = session.execute(
+        update(ObjectGrant)
+        .where(
+            ObjectGrant.id.in_({row.grant_id for row in rows}),
+            ObjectGrant.manual_source.is_(False),
+            ObjectGrant.revoked_at.is_(None),
+            ~select(RegexGrantSource.grant_id)
+            .where(RegexGrantSource.grant_id == ObjectGrant.id)
+            .exists(),
+        )
+        .values(revoked_at=func.now())
+        .returning(ObjectGrant.id)
+    ).scalars()
+    for grant_id in orphaned:
+        system_event(session, "grant.revoked", grant_id, reason=reason)
+
+
+def exclude_automatic(session: Session, key: GrantKey) -> bool:
+    subject_type, subject_id, app_id, schema, object_name = key
+    created = (
+        session.scalar(
+            insert(RegexGrantExclusion)
+            .values(
+                subject_type=subject_type,
+                subject_id=subject_id,
+                app_id=app_id,
+                schema=schema,
+                object_name=object_name,
+            )
+            .on_conflict_do_nothing()
+            .returning(RegexGrantExclusion.object_name)
+        )
+        is not None
+    )
+    rules = select(RegexGrantRule.id).where(
+        RegexGrantRule.subject_type == subject_type,
+        RegexGrantRule.subject_id == subject_id,
+        RegexGrantRule.app_id == app_id,
+        RegexGrantRule.schema == schema,
+    )
+    detach_sources(
+        session,
+        RegexGrantSource.rule_id.in_(rules),
+        RegexGrantSource.object_name == object_name,
+        reason="object_excluded",
+    )
+    return created
