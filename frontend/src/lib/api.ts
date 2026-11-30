@@ -33,6 +33,8 @@ import type {
   RegexGrantPreview,
   RegexGrantExclusion,
   RegexGrantRequest,
+  RegexApprovalInput,
+  RegexApprovalRecord,
 } from './contracts'
 
 const prefix = '/api/admin'
@@ -140,6 +142,25 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
   ],
   'audit-events': auditSummary,
   'permission-changes': auditSummary,
+  'regex-approvals': [
+    'id',
+    'rule_id',
+    'generation',
+    'pattern',
+    'operation',
+    'object_name',
+    'status',
+    'oa_instance_code',
+    'oa_error',
+    'created_at',
+    'decided_at',
+    'subject_type',
+    'subject_id',
+    'schema',
+    'app_id',
+    'tenant_key',
+    'requested_by',
+  ],
   approvals: [
     'id',
     'subject_type',
@@ -276,6 +297,8 @@ export const adminApi = {
     csrf: string,
     signal?: AbortSignal,
   ) => mutate<FeishuSubject>('PATCH', `/feishu-subjects/${type}/${part(id)}`, csrf, body, signal),
+  applyRegex: (body: RegexApprovalInput, csrf: string, signal?: AbortSignal) =>
+    mutate<RegexApprovalRecord>('POST', '/regex-approvals', csrf, body, signal),
   regexGrantOptions: (signal?: AbortSignal) =>
     request<RegexGrantOptions>('/regex-grant-options', { signal }),
   regexGrantRules: (subject: GrantSubject, offset: number, signal?: AbortSignal) =>

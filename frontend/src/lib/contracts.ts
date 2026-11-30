@@ -201,6 +201,7 @@ export interface Collections {
   'object-catalog/grants': CatalogGrant
   permissions: Permission
   approvals: ApprovalSummary
+  'regex-approvals': RegexApprovalSummary
   'sql-requests': SqlRequestSummary
   'audit-events': AuditEventSummary
   'permission-changes': AuditEventSummary
@@ -210,6 +211,7 @@ export type CollectionPage<K extends Collection> = Page<Collections[K]> &
   (K extends 'object-catalog' | 'subject-object-catalog' ? { sync: CatalogSync } : unknown)
 export interface Details {
   approvals: Approval
+  'regex-approvals': RegexApprovalRecord
   'sql-requests': SqlRequest
   'audit-events': AuditEvent
   'permission-changes': AuditEvent
@@ -237,6 +239,7 @@ export interface Dashboard {
 
 export interface RegexGrantOptions {
   app_id: string | null
+  apps: string[]
   schemas: string[]
 }
 export interface RegexGrantDraft extends GrantScope {
@@ -281,4 +284,19 @@ export interface RegexGrantRequest {
   oa_error: string | null
   created_at: string
   decided_at: string | null
+}
+
+export interface RegexApprovalInput extends GrantSubject, RegexGrantDraft {
+  reason: string
+}
+
+export interface RegexApprovalSummary extends RegexGrantRequest, GrantSubject, RegexGrantDraft {
+  rule_id: string
+  tenant_key: string
+  requested_by: Identifier | null
+}
+
+export interface RegexApprovalRecord extends RegexApprovalSummary {
+  oa_applicant_open_id: string
+  reason: string | null
 }

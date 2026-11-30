@@ -60,11 +60,12 @@ const actions = {
     description: '此对象将不再受该应用和主体范围内的任何正则规则自动授权。人工授权保持不变。',
   },
   restore: {
-    title: '申请解除排除',
-    description: '提交 OA 审批。通过后，同一范围内已批准的规则可以再次自动授权该对象。',
+    title: '解除排除',
+    description: '解除后，同一范围内生效的规则可以再次自动授权该对象。',
   },
 }
-const previewLabels = { effective: '已授权', will_grant: '通过后新增', excluded: '已排除' }
+const previewLabels = { effective: '已授权', will_grant: '同步后新增', excluded: '已排除' }
+const appOptions = computed(() => options.value?.apps ?? [])
 const schemaOptions = computed(() => options.value?.schemas ?? [])
 const ready = computed(() => Boolean(draft.app_id && draft.schema && draft.pattern))
 const validObjectName = computed(() => /^[a-z_][a-z0-9_]{0,62}$/.test(objectName.value))
@@ -126,7 +127,7 @@ watch(
   { immediate: true },
 )
 onScopeDispose(reset)
-watch([() => draft.schema, () => draft.pattern], () => {
+watch([() => draft.app_id, () => draft.schema, () => draft.pattern], () => {
   preview.value = null
   initialExclusions.value.clear()
 })
@@ -141,7 +142,11 @@ function start(rule: RegexGrantRule | 'new') {
   Object.assign(
     draft,
     rule === 'new'
-      ? { app_id: options.value?.app_id ?? '', schema: '', pattern: '' }
+      ? {
+          app_id: appOptions.value.length === 1 ? (appOptions.value[0] ?? '') : '',
+          schema: '',
+          pattern: '',
+        }
       : {
           app_id: rule.app_id,
           schema: rule.schema,
@@ -182,7 +187,7 @@ async function submit() {
     )
     editor.value = null
     preview.value = null
-    notice.value = '已提交飞书 OA；审批通过并完成同步后才新增授权。'
+    notice.value = '已保存规则，不发起 OA。目录同步成功后会补齐匹配对象。'
     rules.value = await loadRules(0, signal)
   })
 }
@@ -240,7 +245,7 @@ async function perform(signal: AbortSignal) {
 function acted() {
   notice.value =
     action.value?.kind === 'restore'
-      ? '解除排除申请已提交飞书 OA。'
+      ? '已解除排除，目录同步成功后会补齐授权。'
       : action.value?.kind === 'disable'
         ? '规则已停用。'
         : '对象已排除自动授权。'
@@ -255,7 +260,7 @@ function acted() {
     v-model:open="open"
     wide
     title="正则授权"
-    :description="`${subjectLabels[subject.subject_type]} · ${subject.name}。批准后自动授予当前及未来匹配的表或视图。`"
+    :description="`${subjectLabels[subject.subject_type]} · ${subject.name}。所有者保存的规则不走 OA，目录同步后自动授权。`"
   >
     <ErrorNotice :error="error" />
     <div v-if="notice" role="status" class="rounded-lg border bg-accent p-3 text-sm">
@@ -271,17 +276,17 @@ function acted() {
           v-if="owner"
           type="button"
           size="sm"
-          :disabled="busy || !options?.app_id || !schemaOptions.length"
+          :disabled="busy || !appOptions.length || !schemaOptions.length"
           @click="start('new')"
           >新建规则</Button
         >
       </div>
     </div>
     <p
-      v-if="owner && options && (!options.app_id || !schemaOptions.length)"
+      v-if="owner && options && (!appOptions.length || !schemaOptions.length)"
       class="text-sm text-muted-foreground"
     >
-      正则规则未配置审批应用或允许的 Schema。已有规则仍可查看和停用。
+      没有可用的应用令牌或允许自动授权的 Schema。已有规则仍可查看和停用。
     </p>
     <p
       v-if="rules?.items[0]?.catalog_status === 'failed'"
@@ -298,12 +303,19 @@ function acted() {
       <h4 class="font-medium">{{ editor === 'new' ? '新建规则' : '修改或重新启用规则' }}</h4>
       <form class="grid gap-3" @submit.prevent="submit">
         <fieldset :disabled="busy" class="grid min-w-0 gap-3 sm:grid-cols-2">
-          <FieldControl
-            name="regex-grant-app"
-            label="OA 应用"
-            :model-value="draft.app_id"
-            readonly
-          />
+          <FieldControl name="regex-grant-app" label="应用">
+            <template #default="{ id }">
+              <select
+                :id="id"
+                v-model="draft.app_id"
+                class="field-select"
+                :disabled="editor !== 'new'"
+              >
+                <option value="">请选择</option>
+                <option v-for="app in appOptions" :key="app" :value="app">{{ app }}</option>
+              </select>
+            </template>
+          </FieldControl>
           <FieldControl name="regex-grant-schema" label="Schema">
             <template #default="{ id }">
               <select
@@ -331,10 +343,7 @@ function acted() {
           </div>
         </fieldset>
         <p class="text-sm text-muted-foreground">
-          区分大小写，匹配完整对象名。审批范围包含未来匹配的对象。
-          <template v-if="subject.subject_type === 'group'"
-            >群组申请由最近一次成功查询的群成员代提。</template
-          >
+          区分大小写，匹配完整对象名。保存后自动授权当前及未来匹配的对象，不发起 OA。
         </p>
         <div class="flex flex-wrap gap-2">
           <Button
@@ -345,7 +354,7 @@ function acted() {
             @click="showPreview()"
             >预览匹配</Button
           >
-          <Button type="submit" size="sm" :disabled="busy || !preview">提交 OA 审批</Button>
+          <Button type="submit" size="sm" :disabled="busy || !preview">保存规则</Button>
           <Button type="button" size="sm" variant="ghost" :disabled="busy" @click="editor = null"
             >取消</Button
           >
@@ -394,7 +403,7 @@ function acted() {
           </li>
         </ul>
         <p v-else class="text-sm text-muted-foreground">
-          当前没有匹配对象；仍可为未来匹配对象申请规则。
+          当前没有匹配对象；仍可为未来匹配对象保存规则。
         </p>
         <RegexGrantPagination :page="preview" :disabled="busy" @page="showPreview" />
       </div>
@@ -438,7 +447,7 @@ function acted() {
             >排除与审批历史</Button
           >
           <Button
-            v-if="owner && rule.schema_allowed && options?.app_id === rule.app_id"
+            v-if="owner && rule.schema_allowed && appOptions.includes(rule.app_id)"
             type="button"
             size="sm"
             variant="outline"
@@ -509,14 +518,14 @@ function acted() {
                 owner &&
                 details.active_pattern &&
                 details.schema_allowed &&
-                options?.app_id === details.app_id
+                appOptions.includes(details.app_id)
               "
               type="button"
               size="sm"
               variant="outline"
               :disabled="busy || details.oa_status === 'pending' || !!details.approved_pattern"
               @click="startAction({ kind: 'restore', rule: details, object: entry.object_name })"
-              >申请解除</Button
+              >解除排除</Button
             >
           </li>
         </ul>

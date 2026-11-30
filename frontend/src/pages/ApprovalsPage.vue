@@ -12,7 +12,13 @@ import PageTitle from '@/components/PageTitle.vue'
 import RecordSheet from '@/components/RecordSheet.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
-import type { Approval, ApprovalSummary, Decision, Identifier } from '@/lib/contracts'
+import type {
+  Approval,
+  ApprovalSummary,
+  Decision,
+  Identifier,
+  RegexApprovalSummary,
+} from '@/lib/contracts'
 import {
   approvalSourceLabel,
   displayTime,
@@ -25,7 +31,55 @@ import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
 import { limits, objectLabel, requiredFields, type FieldErrors } from '@/lib/validation'
 
-const records = usePage('approvals')
+const mode = ref<'objects' | 'regex'>('objects')
+const records = usePage('approvals', { enabled: computed(() => mode.value === 'objects') })
+const regexRecords = usePage('regex-approvals', { enabled: computed(() => mode.value === 'regex') })
+const regexRecord = useRecordDetail('regex-approvals')
+const regexOAStatus = (row: RegexApprovalSummary) =>
+  oaStatusLabel(row.status === 'pending' && !row.oa_instance_code ? 'queued' : row.status)
+const regexSource = (row: RegexApprovalSummary) => (row.requested_by ? '管理后台' : 'Agent')
+const regexColumns: Column<RegexApprovalSummary>[] = [
+  { key: 'id', title: '审批 ID', mono: true, value: (row) => row.id },
+  { key: 'status', title: '飞书状态', value: regexOAStatus },
+  { key: 'source', title: '来源', value: regexSource },
+  {
+    key: 'subject',
+    title: '主体',
+    value: (row) => `${subjectLabels[row.subject_type]} · ${row.subject_id}`,
+  },
+  { key: 'schema', title: 'Schema', mono: true, value: (row) => row.schema },
+  { key: 'pattern', title: '对象名正则', mono: true, value: (row) => row.pattern },
+  { key: 'created_at', title: '申请时间', value: (row) => displayTime(row.created_at) },
+]
+const regexFields = computed(() => {
+  const row = regexRecord.item.value
+  return row
+    ? [
+        { label: '审批 ID', value: row.id },
+        { label: '规则 ID', value: row.rule_id },
+        { label: '来源', value: regexSource(row) },
+        { label: '飞书状态', value: regexOAStatus(row) },
+        { label: '主体', value: `${subjectLabels[row.subject_type]} · ${row.subject_id}` },
+        { label: '应用 ID', value: row.app_id },
+        { label: '租户标识', value: row.tenant_key },
+        { label: 'Schema', value: row.schema },
+        { label: '对象名正则', value: row.pattern },
+        {
+          label: '操作',
+          value: row.operation === 'restore' ? `解除排除：${row.object_name ?? '—'}` : '正则授权',
+        },
+        { label: '申请范围', value: '当前及未来匹配的对象' },
+        { label: '申请理由', value: row.reason },
+        { label: '后台操作者', value: row.requested_by },
+        { label: '飞书发起人', value: row.oa_applicant_open_id },
+        { label: '飞书实例 ID', value: row.oa_instance_code },
+        { label: '同步错误码', value: row.oa_error },
+        { label: '申请时间', value: displayTime(row.created_at) },
+        { label: '审批时间', value: displayTime(row.decided_at) },
+      ]
+    : []
+})
+
 const route = useRoute()
 const router = useRouter()
 const canApply = computed(() => may('applyGrant'))
@@ -95,8 +149,10 @@ const fields = computed(() => {
 watch(
   linkedId,
   (id) => {
-    if (id) record.open(id)
-    else record.close()
+    if (id) {
+      mode.value = 'objects'
+      record.open(id)
+    } else record.close()
   },
   { immediate: true },
 )
@@ -121,9 +177,10 @@ function setApplyOpen(value: boolean) {
   if (!value && route.query.apply)
     void router.replace({ query: { ...route.query, apply: undefined } })
 }
-function applied() {
+function applied(type: 'objects' | 'regex') {
   notice.value = '授权申请已登记，等待网关提交飞书。'
-  void records.reload()
+  if (mode.value === type) void (type === 'regex' ? regexRecords : records).reload()
+  else mode.value = type
 }
 function startDecision(row: Approval) {
   if (row.oa_status) return
@@ -166,11 +223,14 @@ function decided() {
   <details class="rounded-lg border bg-card px-4 py-3 text-sm">
     <summary class="cursor-pointer font-medium">Agent 接入：飞书 OA API</summary>
     <div class="mt-3 space-y-2 text-muted-foreground">
-      <p><code>POST /api/agent/approvals</code> — 提交对象授权申请，返回申请 ID。</p>
+      <p>
+        <code>POST /api/agent/approvals</code> — 提交授权申请，返回申请 ID。传
+        <code>objects</code> 或 <code>regex</code>，二选一。
+      </p>
       <p><code>GET /api/agent/approvals/{id}</code> — 用同一执行令牌查询进度。</p>
       <p>
         由可信 Agent
-        携带执行令牌、已核验的飞书上下文、对象和理由调用，不通过浏览器。提交成功只表示已登记；飞书通过后，网关会自动核验并开通权限。
+        携带执行令牌、已核验的飞书上下文、授权范围和理由调用，不通过浏览器。提交成功只表示已登记；飞书通过后，网关会自动核验并开通权限。
       </p>
     </div>
   </details>
@@ -181,7 +241,40 @@ function decided() {
   >
     {{ notice }}
   </p>
+  <div class="flex gap-2" role="group" aria-label="申请类型筛选">
+    <Button
+      :variant="mode === 'objects' ? 'default' : 'outline'"
+      :aria-pressed="mode === 'objects'"
+      @click="mode = 'objects'"
+      >按对象</Button
+    >
+    <Button
+      :variant="mode === 'regex' ? 'default' : 'outline'"
+      :aria-pressed="mode === 'regex'"
+      @click="mode = 'regex'"
+      >按正则</Button
+    >
+  </div>
   <DataTable
+    v-if="mode === 'regex'"
+    label="正则授权审批"
+    empty="尚无正则授权申请。"
+    :source="regexRecords"
+    :columns="regexColumns"
+    :item-key="(row) => row.id"
+  >
+    <template #actions="{ item }">
+      <Button
+        size="sm"
+        variant="ghost"
+        :aria-label="`查看正则审批 ${item.id} 的详情`"
+        @click="regexRecord.open(item.id)"
+        >查看详情</Button
+      >
+    </template>
+  </DataTable>
+  <DataTable
+    v-else
     label="对象授权审批"
     empty="尚无对象授权申请。提交后可在此追踪审批状态。"
     :source="records"
@@ -232,7 +325,30 @@ function decided() {
       </p></template
     >
   </RecordSheet>
-  <ApprovalForm v-if="canApply" :open="applyOpen" @update:open="setApplyOpen" @saved="applied" />
+  <RecordSheet
+    :open="regexRecord.isOpen.value"
+    title="正则授权审批详情"
+    description="此申请由飞书审批，后台不会手工批准。"
+    :fields="regexFields"
+    @update:open="
+      (value) => {
+        if (!value) regexRecord.close()
+      }
+    "
+  >
+    <DetailState
+      :loading="regexRecord.loading.value"
+      :error="regexRecord.fault.value"
+      @retry="regexRecord.reload()"
+    />
+  </RecordSheet>
+  <ApprovalForm
+    v-if="canApply"
+    :open="applyOpen"
+    :initial-mode="mode"
+    @update:open="setApplyOpen"
+    @saved="applied"
+  />
   <ActionDialog
     v-if="canDecide"
     v-model:open="decisionOpen"

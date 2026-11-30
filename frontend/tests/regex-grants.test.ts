@@ -8,7 +8,7 @@ const pattern = { app_id: 'cli_fixture', schema: 'reporting', pattern: '^sales_[
 afterEach(() => vi.unstubAllGlobals())
 
 describe('飞书正则授权', () => {
-  it('按主体编码路由，以 CSRF 预览并单独提交待审批规则', async () => {
+  it('按主体编码路由，以 CSRF 预览并直接保存所有者规则', async () => {
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({})))
     vi.stubGlobal('fetch', fetch)
     await adminApi.previewRegexGrants(subject, pattern, 25, 'fixture-csrf')

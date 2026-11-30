@@ -87,7 +87,10 @@ export function regexRuleStatus(
   row: Pick<RegexGrantRule, 'schema_allowed' | 'active_pattern' | 'approved_pattern' | 'oa_status'>,
 ) {
   if (!row.schema_allowed) return 'Schema 不在允许名单'
-  if (row.approved_pattern) return row.active_pattern ? '旧版本生效 · 新版本待同步' : '已批待同步'
+  if (row.approved_pattern) {
+    if (row.active_pattern) return '旧版本生效 · 新版本待同步'
+    return row.oa_status === 'approved' ? '已批待同步' : '已保存待同步'
+  }
   if (row.active_pattern) return row.oa_status === 'pending' ? '已生效 · 变更待批' : '已生效'
   if (row.oa_status === 'pending') return '审批中 · 未生效'
   if (row.oa_status === 'rejected' || row.oa_status === 'deleted' || row.oa_status === 'blocked')
