@@ -16,9 +16,10 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from . import schemas as s
+from .admin import regex_rules
 from .admin.approval_service import activate_grants, oa_object_snapshot, queue_oa, require_oa_scope
 from .admin.common import ID, found, management_session, services
-from .admin.models import Approval, AuditEvent, FeishuSubject
+from .admin.models import Approval, AuditEvent, FeishuSubject, RegexGrantRequest, RegexGrantRule
 from .config import FeishuOASettings
 from .db import Services
 from .errors import ApiError
@@ -67,10 +68,32 @@ def agent_token(request: Request, *, app_id: str | None = None) -> dict[str, Any
     return require_agent_scope(token, app_id=app_id)
 
 
+def regex_status(job: RegexGrantRequest, rule: RegexGrantRule) -> s.AgentRegexApproval:
+    return s.AgentRegexApproval.model_validate(
+        {
+            "id": job.id,
+            "rule_id": rule.id,
+            "subject_type": rule.subject_type,
+            "subject_id": rule.subject_id,
+            "regex": {"schema": rule.schema, "pattern": job.pattern},
+            "status": job.status if job.status in {"pending", "approved"} else "rejected",
+            "oa_status": "queued"
+            if job.status == "pending" and job.oa_instance_code is None
+            else job.status,
+            "oa_instance_code": job.oa_instance_code,
+            "oa_error": job.oa_error,
+        }
+    )
+
+
+def message_conflict() -> ApiError:
+    return ApiError(409, "oa_message_conflict", "This Feishu message already has an application")
+
+
 @router.post(
     "",
     status_code=202,
-    response_model=s.AgentApproval,
+    response_model=s.AgentApproval | s.AgentRegexApproval,
     dependencies=AGENT_SECURITY,
     responses={
         **READ_ERRORS,
@@ -80,9 +103,9 @@ def agent_token(request: Request, *, app_id: str | None = None) -> dict[str, Any
         },
         409: {"model": s.ErrorResponse, "description": "Message already has a different request"},
     },
-    description="Queue an object authorization request for a verified Feishu conversation. Does not grant permissions.",
+    description="Queue either explicit objects or a regex rule for the verified Feishu conversation. Does not grant permissions.",
 )
-def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval:
+def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval | s.AgentRegexApproval:
     sv = services(request)
     ctx = payload.feishu_context
     token = agent_token(request, app_id=ctx.app_id)
@@ -90,7 +113,6 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval:
     require_data_source(sv, payload.data_source_id)
     config = require_oa_scope(sv.settings.feishu_oa, ctx.app_id)
     kind, subject_id = ctx.subject()
-    objects = oa_object_snapshot(payload.objects)
     with management_session(request) as session, session.begin():
         session.execute(SUBJECT_LOCK)
         existing = session.scalar(
@@ -100,6 +122,42 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval:
                 Approval.oa_message_id == ctx.message_id,
             )
         )
+        regex_job = session.execute(
+            select(RegexGrantRequest, RegexGrantRule)
+            .join(RegexGrantRule, RegexGrantRule.id == RegexGrantRequest.rule_id)
+            .where(
+                RegexGrantRequest.app_id == ctx.app_id,
+                RegexGrantRequest.tenant_key == tenant_key,
+                RegexGrantRequest.oa_message_id == ctx.message_id,
+            )
+        ).one_or_none()
+        scope = payload.regex
+        if scope is not None:
+            if existing is not None:
+                raise message_conflict()
+            if regex_job is not None:
+                job, rule = regex_job
+                if (
+                    job.oa_token_id != token["id"]
+                    or job.oa_chat_id != ctx.chat_id
+                    or job.oa_applicant_open_id != ctx.sender_open_id
+                    or (rule.subject_type, rule.subject_id) != (kind, subject_id)
+                    or (rule.schema, job.pattern, job.reason)
+                    != (scope.schema_name, scope.pattern, payload.reason)
+                ):
+                    raise message_conflict()
+                return regex_status(job, rule)
+            regex_rules.validate_pattern(scope.pattern)
+            regex_rules.check_scope(request, session, ctx.app_id, scope.schema_name)
+            rule = regex_rules.new_rule(session, kind, subject_id, ctx.app_id, scope.schema_name)
+            job = regex_rules.queue(
+                request, session, rule, scope.pattern, payload.reason, agent=(token["id"], ctx)
+            )
+            return regex_status(job, rule)
+        if regex_job is not None:
+            raise message_conflict()
+        assert payload.objects is not None
+        objects = oa_object_snapshot(payload.objects)
         if existing is not None:
             if (
                 existing.oa_token_id != token["id"]
@@ -109,9 +167,7 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval:
                 or existing.objects != objects
                 or existing.reason != payload.reason
             ):
-                raise ApiError(
-                    409, "oa_message_conflict", "This Feishu message already has an application"
-                )
+                raise message_conflict()
             return existing
         subject = found(session.get(FeishuSubject, (kind, subject_id)))
         row = queue_oa(
@@ -132,24 +188,38 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval:
 
 @router.get(
     "/{entry_id}",
-    response_model=s.AgentApproval,
+    response_model=s.AgentApproval | s.AgentRegexApproval,
     dependencies=AGENT_SECURITY,
     responses=READ_ERRORS,
     description="Read an OA request submitted with this execution token.",
 )
-def get_status(entry_id: ID, request: Request) -> Approval:
+def get_status(entry_id: ID, request: Request) -> Approval | s.AgentRegexApproval:
     token = agent_token(request)
+    tenant_key = services(request).settings.feishu_tenant_key
     with management_session(request) as session:
-        return found(
-            session.scalar(
-                select(Approval).where(
-                    Approval.id == entry_id,
-                    Approval.oa_token_id == token["id"],
-                    Approval.app_id == token["app_id"],
-                    Approval.tenant_key == services(request).settings.feishu_tenant_key,
-                )
+        row = session.scalar(
+            select(Approval).where(
+                Approval.id == entry_id,
+                Approval.oa_token_id == token["id"],
+                Approval.app_id == token["app_id"],
+                Approval.tenant_key == tenant_key,
             )
         )
+        if row is not None:
+            return row
+        job, rule = found(
+            session.execute(
+                select(RegexGrantRequest, RegexGrantRule)
+                .join(RegexGrantRule, RegexGrantRule.id == RegexGrantRequest.rule_id)
+                .where(
+                    RegexGrantRequest.id == entry_id,
+                    RegexGrantRequest.oa_token_id == token["id"],
+                    RegexGrantRequest.app_id == token["app_id"],
+                    RegexGrantRequest.tenant_key == tenant_key,
+                )
+            ).one_or_none()
+        )
+        return regex_status(job, rule)
 
 
 def claim(sv: Services, config: FeishuOASettings) -> Approval | None:

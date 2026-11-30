@@ -5,7 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import func, literal, literal_column, select, true, update
+from sqlalchemy import delete, func, literal, literal_column, select, true, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
@@ -30,6 +30,7 @@ from .common import (
 )
 from .grant_service import detach_sources, eligible_objects, exclude_automatic
 from .models import (
+    AuditEvent,
     ExecutionToken,
     FeishuSubject,
     ObjectGrant,
@@ -58,7 +59,6 @@ def check_scope(request: Request, session: Session, app_id: str, schema: str) ->
         raise ApiError(
             422, "regex_schema_not_allowed", "Schema is not allowed for automatic grants"
         )
-    require_oa_scope(settings.feishu_oa, app_id)
     if not session.scalar(select(active_apps().where(ExecutionToken.app_id == app_id).exists())):
         raise ApiError(409, "grant_scope_unavailable", "This scope has no active execution token")
 
@@ -153,29 +153,45 @@ def rule_applicant(session: Session, rule: RegexGrantRule, tenant_key: str) -> s
     return applicant
 
 
+def new_rule(
+    session: Session, subject_type: str, subject_id: str, app_id: str, schema: str
+) -> RegexGrantRule:
+    found(session.get(FeishuSubject, (subject_type, subject_id)))
+    rule = RegexGrantRule(
+        id=uuid4().hex,
+        subject_type=subject_type,
+        subject_id=subject_id,
+        app_id=app_id,
+        schema=schema,
+        generation=1,
+    )
+    session.add(rule)
+    return rule
+
+
 def queue(
     request: Request,
     session: Session,
-    admin: Editor,
     rule: RegexGrantRule,
     pattern: str,
-    object_name: str | None = None,
-) -> None:
+    reason: str,
+    *,
+    admin: Editor | None = None,
+    agent: tuple[str, s.FeishuContext] | None = None,
+) -> RegexGrantRequest:
     settings = services(request).settings
     if not settings.regex_grant_oa_enabled:
         raise ApiError(
             503, "regex_oa_disabled", "Feishu OA for regex grant rules is not configured"
         )
     config = require_oa_scope(settings.feishu_oa, rule.app_id)
-    if rule.approved_pattern is not None or session.scalar(
-        select(
-            select(RegexGrantRequest.id)
-            .where(RegexGrantRequest.rule_id == rule.id, RegexGrantRequest.status == "pending")
-            .exists()
-        )
-    ):
-        raise ApiError(409, "regex_rule_change_pending", "A rule change is already pending")
-    operation = "restore" if object_name else "set_pattern"
+    applicant = (
+        agent[1].sender_open_id
+        if agent
+        else rule_applicant(session, rule, settings.feishu_tenant_key)
+    )
+    if OPEN_ID.fullmatch(applicant) is None:
+        raise ApiError(422, "invalid_oa_applicant", "An app-scoped Feishu open_id is required")
     frozen = {
         "rule_id": rule.id,
         "generation": rule.generation,
@@ -186,62 +202,137 @@ def queue(
         "subject_id": rule.subject_id,
         "schema": rule.schema,
         "pattern": pattern,
-        "operation": "移除排除（该范围内所有已批规则）" if object_name else "创建或替换正则规则",
-        "excluded_object_to_restore": object_name,
+        "reason": reason,
+        "operation": "创建正则规则",
     }
+    session.flush()  # The OA request references this rule.
     job = RegexGrantRequest(
         id=uuid4().hex,
         rule_id=rule.id,
         generation=rule.generation,
-        operation=operation,
+        operation="set_pattern",
         pattern=pattern,
-        object_name=object_name,
-        requested_by=admin.id,
+        reason=reason,
+        requested_by=admin.id if admin else None,
+        oa_token_id=agent[0] if agent else None,
+        oa_chat_id=agent[1].chat_id if agent else None,
+        oa_message_id=agent[1].message_id if agent else None,
         app_id=rule.app_id,
         tenant_key=settings.feishu_tenant_key,
         oa_definition_code=config.approval_code,
-        oa_applicant_open_id=rule_applicant(session, rule, settings.feishu_tenant_key),
+        oa_applicant_open_id=applicant,
         oa_form=build_named_form(
             config,
             rule.subject_type,
             rule.subject_id,
-            "网关管理员代发正则授权申请。\n" + json.dumps(frozen, ensure_ascii=False, indent=2),
-            [
-                f"正则：{rule.schema}.{pattern}"
-                if object_name is None
-                else f"恢复：{rule.schema}.{object_name}"
-            ],
+            ("网关管理员代发正则授权申请。\n" if admin else "Agent 正则授权申请。\n")
+            + json.dumps(frozen, ensure_ascii=False, indent=2),
+            [f"正则：{rule.schema}.{pattern}"],
         ),
     )
     session.add(job)
-    event(
-        session,
+    details: dict[str, Any] = {
+        "oa_request_id": job.id,
+        "generation": rule.generation,
+        "app_id": rule.app_id,
+        "subject_type": rule.subject_type,
+        "subject_id": rule.subject_id,
+        "schema": rule.schema,
+        "pattern": pattern,
+        "operation": job.operation,
+    }
+    if admin:
+        event(session, request, admin, "regex_rule.oa_requested", rule.id, **details)
+    else:
+        assert agent is not None
+        session.add(
+            AuditEvent(
+                request_id=request.state.request_id,
+                actor=f"agent:{agent[0]}",
+                action="regex_rule.oa_requested",
+                resource=rule.id,
+                details=details,
+            )
+        )
+        session.flush()
+    return job
+
+
+def approval_rows():
+    return select(
+        RegexGrantRequest.id,
+        RegexGrantRequest.rule_id,
+        RegexGrantRequest.generation,
+        RegexGrantRequest.pattern,
+        RegexGrantRequest.operation,
+        RegexGrantRequest.object_name,
+        RegexGrantRequest.status,
+        RegexGrantRequest.app_id,
+        RegexGrantRequest.tenant_key,
+        RegexGrantRequest.requested_by,
+        RegexGrantRequest.oa_applicant_open_id,
+        RegexGrantRequest.reason,
+        RegexGrantRequest.oa_instance_code,
+        RegexGrantRequest.oa_error,
+        RegexGrantRequest.created_at,
+        RegexGrantRequest.decided_at,
+        RegexGrantRule.subject_type,
+        RegexGrantRule.subject_id,
+        RegexGrantRule.schema,
+    ).join(RegexGrantRule, RegexGrantRule.id == RegexGrantRequest.rule_id)
+
+
+@router.get("/regex-approvals", response_model=s.Page[s.RegexApprovalSummary])
+def approvals(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+    require(admin, *RECORD_READ_ROLES)
+    return list_page(
         request,
-        admin,
-        "regex_rule.oa_requested",
-        rule.id,
-        oa_request_id=job.id,
-        generation=rule.generation,
-        app_id=rule.app_id,
-        subject_type=rule.subject_type,
-        subject_id=rule.subject_id,
-        schema=rule.schema,
-        pattern=pattern,
-        operation=operation,
-        object_name=object_name,
+        approval_rows().order_by(RegexGrantRequest.created_at.desc(), RegexGrantRequest.id.desc()),
+        limit,
+        offset,
     )
+
+
+@router.get("/regex-approvals/{entry_id}", response_model=s.RegexApprovalRecord)
+def approval(entry_id: ID, request: Request, admin: User):
+    require(admin, *RECORD_READ_ROLES)
+    with management_session(request) as session:
+        return found(
+            session.execute(approval_rows().where(RegexGrantRequest.id == entry_id))
+            .mappings()
+            .one_or_none()
+        )
+
+
+@router.post("/regex-approvals", status_code=202, response_model=s.RegexApprovalRecord)
+def request_approval(payload: s.RegexApprovalCreate, request: Request, admin: Editor):
+    require(admin, "owner", "operator")
+    validate_pattern(payload.pattern)
+    with mutation(request, admin) as session:
+        check_scope(request, session, payload.app_id, payload.schema_name)
+        rule = new_rule(
+            session, payload.subject_type, payload.subject_id, payload.app_id, payload.schema_name
+        )
+        job = queue(request, session, rule, payload.pattern, payload.reason, admin=admin)
+        return (
+            session.execute(approval_rows().where(RegexGrantRequest.id == job.id)).mappings().one()
+        )
 
 
 @router.get("/regex-grant-options", response_model=s.RegexGrantOptions)
 def options(request: Request, admin: User) -> s.RegexGrantOptions:
-    require(admin, "owner")
+    require(admin, "owner", "operator")
     settings = services(request).settings
+    with management_session(request) as session:
+        apps = list(session.scalars(active_apps().distinct().order_by(ExecutionToken.app_id)))
     app_id = (
         settings.feishu_oa.app_id
-        if settings.feishu_oa is not None and settings.regex_grant_oa_enabled
+        if settings.feishu_oa is not None
+        and settings.regex_grant_oa_enabled
+        and settings.feishu_oa.app_id in apps
         else None
     )
-    return s.RegexGrantOptions(app_id=app_id, schemas=list(settings.regex_grant_schemas))
+    return s.RegexGrantOptions(app_id=app_id, apps=apps, schemas=list(settings.regex_grant_schemas))
 
 
 @router.get(BASE, response_model=s.Page[s.RegexGrantRule])
@@ -277,7 +368,7 @@ def preview(
     limit: Limit = 25,
     offset: Offset = 0,
 ):
-    require(admin, "owner")
+    require(admin, "owner", "operator")
     validate_pattern(payload.pattern)
     with management_session(request) as session, session.begin():
         found(session.get(FeishuSubject, (subject_type, subject_id)))
@@ -325,16 +416,9 @@ def preview(
 
 @router.post(
     BASE,
-    status_code=202,
+    status_code=201,
     response_model=s.RegexGrantRule,
-    description=(
-        "Queue an owner-managed regex rule using the existing Feishu OA definition. "
-        "The applicant is frozen from the registered person or the latest successful "
-        "Agent SQL request in the same app, tenant, and group."
-    ),
-    responses={
-        409: {"model": s.ErrorResponse, "description": "Scope or group applicant unavailable"}
-    },
+    description="Save an owner-managed rule directly without submitting OA.",
 )
 def create(
     subject_type: s.SubjectType,
@@ -346,17 +430,8 @@ def create(
     require(admin, "owner")
     validate_pattern(payload.pattern)
     with mutation(request, admin) as session:
-        found(session.get(FeishuSubject, (subject_type, subject_id)))
         check_scope(request, session, payload.app_id, payload.schema_name)
-        rule = RegexGrantRule(
-            id=uuid4().hex,
-            subject_type=subject_type,
-            subject_id=subject_id,
-            app_id=payload.app_id,
-            schema=payload.schema_name,
-            generation=1,
-        )
-        session.add(rule)
+        rule = new_rule(session, subject_type, subject_id, payload.app_id, payload.schema_name)
         session.flush()
         for name in sorted(set(payload.exclude_objects)):
             if exclude_automatic(
@@ -365,11 +440,46 @@ def create(
                 event(
                     session, request, admin, "regex_rule.object_excluded", rule.id, object_name=name
                 )
-        queue(request, session, admin, rule, payload.pattern)
+        save_direct(request, session, admin, rule, payload.pattern)
         return serialize_rule(request, session, rule)
 
 
-@router.patch(BASE + "/{rule_id}", status_code=202, response_model=s.RegexGrantRule)
+def reconcile_scope(request: Request, session: Session, rule: RegexGrantRule) -> None:
+    from ..regex_grants import reconcile, scope_of
+
+    reconcile(session, services(request).settings, scope_of(rule))
+
+
+def save_direct(
+    request: Request, session: Session, admin: Editor, rule: RegexGrantRule, pattern: str
+) -> None:
+    if (
+        session.scalar(
+            select(RegexGrantRequest.id).where(
+                RegexGrantRequest.rule_id == rule.id, RegexGrantRequest.status == "pending"
+            )
+        )
+        is not None
+    ):
+        raise ApiError(409, "regex_rule_change_pending", "A rule change is already pending")
+    rule.approved_pattern = pattern
+    event(
+        session,
+        request,
+        admin,
+        "regex_rule.saved_directly",
+        rule.id,
+        generation=rule.generation,
+        subject_type=rule.subject_type,
+        subject_id=rule.subject_id,
+        app_id=rule.app_id,
+        schema=rule.schema,
+        pattern=pattern,
+    )
+    reconcile_scope(request, session, rule)
+
+
+@router.patch(BASE + "/{rule_id}", response_model=s.RegexGrantRule)
 def change(
     subject_type: s.SubjectType,
     subject_id: SubjectID,
@@ -384,7 +494,7 @@ def change(
         rule = get_rule(session, subject_type, subject_id, rule_id)
         check_scope(request, session, rule.app_id, rule.schema)
         rule.generation += 1
-        queue(request, session, admin, rule, payload.pattern)
+        save_direct(request, session, admin, rule, payload.pattern)
         return serialize_rule(request, session, rule)
 
 
@@ -479,7 +589,7 @@ def exclude(
     return Response(status_code=204)
 
 
-@router.post(BASE + "/{rule_id}/restore", status_code=202, response_model=s.RegexGrantRule)
+@router.post(BASE + "/{rule_id}/restore", response_model=s.RegexGrantRule)
 def restore(
     subject_type: s.SubjectType,
     subject_id: SubjectID,
@@ -495,10 +605,32 @@ def restore(
         if rule.active_pattern is None:
             raise ApiError(409, "regex_rule_inactive", "An active rule is required")
         found(
-            session.get(
-                RegexGrantExclusion,
-                (subject_type, subject_id, rule.app_id, rule.schema, payload.object_name),
+            session.scalar(
+                delete(RegexGrantExclusion)
+                .where(
+                    *rule_scope(RegexGrantExclusion, rule),
+                    RegexGrantExclusion.object_name == payload.object_name,
+                )
+                .returning(RegexGrantExclusion.object_name)
             )
         )
-        queue(request, session, admin, rule, rule.active_pattern, payload.object_name)
+        session.execute(
+            update(RegexGrantRule)
+            .where(
+                RegexGrantRule.subject_type == subject_type,
+                RegexGrantRule.subject_id == subject_id,
+                RegexGrantRule.app_id == rule.app_id,
+                RegexGrantRule.schema == rule.schema,
+            )
+            .values(last_snapshot_at=None)
+        )
+        event(
+            session,
+            request,
+            admin,
+            "regex_rule.exclusion_removed_directly",
+            rule.id,
+            object_name=payload.object_name,
+        )
+        reconcile_scope(request, session, rule)
         return serialize_rule(request, session, rule)

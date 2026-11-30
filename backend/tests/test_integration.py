@@ -3011,12 +3011,31 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
                 (uuid4().hex, app_id, tenant_key, chat_id, success.headers["x-request-id"]),
             )
         pilot.execute(context=context, token=token, expected=403)
-        missing = pilot.post(route, body, status=409).json()
+        approval_body = {
+            **body,
+            "subject_type": "group",
+            "subject_id": group,
+            "reason": "Test rule",
+        }
+        missing = pilot.post("regex-approvals", approval_body, status=409).json()
         assert missing["error"]["code"] == "regex_oa_group_applicant_unavailable"
         assert pilot.get(route)["items"] == []
         # Querying authorized metadata is allowed even before this rule grants any objects.
         pilot.execute(ALL_TABLE_METADATA, context=context, token=token)
-        rule = pilot.post(route, body, status=202).json()
+        approval = pilot.post("regex-approvals", approval_body, status=202).json()
+        rule = pilot.get(route)["items"][0]
+        assert approval["rule_id"] == rule["id"] and approval["status"] == "pending"
+        with pilot.as_role("owner") as headers:
+            edit_pending = client.patch(
+                f"/api/admin/{route}/{rule['id']}", headers=headers, json={"pattern": "^orders$"}
+            )
+        assert edit_pending.status_code == 409
+        assert edit_pending.json()["error"]["code"] == "regex_rule_change_pending"
+        summary = next(
+            row for row in pilot.get("regex-approvals")["items"] if row["id"] == approval["id"]
+        )
+        assert "reason" not in summary and "oa_applicant_open_id" not in summary
+        assert pilot.get(f"regex-approvals/{approval['id']}")["pattern"] == pattern
         assert rule["active_pattern"] is None
         newer = "ou_" + uuid4().hex
         pilot.execute(ALL_TABLE_METADATA, context={**context, "sender_open_id": newer}, token=token)
@@ -3071,15 +3090,7 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             time.sleep(1.2)
             pilot.execute(sql, context=context, token=token, expected=403)
             item = f"{route}/{rule['id']}"
-            pilot.execute(
-                ALL_TABLE_METADATA, context={**context, "sender_open_id": newer}, token=token
-            )
-            pilot.post(f"{item}/restore", {"object_name": "regex_new_orders"}, status=202)
-            pilot.execute(sql, context=context, token=token, expected=403)
-            expected_applicant = newer
-            poll()
-            poll()
-            expected_applicant = applicant
+            pilot.post(f"{item}/restore", {"object_name": "regex_new_orders"}, status=200)
             pilot.execute(sql, context=context, token=token)
             pilot.delete(
                 f"object-grants/{order_grant['id']}"
@@ -3102,19 +3113,93 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
                 for row in pilot.get(f"{item}/exclusions")["items"]
             )
             business.execute("ALTER TABLE pilot.regex_unmatched RENAME TO regex_new_orders")
-            with pilot.as_role("owner") as headers:
-                change = client.patch(
-                    f"/api/admin/{item}", headers=headers, json={"pattern": "denied"}
-                )
-                assert change.status_code == 202, change.text
-            pilot.execute(context=context, token=token)  # Pending replacement is not effective.
+            agent_headers = {"Authorization": f"Bearer {token}"}
+            request_path = "/api/agent/approvals"
+            agent_context = {
+                **context,
+                "chat_type": "group",
+                "message_id": "om_" + uuid4().hex,
+                "sender_open_id": newer,
+            }
+            agent_payload: dict[str, Any] = {
+                "data_source_id": "department",
+                "feishu_context": agent_context,
+                "regex": {"schema": "pilot", "pattern": "^orders$"},
+                "reason": "Agent rule",
+            }
+            other_token = pilot.post(
+                "execution-tokens",
+                {"name": "Other token", "app_id": oa.app_id, "expires_in_days": 1},
+            ).json()["token"]
+            assert client.post(request_path, json=agent_payload).status_code == 401
+            assert (
+                client.post(
+                    request_path, headers=agent_headers, json={**agent_payload, "subject_id": group}
+                ).status_code
+                == 422
+            )
+            response = client.post(request_path, headers=agent_headers, json=agent_payload)
+            assert response.status_code == 202, response.text
+            agent_job = response.json()
+            assert agent_job["subject_id"] == group and agent_job["oa_status"] == "queued"
+            assert (
+                client.post(request_path, headers=agent_headers, json=agent_payload).json()
+                == agent_job
+            )
+            assert (
+                client.post(
+                    request_path, headers=agent_headers, json={**agent_payload, "reason": "changed"}
+                ).status_code
+                == 409
+            )
+            exact = {key: value for key, value in agent_payload.items() if key != "regex"}
+            exact["objects"] = [{"schema": "pilot", "object_name": "orders"}]
+            assert (
+                client.post(
+                    request_path,
+                    headers=agent_headers,
+                    json={**agent_payload, "objects": exact["objects"]},
+                ).status_code
+                == 422
+            )
+            assert client.post(request_path, headers=agent_headers, json=exact).status_code == 409
+            status_path = f"{request_path}/{agent_job['id']}"
+            assert (
+                client.get(
+                    status_path, headers={"Authorization": f"Bearer {other_token}"}
+                ).status_code
+                == 404
+            )
+            assert pilot.get(f"regex-approvals/{agent_job['id']}")["oa_applicant_open_id"] == newer
+            pilot.delete(item)
+            pilot.execute(context=context, token=token, expected=403)
+            expected_applicant = newer
+            poll()
+            assert client.get(status_path, headers=agent_headers).json()["oa_status"] == "pending"
+            pilot.execute(context=context, token=token, expected=403)
+            poll()
+            assert client.get(status_path, headers=agent_headers).json()["oa_status"] == "approved"
+            pilot.execute(context=context, token=token)
+            pilot.delete(f"{route}/{agent_job['rule_id']}")
+            pilot.execute(context=context, token=token, expected=403)
+            late_request = client.post(
+                request_path,
+                headers=agent_headers,
+                json={
+                    **agent_payload,
+                    "feishu_context": {
+                        **agent_context,
+                        "message_id": "om_" + uuid4().hex,
+                    },
+                },
+            ).json()
             poll()
             management.execute(
                 "UPDATE gateway.regex_grant_requests SET oa_next_attempt_at=now() WHERE status='pending'"
             )
             late_job = regex_oa.claim(app.state.services, oa.app_id)
-            assert late_job is not None
-            pilot.delete(item)
+            assert late_job is not None and late_job.id == late_request["id"]
+            pilot.delete(f"{route}/{late_request['rule_id']}")
             regex_oa.store_outcome(
                 app.state.services,
                 late_job,
@@ -3124,7 +3209,6 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
                 oa.poll_seconds,
             )
             pilot.execute(context=context, token=token, expected=403)
-            assert pilot.get(route)["items"][0]["active_pattern"] is None
         finally:
             business.execute("DROP TABLE IF EXISTS pilot.regex_new_orders, pilot.regex_unmatched")
 
@@ -3133,10 +3217,71 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             "feishu-subjects", {"subject_type": "person", "subject_id": person, "name": "Person"}
         )
         personal_rule = pilot.post(
-            f"feishu-subjects/person/{person}/regex-grant-rules", body, status=202
+            "regex-approvals",
+            {**approval_body, "subject_type": "person", "subject_id": person},
+            status=202,
         ).json()
         assert management.execute(
             """SELECT oa_applicant_open_id, oa_definition_code
                FROM gateway.regex_grant_requests WHERE rule_id=%s""",
-            (personal_rule["id"],),
+            (personal_rule["rule_id"],),
         ).fetchone() == (person, oa.approval_code)
+        private_payload = {
+            **agent_payload,
+            "feishu_context": {
+                **agent_context,
+                "chat_type": "p2p",
+                "sender_open_id": person,
+                "message_id": "om_" + uuid4().hex,
+            },
+        }
+        private = client.post(request_path, headers=agent_headers, json=private_payload)
+        assert private.status_code == 202, private.text
+        assert (private.json()["subject_type"], private.json()["subject_id"]) == ("person", person)
+        assert (
+            pilot.get(f"regex-approvals/{private.json()['id']}")["oa_applicant_open_id"] == person
+        )
+
+
+@pytest.mark.integration
+def test_owner_regex_rule_does_not_require_oa(env: Environment) -> None:
+    settings = replace(
+        env.settings, feishu_oa=None, regex_grant_oa_enabled=False, regex_grant_schemas=("pilot",)
+    )
+    app = create_app(settings)
+    group = "oc_" + uuid4().hex
+    route = f"feishu-subjects/group/{group}/regex-grant-rules"
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.22", 50000)) as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        pilot.post(
+            "feishu-subjects",
+            {"subject_type": "group", "subject_id": group, "name": "Direct regex"},
+        )
+        token = pilot.post(
+            "execution-tokens",
+            {"name": "Direct regex", "app_id": "cli_regex_direct", "expires_in_days": 1},
+        ).json()["token"]
+        context = {"chat_id": group, "app_id": "cli_regex_direct"}
+        wait_for_catalog(client, lambda data: data["sync"]["status"] == "ok")
+        body = {"app_id": "cli_regex_direct", "schema": "pilot", "pattern": "^orders$"}
+        approver, pilot.approver_cookie = pilot.login(env.approver_username, env.approver_password)
+        pilot.approver_csrf = approver["csrf_token"]
+        pilot.post(route, body, who="approver", status=403)
+        rule = pilot.post(route, body, status=201).json()
+        assert rule["active_pattern"] == "^orders$"
+        assert pilot.get(f"{route}/{rule['id']}/requests")["total"] == 0
+        pilot.execute(context=context, token=token)
+        with pilot.as_role("owner") as headers:
+            change = client.patch(
+                f"/api/admin/{route}/{rule['id']}",
+                headers=headers,
+                json={"pattern": "^not_present$"},
+            )
+            assert change.status_code == 200, change.text
+            assert change.json()["active_pattern"] == "^not_present$"
+        assert pilot.get(f"{route}/{rule['id']}/requests")["total"] == 0
+        pilot.execute(context=context, token=token, expected=403)
+        pilot.delete(f"{route}/{rule['id']}")
+        pilot.execute(context=context, token=token, expected=403)

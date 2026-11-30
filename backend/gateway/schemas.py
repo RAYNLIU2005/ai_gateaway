@@ -21,6 +21,11 @@ RecordId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 PgName = Annotated[str, StringConstraints(pattern=r"^[a-z_][a-z0-9_]{0,62}$")]
+RegexObjectPattern = Annotated[str, StringConstraints(min_length=1, max_length=256)]
+OAReason = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]*$"),
+]
 Scalar = (
     Annotated[str, StringConstraints(max_length=8192, pattern=r"^[^\x00]*$")]
     | Annotated[int, Field(ge=-(2**63), le=2**63 - 1)]
@@ -323,16 +328,23 @@ class FeishuContext(LegacyTenantInput):
         return "person", self.sender_open_id
 
 
+class RegexApprovalScope(Input):
+    schema_name: PgName = Field(alias="schema")
+    pattern: RegexObjectPattern
+
+
 class AgentApprovalCreate(Input):
     data_source_id: Identifier
     feishu_context: FeishuContext
-    objects: Annotated[list[ObjectRef], Field(min_length=1, max_length=50)]
-    reason: Annotated[
-        str,
-        StringConstraints(
-            strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]*$"
-        ),
-    ]
+    objects: Annotated[list[ObjectRef], Field(min_length=1, max_length=50)] | None = None
+    regex: RegexApprovalScope | None = None
+    reason: OAReason
+
+    @model_validator(mode="after")
+    def one_scope(self) -> AgentApprovalCreate:
+        if (self.objects is None) == (self.regex is None):
+            raise ValueError("Provide exactly one of objects or regex")
+        return self
 
 
 class AgentApproval(UpdatedRecord):
@@ -414,9 +426,6 @@ class Dashboard(BaseModel):
     objects: list[DashboardObject]
 
 
-RegexObjectPattern = Annotated[str, StringConstraints(min_length=1, max_length=256)]
-
-
 class RegexGrantPreviewInput(Input):
     app_id: Identifier
     schema_name: PgName = Field(alias="schema")
@@ -444,6 +453,7 @@ class RegexGrantPreviewObject(Output):
 
 class RegexGrantOptions(Output):
     app_id: str | None
+    apps: list[str]
     schemas: list[str]
 
 
@@ -480,3 +490,36 @@ class RegexGrantRequest(Output):
 class RegexGrantExclusion(Output):
     object_name: str
     created_at: datetime
+
+
+class RegexApprovalCreate(RegexGrantPreviewInput):
+    subject_type: SubjectType
+    subject_id: Identifier
+    reason: OAReason
+
+
+class RegexApprovalSummary(RegexGrantRequest):
+    rule_id: str
+    subject_type: SubjectType
+    subject_id: str
+    schema_name: str = Field(alias="schema")
+    app_id: str
+    tenant_key: str
+    requested_by: str | None
+
+
+class RegexApprovalRecord(RegexApprovalSummary):
+    oa_applicant_open_id: str
+    reason: str | None
+
+
+class AgentRegexApproval(Output):
+    id: str
+    rule_id: str
+    subject_type: SubjectType
+    subject_id: str
+    regex: RegexApprovalScope
+    status: Literal["pending", "approved", "rejected"]
+    oa_status: OAStatus
+    oa_instance_code: str | None
+    oa_error: str | None

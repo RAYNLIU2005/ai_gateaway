@@ -190,7 +190,11 @@ class RegexGrantRequest(Base):
     object_name: Mapped[str | None]
     tenant_key: Mapped[str]
     app_id: Mapped[str]
-    requested_by: Mapped[str]
+    requested_by: Mapped[str | None]
+    reason: Mapped[str | None]
+    oa_token_id: Mapped[str | None]
+    oa_chat_id: Mapped[str | None]
+    oa_message_id: Mapped[str | None]
     status: Mapped[str] = mapped_column(server_default=FetchedValue())
     oa_definition_code: Mapped[str]
     oa_applicant_open_id: Mapped[str]
