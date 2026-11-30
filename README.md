@@ -34,13 +34,13 @@ make integration
 
 Compose 只构建和运行 `backend` 与 `frontend`（Nginx），不创建 PostgreSQL、LDAP 或测试 Agent。两个数据库必须提前配置，管理库与业务库使用**不同库名、不同账号**，业务账号只读。先在受控环境执行下节的管理库迁移和首次 Owner 初始化；Compose 不自动迁移，也不会把迁移凭证传入运行容器。
 
-1. 使用支持 `env_file.format: raw` 的 Docker Compose（2.30.0 或更高版本）。在仓库根目录执行 `install -m 600 .env.compose.example .env.compose`，然后编辑未纳入 Git 的 `.env.compose`。这一文件按字面读取：每行 `KEY=value`，不要给值再加引号，也不要用 `source` 加载。
-2. 分别填写 `GATEWAY_MANAGEMENT_DB_` 和 `GATEWAY_EXECUTION_DB_` 下的 `HOST`（IP 或域名）、`PORT`（默认 `5432`）、`NAME`、`USER`、`PASSWORD`。`HOST` 必须是从容器可达的地址，容器里的 `127.0.0.1` 不指向宿主机。旧部署也可分别改用 `GATEWAY_MANAGEMENT_DSN`、`GATEWAY_EXECUTION_DSN`；同一库只能选一种写法，使用 DSN 时删掉该库的全部拆分字段行。
+1. 使用支持 `env_file.format: raw` 的 Docker Compose（2.30.0 或更高版本）。本地开发和 Compose 共用 [`.env.example`](.env.example)。首次在仓库根目录执行 `test -e .env || install -m 600 .env.example .env`，然后编辑未纳入 Git 的 `.env`。Compose 按字面读取：每行 `KEY=value`，不要给值再加引号，也不要用 `source` 加载。若已有旧版 `.env.compose`，可用 `GATEWAY_RUNTIME_ENV_FILE=.env.compose` 暂时沿用，不必覆盖现有 `.env`。
+2. 分别填写 `GATEWAY_MANAGEMENT_DB_` 和 `GATEWAY_EXECUTION_DB_` 下的 `HOST`（IP 或域名）、`PORT`（默认 `5432`）、`NAME`、`USER`、`PASSWORD`。`HOST` 必须是从容器可达的地址，容器里的 `127.0.0.1` 不指向宿主机。旧部署也可分别改用 `GATEWAY_MANAGEMENT_DSN`、`GATEWAY_EXECUTION_DSN`；同一库只能选一种写法，使用 DSN 时将该库的拆分字段留空。
 3. 拆分字段默认 `SSLMODE=verify-full`。将 PostgreSQL CA 放入 `deploy/certs/`，按库设置 `SSLROOTCERT` 为 `/run/gateway-certs/` 下的证书路径。使用 IP 时证书必须与 IP 匹配。LDAP 使用私有 CA 时也将 CA 放在同一目录，并设置 `GATEWAY_LDAP_CA_FILE`。如需改用其他证书目录，设置 `GATEWAY_CERT_DIR`；证书需允许容器内非特权用户读取，容器只读挂载该目录，不要放入私钥。
 4. 配置 `GATEWAY_ADMIN_ORIGIN` 为实际 HTTPS 源，保留 `GATEWAY_SECURE_COOKIE=true`。默认仅发布宿主机 `127.0.0.1:8080`，可通过 `GATEWAY_HTTP_PORT` 更改；宿主机 HTTPS 反代转发到此入口，前端页面和 `/api` 同源。后端不发布端口，也不信任转发的客户端 IP，因此该部署的登录 IP 限流由所有经同一 Nginx 实例进入的客户端共享。
 
 ```sh
-# --env-file /dev/null 防止 Compose 自动读取开发用的 .env；后端仍读取 .env.compose。
+# 不用 .env 做 Compose 变量插值；后端仍按字面读取 .env。
 docker compose --env-file /dev/null config --quiet
 docker compose --env-file /dev/null up --build -d --wait
 curl --fail http://127.0.0.1:8080/readyz

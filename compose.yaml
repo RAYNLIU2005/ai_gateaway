@@ -2,7 +2,7 @@ services:
   backend:
     build: ./backend
     env_file:
-      - path: ${GATEWAY_RUNTIME_ENV_FILE:-.env.compose}
+      - path: ${GATEWAY_RUNTIME_ENV_FILE:-.env}
         format: raw
     environment:
       # Never pass a privileged migration credential to the application container.

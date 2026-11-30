@@ -1,7 +1,6 @@
 .env
 .env.*
 !.env.example
-!.env.compose.example
 .venv/
 __pycache__/
 *.py[cod]
