@@ -36,6 +36,23 @@ class FeishuOASettings:
 
 
 @dataclass(frozen=True, slots=True)
+class RegexGrantOASettings:
+    approval_code: str
+    scope_widget_id: str
+    applicant_open_id: str
+
+    def __post_init__(self) -> None:
+        if not (
+            re.fullmatch(
+                r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", self.approval_code
+            )
+            and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", self.scope_widget_id)
+            and re.fullmatch(r"ou_[0-9a-fA-F]{32}", self.applicant_open_id)
+        ):
+            raise ValueError("Invalid Feishu regex grant OA configuration")
+
+
+@dataclass(frozen=True, slots=True)
 class Settings:
     management_dsn: str = field(repr=False)
     execution_dsn: str = field(repr=False)
@@ -66,10 +83,16 @@ class Settings:
     catalog_sync_interval_seconds: int = 900
     feishu_oa: FeishuOASettings | None = None
     regex_grant_schemas: tuple[str, ...] = ()
+    regex_grant_oa: RegexGrantOASettings | None = None
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", self.feishu_tenant_key):
             raise ValueError("Invalid GATEWAY_FEISHU_TENANT_KEY")
+        if self.regex_grant_oa is not None and (
+            self.feishu_oa is None
+            or self.regex_grant_oa.approval_code.lower() == self.feishu_oa.approval_code.lower()
+        ):
+            raise ValueError("Regex grant OA requires Feishu OA and a distinct approval definition")
         if len(set(self.regex_grant_schemas)) != len(self.regex_grant_schemas) or any(
             not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", name)
             or name.startswith("pg_")
@@ -202,8 +225,16 @@ class Settings:
                 object_widget_id=require("GATEWAY_FEISHU_APPROVAL_OBJECT_WIDGET_ID"),
                 poll_seconds=number("GATEWAY_FEISHU_OA_POLL_SECONDS", 30),
             )
+        regex_oa = None
+        if boolean("GATEWAY_REGEX_GRANT_OA_ENABLED", "false"):
+            regex_oa = RegexGrantOASettings(
+                approval_code=require("GATEWAY_REGEX_GRANT_APPROVAL_CODE"),
+                scope_widget_id=require("GATEWAY_REGEX_GRANT_SCOPE_WIDGET_ID"),
+                applicant_open_id=require("GATEWAY_REGEX_GRANT_APPLICANT_OPEN_ID"),
+            )
         return cls(
             feishu_oa=oa,
+            regex_grant_oa=regex_oa,
             regex_grant_schemas=tuple(
                 value.strip()
                 for value in os.getenv("GATEWAY_REGEX_GRANT_SCHEMAS", "").split(",")

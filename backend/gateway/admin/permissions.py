@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import column, func, literal, select, table, tuple_, update
+from sqlalchemy import column, func, literal, select, table, text, tuple_, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
@@ -25,10 +25,28 @@ from .common import (
     services,
 )
 from .grant_service import exclude_automatic, grant_key, grant_objects
-from .models import ApprovedObject, AuditEvent, ExecutionToken, FeishuSubject, ObjectGrant
+from .models import (
+    ApprovedObject,
+    AuditEvent,
+    ExecutionToken,
+    FeishuSubject,
+    ObjectGrant,
+    RegexGrantExclusion,
+    RegexGrantSource,
+)
 from .records import audit_summary_query
 
-PERMISSION_ACTIONS = ("approval.approved", "grant.direct_created", "grant.revoked")
+PERMISSION_ACTIONS = (
+    "approval.approved",
+    "grant.direct_created",
+    "grant.revoked",
+    "grant.regex_source_added",
+    "grant.regex_source_removed",
+    "regex_rule.activated",
+    "regex_rule.disabled",
+    "regex_rule.object_excluded",
+    "regex_rule.oa_approved",
+)
 
 router = APIRouter()
 
@@ -45,6 +63,22 @@ def grant_rows(request: Request):
     return select(
         ObjectGrant.__table__,
         literal(services(request).settings.feishu_tenant_key).label("tenant_key"),
+        func.coalesce(
+            select(func.jsonb_agg(RegexGrantSource.rule_id))
+            .where(RegexGrantSource.grant_id == ObjectGrant.id)
+            .scalar_subquery(),
+            text("'[]'::jsonb"),
+        ).label("regex_rule_ids"),
+        select(RegexGrantExclusion.object_name)
+        .where(
+            RegexGrantExclusion.subject_type == ObjectGrant.subject_type,
+            RegexGrantExclusion.subject_id == ObjectGrant.subject_id,
+            RegexGrantExclusion.app_id == ObjectGrant.app_id,
+            RegexGrantExclusion.schema == ObjectGrant.schema,
+            RegexGrantExclusion.object_name == ObjectGrant.object_name,
+        )
+        .exists()
+        .label("automatic_excluded"),
     )
 
 

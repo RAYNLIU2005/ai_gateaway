@@ -69,12 +69,21 @@ def accept_sources(
     )
     missing = set(names).difference(present)
     if missing:
-        session.execute(
-            text(
-                "SELECT gateway.register_catalog_object(:schema, name) FROM unnest(CAST(:names AS text[])) AS name"
-            ),
+        registered = session.execute(
+            text("""SELECT name, gateway.register_catalog_object(:schema, name) AS kind
+                    FROM unnest(CAST(:names AS text[])) AS name"""),
             {"schema": rule.schema, "names": sorted(missing)},
         )
+        for row in registered:
+            if row.kind is not None:
+                system_event(
+                    session,
+                    "object.registered",
+                    f"{rule.schema}.{row.name}",
+                    kind=row.kind,
+                    rule_id=rule.id,
+                    generation=generation,
+                )
         new = session.execute(
             text("""
             INSERT INTO gateway.object_grants (id, subject_type, subject_id, app_id, schema, object_name, manual_source)
@@ -166,7 +175,7 @@ def reconcile(session: Session, settings: Settings) -> None:
         """),
         {"interval": settings.catalog_sync_interval_seconds},
     ).one_or_none()
-    if snapshot is None:
+    if snapshot is None or not snapshot.fresh:
         return
     rules = session.scalars(
         select(RegexGrantRule).where(
@@ -180,8 +189,6 @@ def reconcile(session: Session, settings: Settings) -> None:
                 session, RegexGrantSource.rule_id == rule.id, reason="schema_not_allowed"
             )
             rule.last_snapshot_at = None
-            continue
-        if rule.approved_pattern is not None and not snapshot.fresh:
             continue
         if rule.approved_pattern is None and rule.last_snapshot_at == snapshot.last_success_at:
             continue

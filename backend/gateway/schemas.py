@@ -251,6 +251,9 @@ class Grant(UpdatedRecord):
     schema_name: str = Field(alias="schema")
     object_name: str
     approval_id: str | None
+    manual_source: bool
+    regex_rule_ids: list[str]
+    automatic_excluded: bool
     created_at: datetime
     revoked_at: datetime | None
 
@@ -409,3 +412,70 @@ class Dashboard(BaseModel):
     pending_approvals: int
     trend: list[DashboardBucket]
     objects: list[DashboardObject]
+
+
+RegexObjectPattern = Annotated[str, StringConstraints(min_length=1, max_length=256)]
+
+
+class RegexGrantPreviewInput(Input):
+    app_id: Identifier
+    schema_name: PgName = Field(alias="schema")
+    pattern: RegexObjectPattern
+
+
+class RegexGrantCreate(RegexGrantPreviewInput):
+    exclude_objects: list[PgName] = Field(default_factory=list, max_length=100)
+
+
+class RegexGrantChange(Input):
+    pattern: RegexObjectPattern
+
+
+class RegexGrantObject(Input):
+    object_name: PgName
+
+
+class RegexGrantPreviewObject(Output):
+    object_name: str
+    kind: Literal["table", "view"]
+    state: Literal["effective", "will_grant", "excluded"]
+    previously_revoked: bool
+
+
+class RegexGrantOptions(Output):
+    app_id: str | None
+    schemas: list[str]
+
+
+class RegexGrantRule(Output):
+    id: str
+    app_id: str
+    schema_name: str = Field(alias="schema")
+    active_pattern: str | None
+    active_generation: int | None
+    approved_pattern: str | None
+    requested_pattern: str | None
+    oa_status: Literal["pending", "approved", "rejected", "canceled", "deleted", "blocked"] | None
+    oa_error: str | None
+    oa_instance_code: str | None
+    last_sync_at: datetime | None
+    schema_allowed: bool
+    catalog_status: Literal["pending", "ok", "failed"]
+
+
+class RegexGrantRequest(Output):
+    id: str
+    generation: int
+    pattern: str
+    operation: Literal["set_pattern", "restore"]
+    object_name: str | None
+    status: Literal["pending", "approved", "rejected", "canceled", "deleted", "blocked"]
+    oa_instance_code: str | None
+    oa_error: str | None
+    created_at: datetime
+    decided_at: datetime | None
+
+
+class RegexGrantExclusion(Output):
+    object_name: str
+    created_at: datetime

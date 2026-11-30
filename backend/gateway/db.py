@@ -158,7 +158,11 @@ def migrate(dsn: str, *, expected_database: str, app_role: str, tenant_key: str)
                   approvals, object_grants TO {}
             """).format(role)
         )
-        conn.execute(sql.SQL("GRANT INSERT, UPDATE ON regex_grant_rules TO {}").format(role))
+        conn.execute(
+            sql.SQL("GRANT INSERT, UPDATE ON regex_grant_rules, regex_grant_requests TO {}").format(
+                role
+            )
+        )
         conn.execute(
             sql.SQL("GRANT INSERT, UPDATE, DELETE ON regex_grant_sources TO {}").format(role)
         )

@@ -19,7 +19,17 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import admin, auth, catalog, execution, oa_approvals, regex_grants, sql_retention, swagger
+from . import (
+    admin,
+    auth,
+    catalog,
+    execution,
+    oa_approvals,
+    regex_grants,
+    regex_oa,
+    sql_retention,
+    swagger,
+)
 from .audit import record
 from .config import Settings
 from .db import (
@@ -224,11 +234,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             retention_task = asyncio.create_task(sql_retention.run(management, stop_background))
             oa_task = asyncio.create_task(oa_approvals.run(app.state.services, stop_background))
+            regex_oa_task = asyncio.create_task(regex_oa.run(app.state.services, stop_background))
             try:
                 yield
             finally:
                 stop_background.set()
-                await asyncio.gather(catalog_task, retention_task, oa_task)
+                await asyncio.gather(catalog_task, retention_task, oa_task, regex_oa_task)
         finally:
             await business.close()
             await run_in_threadpool(orm.dispose)

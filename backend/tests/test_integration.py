@@ -2852,3 +2852,171 @@ def test_regex_grant_sources_reconcile_and_respect_explicit_revocation(env: Envi
             owner.execute("DELETE FROM regex_grant_exclusions WHERE subject_id=%s", (subject,))
             owner.execute("DELETE FROM object_grants WHERE subject_id=%s", (subject,))
             owner.execute("DELETE FROM feishu_subjects WHERE subject_id=%s", (subject,))
+
+
+@pytest.mark.integration
+def test_regex_rule_oa_activates_existing_and_future_objects(
+    env: Environment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gateway import regex_oa
+    from gateway.config import RegexGrantOASettings
+
+    oa = FeishuOASettings("cli_regex_oa", "fixture", str(uuid4()), "r", "d", "o")
+    applicant = "ou_" + uuid4().hex
+    rule_oa = RegexGrantOASettings(str(uuid4()), "scope", applicant)
+    settings = replace(
+        env.settings,
+        feishu_oa=oa,
+        regex_grant_oa=rule_oa,
+        regex_grant_schemas=("pilot",),
+        catalog_sync_interval_seconds=1,
+    )
+    group = "oc_" + uuid4().hex
+    route = f"feishu-subjects/group/{group}/regex-grant-rules"
+    pattern = "orders|regex_new_orders"
+    body = {"app_id": oa.app_id, "schema": "pilot", "pattern": pattern}
+
+    class StubOA(FeishuOAClient):
+        remote: dict[str, Any]
+        corrupt = True
+
+        def create(
+            self, definition: str, applicant: str, uuid: str, form: list[dict[str, Any]]
+        ) -> str:
+            assert definition == rule_oa.approval_code
+            assert applicant == rule_oa.applicant_open_id
+            assert "未来" in form[0]["value"] and group in form[0]["value"]
+            self.remote = {
+                "approval_code": definition,
+                "open_id": applicant,
+                "uuid": uuid,
+                "form": json.dumps(form),
+                "status": "APPROVED",
+                "instance_code": uuid,
+            }
+            return uuid
+
+        def get(self, instance_or_uuid: str) -> dict[str, Any]:
+            assert instance_or_uuid == self.remote["instance_code"]
+            return {**self.remote, "form": "[]"} if self.corrupt else self.remote
+
+    async def no_worker(*_args: Any) -> None:
+        pass
+
+    monkeypatch.setattr(regex_oa, "run", no_worker)
+    app = create_app(settings)
+    with (
+        TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.21", 50000)) as client,
+        psycopg.connect(env.migration_dsn, autocommit=True) as management,
+        psycopg.connect(env.business_owner_dsn, autocommit=True) as business,
+    ):
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        pilot.post(
+            "feishu-subjects",
+            {"subject_type": "person", "subject_id": applicant, "name": "OA delegate"},
+        )
+        pilot.post(
+            "feishu-subjects", {"subject_type": "group", "subject_id": group, "name": "Regex group"}
+        )
+        token = pilot.post(
+            "execution-tokens", {"name": "Regex fixture", "app_id": oa.app_id, "expires_in_days": 1}
+        ).json()["token"]
+        context = {"chat_id": group, "app_id": oa.app_id, "sender_open_id": applicant}
+        wait_for_catalog(client, lambda data: data["sync"]["status"] == "ok")
+        pilot.post(route, {**body, "pattern": "(?i)orders"}, status=422)
+        pilot.post(route, {**body, "schema": "public"}, status=422)
+        preview = pilot.post(f"{route}/preview", body, status=200).json()
+        assert preview["items"] == [
+            {
+                "object_name": "orders",
+                "kind": "table",
+                "state": "will_grant",
+                "previously_revoked": False,
+            }
+        ]
+        with pilot.as_role("owner") as headers:
+            del headers["X-CSRF-Token"]
+            assert client.post(f"/api/admin/{route}", headers=headers, json=body).status_code == 403
+        rule = pilot.post(route, body, status=202).json()
+        assert rule["active_pattern"] is None
+        pilot.execute(context=context, token=token, expected=403)
+        stub = StubOA(oa)
+
+        def poll() -> None:
+            management.execute(
+                "UPDATE gateway.regex_grant_requests SET oa_next_attempt_at=now() WHERE status='pending'"
+            )
+            assert regex_oa.advance(app.state.services, stub)
+
+        poll()  # submit
+        poll()  # mismatched form
+        assert pilot.get(route)["items"][0]["oa_error"] == "oa_instance_mismatch"
+        pilot.execute(context=context, token=token, expected=403)
+        stub.corrupt = False
+        management.execute("""ALTER TABLE gateway.audit_events ADD CONSTRAINT test_regex_audit_failure
+                           CHECK (action <> 'grant.regex_source_added') NOT VALID""")
+        try:
+            with pytest.raises(DBAPIError):
+                poll()
+            pilot.execute(context=context, token=token, expected=403)
+        finally:
+            management.execute(
+                "ALTER TABLE gateway.audit_events DROP CONSTRAINT test_regex_audit_failure"
+            )
+        poll()
+        pilot.execute(context=context, token=token)
+        pilot.execute(context={**context, "chat_type": "p2p"}, token=token, expected=403)
+        try:
+            business.execute("CREATE TABLE pilot.regex_new_orders (id int)")
+            business.execute("INSERT INTO pilot.regex_new_orders VALUES (1)")
+            business.execute("GRANT SELECT ON pilot.regex_new_orders TO gw_reader")
+            grants = f"feishu-subjects/group/{group}/object-grants"
+            for _ in range(40):
+                if any(
+                    row["object_name"] == "regex_new_orders" for row in pilot.get(grants)["items"]
+                ):
+                    break
+                time.sleep(0.1)
+            sql = "SELECT id FROM pilot.regex_new_orders"
+            pilot.execute(sql, context=context, token=token)
+            order_grant = next(
+                row
+                for row in pilot.get(grants)["items"]
+                if row["object_name"] == "regex_new_orders"
+            )
+            pilot.delete(f"object-grants/{order_grant['id']}")
+            time.sleep(1.2)
+            pilot.execute(sql, context=context, token=token, expected=403)
+            item = f"{route}/{rule['id']}"
+            pilot.post(f"{item}/restore", {"object_name": "regex_new_orders"}, status=202)
+            pilot.execute(sql, context=context, token=token, expected=403)
+            poll()
+            poll()
+            pilot.execute(sql, context=context, token=token)
+            with pilot.as_role("owner") as headers:
+                change = client.patch(
+                    f"/api/admin/{item}", headers=headers, json={"pattern": "denied"}
+                )
+                assert change.status_code == 202, change.text
+            pilot.execute(context=context, token=token)  # Pending replacement is not effective.
+            poll()
+            management.execute(
+                "UPDATE gateway.regex_grant_requests SET oa_next_attempt_at=now() WHERE status='pending'"
+            )
+            late_job = regex_oa.claim(app.state.services, oa.app_id)
+            assert late_job is not None
+            pilot.delete(item)
+            regex_oa.store_outcome(
+                app.state.services,
+                late_job,
+                late_job.oa_instance_code,
+                "APPROVED",
+                None,
+                oa.poll_seconds,
+            )
+            pilot.execute(context=context, token=token, expected=403)
+            assert pilot.get(route)["items"][0]["active_pattern"] is None
+        finally:
+            business.execute("DROP TABLE IF EXISTS pilot.regex_new_orders")

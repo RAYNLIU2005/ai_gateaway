@@ -12,6 +12,7 @@ from .models import (
     AuditEvent,
     ObjectGrant,
     RegexGrantExclusion,
+    RegexGrantRequest,
     RegexGrantRule,
     RegexGrantSource,
 )
@@ -145,10 +146,23 @@ def exclude_automatic(session: Session, key: GrantKey) -> bool:
         RegexGrantRule.app_id == app_id,
         RegexGrantRule.schema == schema,
     )
+    canceled = session.scalars(
+        update(RegexGrantRequest)
+        .where(
+            RegexGrantRequest.rule_id.in_(rules),
+            RegexGrantRequest.status == "pending",
+            RegexGrantRequest.operation == "restore",
+            RegexGrantRequest.object_name == object_name,
+        )
+        .values(status="canceled", decided_at=func.now(), oa_next_attempt_at=None)
+        .returning(RegexGrantRequest.id)
+    ).all()
+    for request_id in canceled:
+        system_event(session, "regex_rule.oa_canceled", request_id, reason="object_excluded")
     detach_sources(
         session,
         RegexGrantSource.rule_id.in_(rules),
         RegexGrantSource.object_name == object_name,
         reason="object_excluded",
     )
-    return created
+    return created or bool(canceled)

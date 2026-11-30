@@ -175,3 +175,26 @@ class RegexGrantExclusion(Base):
     schema: Mapped[str] = mapped_column(primary_key=True)
     object_name: Mapped[str] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
+
+
+class RegexGrantRequest(Base):
+    __tablename__ = "regex_grant_requests"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    rule_id: Mapped[str]
+    generation: Mapped[int] = mapped_column(BigInteger)
+    operation: Mapped[str]
+    pattern: Mapped[str]
+    object_name: Mapped[str | None]
+    tenant_key: Mapped[str]
+    app_id: Mapped[str]
+    requested_by: Mapped[str]
+    status: Mapped[str] = mapped_column(server_default=FetchedValue())
+    oa_definition_code: Mapped[str]
+    oa_applicant_open_id: Mapped[str]
+    oa_form: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    oa_instance_code: Mapped[str | None]
+    oa_error: Mapped[str | None]
+    oa_next_attempt_at: Mapped[datetime | None] = mapped_column(server_default=FetchedValue())
+    oa_attempt: Mapped[int] = mapped_column(server_default=FetchedValue())
+    created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
+    decided_at: Mapped[datetime | None]

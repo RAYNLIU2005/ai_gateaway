@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 import psycopg
@@ -194,7 +194,24 @@ def project_form(form: object) -> list[dict[str, Any]]:
     return result
 
 
-def verify_instance(row: Approval, data: dict[str, Any]) -> tuple[str, str]:
+class ApprovalInstance(Protocol):
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def oa_definition_code(self) -> str | None: ...
+
+    @property
+    def oa_applicant_open_id(self) -> str | None: ...
+
+    @property
+    def oa_instance_code(self) -> str | None: ...
+
+    @property
+    def oa_form(self) -> list[dict[str, Any]] | None: ...
+
+
+def verify_instance(row: ApprovalInstance, data: dict[str, Any]) -> tuple[str, str]:
     instance = data.get("instance_code")
     status = data.get("status")
     uuid = data.get("uuid")
@@ -227,29 +244,38 @@ def verify_instance(row: Approval, data: dict[str, Any]) -> tuple[str, str]:
     return instance, status
 
 
+def poll_instance(
+    client: FeishuOAClient, job: ApprovalInstance
+) -> tuple[str | None, str | None, str | None]:
+    instance = job.oa_instance_code
+    try:
+        if not job.oa_definition_code or not job.oa_applicant_open_id or not job.oa_form:
+            raise FeishuError("oa_invalid_application")
+        xid = str(UUID(hex=job.id))
+        if instance is not None:
+            instance, status = verify_instance(job, client.get(instance))
+            return instance, status, None
+        try:
+            return (
+                client.create(job.oa_definition_code, job.oa_applicant_open_id, xid, job.oa_form),
+                None,
+                None,
+            )
+        except FeishuError as exc:
+            if exc.code != "feishu_60012":
+                raise
+            instance, status = verify_instance(job, client.get(xid))
+            return instance, status, None
+    except FeishuError as exc:
+        return instance, None, exc.code
+
+
 def advance(sv: Services, client: FeishuOAClient) -> bool:
     config = client.settings
     job = claim(sv, config)
     if job is None:
         return False
-    instance, status, problem = job.oa_instance_code, None, None
-    try:
-        if not job.oa_definition_code or not job.oa_applicant_open_id or not job.oa_form:
-            raise FeishuError("oa_invalid_application")
-        xid = str(UUID(hex=job.id))
-        if not instance:
-            try:
-                instance = client.create(
-                    job.oa_definition_code, job.oa_applicant_open_id, xid, job.oa_form
-                )
-            except FeishuError as exc:
-                if exc.code != "feishu_60012":
-                    raise
-                instance, status = verify_instance(job, client.get(xid))
-        else:
-            instance, status = verify_instance(job, client.get(instance))
-    except FeishuError as exc:
-        problem = exc.code
+    instance, status, problem = poll_instance(client, job)
     store_outcome(sv, job, instance, status, problem, config.poll_seconds)
     return True
 

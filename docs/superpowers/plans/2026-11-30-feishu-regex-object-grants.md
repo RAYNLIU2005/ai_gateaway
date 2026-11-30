@@ -27,9 +27,9 @@
 - [x] 接入 `catalog.py`，按实际发现快照对账，逐对象写入有效授权和审计。运行 `make check-backend`、`make integration` 后提交。
 
 ### 3. 管理 API 与独立 OA 表单
-- [ ] 先测试预览、角色和 CSRF、OA 待审及不一致终态、迟到与重复终态、版本替换、取消排除的 OA 前置条件。
-- [ ] 添加配置及管理路由；OA 继续用现有 Feishu 客户端和可信实例校验，以独立规则申请记录保存请求和版本。
-- [ ] 加契约、权限矩阵及运行手册。运行 `make check-backend`、`make integration` 后提交。
+- [x] 先测试预览、角色和 CSRF、OA 待审及不一致终态、迟到与重复终态、版本替换、取消排除的 OA 前置条件。
+- [x] 添加配置及管理路由；OA 继续用现有 Feishu 客户端和可信实例校验，以独立规则申请记录保存请求和版本。
+- [x] 加契约、权限矩阵及运行手册。运行 `make check-backend`、`make integration` 后提交。
 
 ### 4. 管理后台与端到端验证
 - [ ] 先用 `frontend/tests` 覆盖正则规则 API 与状态显示。
