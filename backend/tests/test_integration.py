@@ -2109,6 +2109,7 @@ def test_manual_revoke_keeps_registry_removal_audit_when_concurrent(env: Environ
             conn.execute(
                 "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='race'"
             )
+            conn.execute("DELETE FROM regex_grant_exclusions WHERE subject_id='revoke-race'")
             conn.execute("DELETE FROM feishu_subjects WHERE subject_id='revoke-race'")
 
 
@@ -2798,7 +2799,7 @@ def test_regex_grant_sources_reconcile_and_respect_explicit_revocation(env: Envi
         owner.execute(
             "INSERT INTO catalog_objects VALUES ('pilot', 'orders', 'table') ON CONFLICT DO NOTHING"
         )
-        rule_a, rule_b = uuid4().hex, uuid4().hex
+        rule_a, rule_b = sorted((uuid4().hex, uuid4().hex))
         for rule in (rule_a, rule_b):
             owner.execute(
                 """INSERT INTO regex_grant_rules (id, subject_type, subject_id, app_id, schema, approved_pattern)
@@ -2823,8 +2824,62 @@ def test_regex_grant_sources_reconcile_and_respect_explicit_revocation(env: Envi
             with Session(engine) as session, session.begin():
                 reconcile(session, settings)
             assert grants() == (1, 2)
+            grant_id = owner.execute(
+                "SELECT id FROM object_grants WHERE subject_id=%s AND revoked_at IS NULL",
+                (subject,),
+            ).fetchone()
+            owner.execute(
+                "UPDATE regex_grant_rules SET approved_pattern='no_match_fixture', generation=2 WHERE id=%s",
+                (rule_b,),
+            )
+            owner.commit()
             with Session(engine) as session, session.begin():
-                grant_objects(
+                reconcile(session, settings)
+            assert grants() == (1, 1)
+            owner.execute(
+                """UPDATE regex_grant_rules SET generation=3,
+                approved_pattern=CASE WHEN id=%s THEN 'orders' ELSE 'no_match_fixture' END
+                WHERE id IN (%s, %s)""",
+                (rule_b, rule_a, rule_b),
+            )
+            owner.commit()
+            with Session(engine) as session, session.begin():
+                reconcile(session, settings)
+            assert grants() == (1, 1)
+            assert (
+                owner.execute(
+                    "SELECT id FROM object_grants WHERE subject_id=%s AND revoked_at IS NULL",
+                    (subject,),
+                ).fetchone()
+                == grant_id
+            )
+            owner.execute(
+                "UPDATE regex_grant_rules SET approved_pattern='orders', generation=4 WHERE id=%s",
+                (rule_a,),
+            )
+            owner.commit()
+            with Session(engine) as session, session.begin():
+                reconcile(session, settings)
+            assert grants() == (1, 2)
+            owner.execute("DELETE FROM regex_grant_sources WHERE rule_id=%s", (rule_b,))
+            owner.execute("UPDATE catalog_sync_state SET last_success_at=now()")
+            owner.commit()
+            assert grants() == (1, 1)
+            with Session(engine) as session, session.begin():
+                reconcile(session, settings)
+            assert grants() == (1, 2)  # A future successful scan repairs missing sources.
+            owner.execute("UPDATE catalog_sync_state SET status='failed'")
+            owner.commit()
+            with Session(engine) as session, session.begin():
+                reconcile(session, replace(settings, regex_grant_schemas=()))
+            assert grants() == (0, 0)  # Explicit scope shrink must work without discovery.
+            owner.execute("UPDATE catalog_sync_state SET status='ok', last_success_at=now()")
+            owner.commit()
+            with Session(engine) as session, session.begin():
+                reconcile(session, settings)
+            assert grants() == (1, 2)
+            with Session(engine) as session, session.begin():
+                changes = grant_objects(
                     session,
                     subject_type="group",
                     subject_id=subject,
@@ -2832,6 +2887,7 @@ def test_regex_grant_sources_reconcile_and_respect_explicit_revocation(env: Envi
                     refs=[ObjectRef(schema="pilot", object_name="orders")],
                     approval_id=None,
                 )
+                assert changes.created == [] and len(changes.attached) == 1
             owner.execute("UPDATE regex_grant_rules SET active_pattern=NULL WHERE id=%s", (rule_a,))
             owner.execute("UPDATE catalog_sync_state SET status='failed'")
             owner.commit()
@@ -2965,7 +3021,9 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             management.execute(
                 "ALTER TABLE gateway.audit_events DROP CONSTRAINT test_regex_audit_failure"
             )
-        poll()
+        assert pilot.get(route)["items"][0]["oa_status"] == "approved"
+        assert pilot.get(route)["items"][0]["last_sync_error"] == "regex_reconciliation_failed"
+        regex_oa.refresh(app.state.services)
         pilot.execute(context=context, token=token)
         pilot.execute(context={**context, "chat_type": "p2p"}, token=token, expected=403)
         try:
@@ -2995,6 +3053,27 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             poll()
             poll()
             pilot.execute(sql, context=context, token=token)
+            pilot.delete(
+                f"object-grants/{order_grant['id']}"
+            )  # Retrying an old explicit revoke is safe.
+            pilot.execute(sql, context=context, token=token)
+            restored_id = next(
+                row["id"]
+                for row in pilot.get(grants)["items"]
+                if row["object_name"] == "regex_new_orders"
+            )
+            business.execute("ALTER TABLE pilot.regex_new_orders RENAME TO regex_unmatched")
+            for _ in range(60):
+                if not any(row["id"] == restored_id for row in pilot.get(grants)["items"]):
+                    break
+                time.sleep(0.1)
+            assert not any(row["id"] == restored_id for row in pilot.get(grants)["items"])
+            pilot.delete(f"object-grants/{restored_id}")  # A stale UI read must still exclude it.
+            assert any(
+                row["object_name"] == "regex_new_orders"
+                for row in pilot.get(f"{item}/exclusions")["items"]
+            )
+            business.execute("ALTER TABLE pilot.regex_unmatched RENAME TO regex_new_orders")
             with pilot.as_role("owner") as headers:
                 change = client.patch(
                     f"/api/admin/{item}", headers=headers, json={"pattern": "denied"}
@@ -3019,4 +3098,4 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             pilot.execute(context=context, token=token, expected=403)
             assert pilot.get(route)["items"][0]["active_pattern"] is None
         finally:
-            business.execute("DROP TABLE IF EXISTS pilot.regex_new_orders")
+            business.execute("DROP TABLE IF EXISTS pilot.regex_new_orders, pilot.regex_unmatched")

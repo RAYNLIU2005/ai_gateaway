@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
-from ..regex_grants import eligible_objects
 from ..regex_matcher import InvalidPattern, object_matcher
 from .approval_service import require_oa_scope
 from .common import (
@@ -29,7 +28,7 @@ from .common import (
     require,
     services,
 )
-from .grant_service import detach_sources, exclude_automatic
+from .grant_service import detach_sources, eligible_objects, exclude_automatic
 from .models import (
     ExecutionToken,
     FeishuSubject,
@@ -353,6 +352,7 @@ def disable(
         rule.generation += 1
         rule.active_pattern = rule.active_generation = rule.approved_pattern = None
         rule.last_snapshot_at = None
+        rule.last_sync_error = None
         session.execute(
             update(RegexGrantRequest)
             .where(RegexGrantRequest.rule_id == rule.id, RegexGrantRequest.status == "pending")

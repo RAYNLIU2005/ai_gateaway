@@ -18,7 +18,7 @@ from .admin.models import FeishuSubject, RegexGrantExclusion, RegexGrantRequest,
 from .db import Services
 from .feishu_oa import FeishuOAClient
 from .oa_approvals import TERMINAL, poll_instance
-from .regex_grants import SCOPE_LOCK, reconcile
+from .regex_grants import SCOPE_LOCK, RuleScope, refresh, scope_of
 
 log = logging.getLogger("gateway.regex_oa")
 
@@ -49,7 +49,7 @@ def claim(sv: Services, app_id: str) -> RegexGrantRequest | None:
         return row
 
 
-def apply_decision(session: Session, sv: Services, job: RegexGrantRequest) -> bool:
+def apply_decision(session: Session, sv: Services, job: RegexGrantRequest) -> RuleScope | None:
     rule = session.get(RegexGrantRule, job.rule_id)
     if (
         rule is None
@@ -59,12 +59,12 @@ def apply_decision(session: Session, sv: Services, job: RegexGrantRequest) -> bo
         or rule.schema not in sv.settings.regex_grant_schemas
         or session.get(FeishuSubject, (rule.subject_type, rule.subject_id)) is None
     ):
-        return False
+        return None
     if job.operation == "set_pattern":
         rule.approved_pattern = job.pattern
     else:
         if rule.active_pattern != job.pattern or job.object_name is None:
-            return False
+            return None
         excluded = session.scalar(
             delete(RegexGrantExclusion)
             .where(
@@ -77,7 +77,7 @@ def apply_decision(session: Session, sv: Services, job: RegexGrantRequest) -> bo
             .returning(RegexGrantExclusion.object_name)
         )
         if excluded is None:
-            return False
+            return None
         session.execute(
             update(RegexGrantRule)
             .where(
@@ -88,9 +88,7 @@ def apply_decision(session: Session, sv: Services, job: RegexGrantRequest) -> bo
             )
             .values(last_snapshot_at=None)
         )
-    session.flush()
-    reconcile(session, sv.settings)
-    return True
+    return scope_of(rule)
 
 
 def store_outcome(
@@ -100,12 +98,12 @@ def store_outcome(
     status: str | None,
     problem: str | None,
     poll_seconds: int,
-) -> None:
+) -> RuleScope | None:
     with Session(sv.management_engine) as session, session.begin():
         session.execute(SCOPE_LOCK)
         row = session.get(RegexGrantRequest, job.id, with_for_update=True)
         if row is None or row.status != "pending" or row.oa_attempt != job.oa_attempt:
-            return
+            return None
         now: datetime = session.execute(select(func.now())).scalar_one()
         row.oa_next_attempt_at = now + timedelta(seconds=poll_seconds)
         if problem is not None:
@@ -118,7 +116,7 @@ def store_outcome(
                     error=problem,
                 )
             row.oa_error = problem
-            return
+            return None
         row.oa_error = None
         if row.oa_instance_code is None and instance is not None:
             row.oa_instance_code = instance
@@ -130,9 +128,10 @@ def store_outcome(
                 instance_code=instance,
             )
         if status is None or status not in TERMINAL:
-            return
+            return None
         row.status = TERMINAL[status]
-        if status == "APPROVED" and not apply_decision(session, sv, row):
+        scope = apply_decision(session, sv, row) if status == "APPROVED" else None
+        if status == "APPROVED" and scope is None:
             row.status = "blocked"
             row.oa_error = "regex_scope_or_version_unavailable"
         row.decided_at = now
@@ -146,6 +145,7 @@ def store_outcome(
             generation=row.generation,
             operation=row.operation,
         )
+        return scope
 
 
 def advance(sv: Services, client: FeishuOAClient) -> bool:
@@ -153,7 +153,9 @@ def advance(sv: Services, client: FeishuOAClient) -> bool:
     if job is None:
         return False
     instance, status, problem = poll_instance(client, job)
-    store_outcome(sv, job, instance, status, problem, client.settings.poll_seconds)
+    scope = store_outcome(sv, job, instance, status, problem, client.settings.poll_seconds)
+    if scope is not None:
+        refresh(sv, scope)
     return True
 
 

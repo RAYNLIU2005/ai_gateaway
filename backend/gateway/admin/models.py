@@ -107,6 +107,7 @@ class ObjectGrant(UpdatedRow, Base):
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
     revoked_at: Mapped[datetime | None]
     manual_source: Mapped[bool] = mapped_column(server_default=FetchedValue())
+    explicitly_revoked: Mapped[bool] = mapped_column(server_default=FetchedValue())
 
 
 class SqlRequest(UpdatedRow, Base):
@@ -157,6 +158,7 @@ class RegexGrantRule(Base):
     approved_pattern: Mapped[str | None]
     last_snapshot_at: Mapped[datetime | None]
     last_sync_at: Mapped[datetime | None]
+    last_sync_error: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
 
 

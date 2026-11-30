@@ -39,6 +39,7 @@ from .records import audit_summary_query
 PERMISSION_ACTIONS = (
     "approval.approved",
     "grant.direct_created",
+    "grant.direct_source_added",
     "grant.revoked",
     "grant.regex_source_added",
     "grant.regex_source_removed",
@@ -260,7 +261,7 @@ def create_direct_grants(
                 409, "grant_scope_unavailable", "This scope has no active execution token"
             )
         register_reviewed_objects(session, payload, request, admin)
-        ids = grant_objects(
+        changes = grant_objects(
             session,
             subject_type=subject_type,
             subject_id=subject_id,
@@ -268,19 +269,67 @@ def create_direct_grants(
             refs=payload.objects,
             approval_id=None,
         )
-        if ids:
-            event(
-                session,
-                request,
-                admin,
-                "grant.direct_created",
-                subject_id,
-                subject_type=subject_type,
-                app_id=payload.app_id,
-                tenant_key=tenant_key,
-                grant_ids=ids,
+        for action, ids in (
+            ("grant.direct_created", changes.created),
+            ("grant.direct_source_added", changes.attached),
+        ):
+            if ids:
+                event(
+                    session,
+                    request,
+                    admin,
+                    action,
+                    subject_id,
+                    subject_type=subject_type,
+                    app_id=payload.app_id,
+                    tenant_key=tenant_key,
+                    grant_ids=ids,
+                )
+    return s.DirectGrantResult(
+        created=len(changes.created), existing=len(payload.objects) - len(changes.created)
+    )
+
+
+def revoke_requested_grants(
+    session: Session,
+    request: Request,
+    admin: Editor,
+    rows: list[ObjectGrant],
+) -> None:
+    for row in rows:
+        if row.explicitly_revoked:
+            continue  # A retry must not affect access independently restored since this decision.
+        if row.revoked_at is not None:
+            current = (
+                select(ObjectGrant.id)
+                .where(
+                    ObjectGrant.subject_type == row.subject_type,
+                    ObjectGrant.subject_id == row.subject_id,
+                    ObjectGrant.app_id == row.app_id,
+                    ObjectGrant.schema == row.schema,
+                    ObjectGrant.object_name == row.object_name,
+                    ObjectGrant.revoked_at.is_(None),
+                )
+                .exists()
             )
-    return s.DirectGrantResult(created=len(ids), existing=len(payload.objects) - len(ids))
+            if session.scalar(select(current)):
+                raise ApiError(
+                    409, "grant_superseded", "The grant changed; refresh before revoking"
+                )
+        else:
+            session.execute(
+                update(ObjectGrant)
+                .where(ObjectGrant.id == row.id)
+                .values(
+                    revoked_at=func.now(),
+                    explicitly_revoked=True,
+                )
+            )
+            event(session, request, admin, "grant.revoked", row.id, approval_id=row.approval_id)
+        # An automatic or registry retirement is not a completed explicit request.
+        row.explicitly_revoked = True
+        if exclude_automatic(session, grant_key(row)):
+            event(session, request, admin, "regex_rule.object_excluded", row.id, key=grant_key(row))
 
 
 @router.post("/feishu-subjects/{subject_type}/{subject_id}/object-grants/revoke", status_code=204)
@@ -296,31 +345,21 @@ def batch_revoke_subject_grants(
     if len(ids) != len(payload.grant_ids):
         raise ApiError(422, "duplicate_grant", "Grant IDs must be unique in a revoke batch")
     with mutation(request, admin) as session:
-        scope = (
-            ObjectGrant.subject_type == subject_type,
-            ObjectGrant.subject_id == subject_id,
-            ObjectGrant.id.in_(ids),
-        )
-        # Include historical rows in validation so retries are idempotent.
-        if len(session.scalars(select(ObjectGrant.id).where(*scope)).all()) != len(ids):
-            raise ApiError(404, "not_found", "Record not found")
-        rows = session.execute(
-            update(ObjectGrant)
-            .where(*scope, ObjectGrant.revoked_at.is_(None))
-            .values(revoked_at=func.now())
-            .returning(ObjectGrant)
-        )
-        for row in rows.scalars():
-            if exclude_automatic(session, grant_key(row)):
-                event(
-                    session,
-                    request,
-                    admin,
-                    "regex_rule.object_excluded",
-                    row.id,
-                    key=grant_key(row),
+        rows = list(
+            session.scalars(
+                select(ObjectGrant)
+                .where(
+                    ObjectGrant.subject_type == subject_type,
+                    ObjectGrant.subject_id == subject_id,
+                    ObjectGrant.id.in_(ids),
                 )
-            event(session, request, admin, "grant.revoked", row.id, approval_id=row.approval_id)
+                .order_by(ObjectGrant.id)
+                .with_for_update()
+            )
+        )
+        if len(rows) != len(ids):
+            raise ApiError(404, "not_found", "Record not found")
+        revoke_requested_grants(session, request, admin, rows)
     return Response(status_code=204)
 
 
@@ -328,24 +367,6 @@ def batch_revoke_subject_grants(
 def revoke_grant(entry_id: ID, request: Request, admin: Editor) -> Response:
     require(admin, "owner", "operator")
     with mutation(request, admin) as session:
-        # Registry removal can revoke a grant independently of the admin mutation lock.
-        row = session.execute(
-            update(ObjectGrant)
-            .where(ObjectGrant.id == entry_id, ObjectGrant.revoked_at.is_(None))
-            .values(revoked_at=func.now())
-            .returning(ObjectGrant)
-        ).scalar_one_or_none()
-        if row is None:
-            found(session.get(ObjectGrant, entry_id))
-        else:
-            if exclude_automatic(session, grant_key(row)):
-                event(
-                    session,
-                    request,
-                    admin,
-                    "regex_rule.object_excluded",
-                    row.id,
-                    key=grant_key(row),
-                )
-            event(session, request, admin, "grant.revoked", entry_id, approval_id=row.approval_id)
+        row = found(session.get(ObjectGrant, entry_id, with_for_update=True))
+        revoke_requested_grants(session, request, admin, [row])
     return Response(status_code=204)

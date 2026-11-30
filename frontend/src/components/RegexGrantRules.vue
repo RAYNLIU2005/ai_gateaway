@@ -112,6 +112,7 @@ async function refresh(offset = rules.value?.offset ?? 0) {
     if (details.value && identity === props.subject) {
       const updated = rules.value.items.find((row) => row.id === details.value?.id)
       if (updated) await loadDetails(updated, signal)
+      else details.value = null
     }
   })
 }
@@ -421,6 +422,9 @@ function acted() {
           最近对账：{{ displayTime(rule.last_sync_at) }} · {{ oaStatusLabel(rule.oa_status) }}
         </p>
         <p v-if="rule.oa_error" class="text-destructive">审批同步异常：{{ rule.oa_error }}</p>
+        <p v-if="rule.last_sync_error" class="text-destructive">
+          授权对账失败，未写入部分权限。请检查管理库与审计状态，后台会重试。
+        </p>
         <div class="flex flex-wrap gap-2">
           <Button
             type="button"

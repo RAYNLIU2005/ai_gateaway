@@ -459,6 +459,7 @@ class RegexGrantRule(Output):
     oa_error: str | None
     oa_instance_code: str | None
     last_sync_at: datetime | None
+    last_sync_error: str | None
     schema_allowed: bool
     catalog_status: Literal["pending", "ok", "failed"]
 

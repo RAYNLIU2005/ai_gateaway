@@ -3,31 +3,18 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from .admin.grant_service import detach_sources, system_event
+from .admin.grant_service import detach_sources, eligible_objects, system_event
 from .admin.models import ObjectGrant, RegexGrantExclusion, RegexGrantRule, RegexGrantSource
 from .config import Settings
 from .db import Services
-from .regex_matcher import object_matcher
 
 SCOPE_LOCK = text("SELECT pg_advisory_xact_lock(740617092)")
 BATCH_SIZE = 200
-
-
-def eligible_objects(session: Session, schema: str, pattern: str) -> list[tuple[str, str]]:
-    matches = object_matcher(pattern)
-    rows = session.execute(
-        text("""
-          SELECT object_name, kind FROM gateway.direct_grant_catalog
-          WHERE schema=:schema AND discovered AND direct_grant_state <> 'unsupported'
-          ORDER BY object_name
-        """),
-        {"schema": schema},
-    )
-    return [(row.object_name, row.kind) for row in rows if matches(row.object_name)]
 
 
 def rule_matches(session: Session, rule: RegexGrantRule, pattern: str) -> list[str]:
@@ -133,10 +120,29 @@ def accept_sources(
         )
 
 
-def apply_rule(session: Session, rule: RegexGrantRule, snapshot: datetime) -> None:
+RuleScope = tuple[str, str, str, str]
+
+
+def scope_of(rule: RegexGrantRule) -> RuleScope:
+    return (rule.subject_type, rule.subject_id, rule.app_id, rule.schema)
+
+
+def scoped(scope: RuleScope | None):
+    if scope is None:
+        return ()
+    kind, subject, app, schema = scope
+    return (
+        RegexGrantRule.subject_type == kind,
+        RegexGrantRule.subject_id == subject,
+        RegexGrantRule.app_id == app,
+        RegexGrantRule.schema == schema,
+    )
+
+
+def attach_rule(session: Session, rule: RegexGrantRule, snapshot: datetime) -> list[str]:
     pattern = rule.approved_pattern or rule.active_pattern
     if pattern is None:
-        return
+        return []
     generation = rule.generation if rule.approved_pattern is not None else rule.active_generation
     assert generation is not None
     names = rule_matches(session, rule, pattern)
@@ -145,14 +151,6 @@ def apply_rule(session: Session, rule: RegexGrantRule, snapshot: datetime) -> No
             select(RegexGrantSource.object_name).where(RegexGrantSource.rule_id == rule.id)
         )
     )
-    stale = sorted(previous.difference(names))
-    for index in range(0, len(stale), BATCH_SIZE):
-        detach_sources(
-            session,
-            RegexGrantSource.rule_id == rule.id,
-            RegexGrantSource.object_name.in_(stale[index : index + BATCH_SIZE]),
-            reason="no_longer_matches_rule",
-        )
     for index in range(0, len(names), BATCH_SIZE):
         accept_sources(session, rule, names[index : index + BATCH_SIZE], generation)
     if rule.approved_pattern is not None:
@@ -162,10 +160,23 @@ def apply_rule(session: Session, rule: RegexGrantRule, snapshot: datetime) -> No
         system_event(session, "regex_rule.activated", rule.id, generation=generation)
     rule.last_snapshot_at = snapshot
     rule.last_sync_at = session.scalar(select(func.statement_timestamp()))
+    rule.last_sync_error = None
+    return sorted(previous.difference(names))
 
 
-def reconcile(session: Session, settings: Settings) -> None:
+def reconcile(session: Session, settings: Settings, scope: RuleScope | None = None) -> None:
     session.execute(SCOPE_LOCK)
+    rules = session.scalars(
+        select(RegexGrantRule)
+        .where(
+            *scoped(scope),
+            RegexGrantRule.active_pattern.is_not(None)
+            | RegexGrantRule.approved_pattern.is_not(None),
+        )
+        .order_by(RegexGrantRule.id)
+    ).all()
+    if not rules:
+        return
     snapshot = session.execute(
         text("""
           SELECT last_success_at,
@@ -175,26 +186,57 @@ def reconcile(session: Session, settings: Settings) -> None:
         """),
         {"interval": settings.catalog_sync_interval_seconds},
     ).one_or_none()
-    if snapshot is None or not snapshot.fresh:
-        return
-    rules = session.scalars(
-        select(RegexGrantRule).where(
-            RegexGrantRule.active_pattern.is_not(None)
-            | RegexGrantRule.approved_pattern.is_not(None)
-        )
-    ).all()
+    stale_by_rule: list[tuple[str, list[str]]] = []
     for rule in rules:
         if rule.schema not in settings.regex_grant_schemas:
+            # An explicit schema scope restriction applies even during discovery outages.
             detach_sources(
                 session, RegexGrantSource.rule_id == rule.id, reason="schema_not_allowed"
             )
             rule.last_snapshot_at = None
+            rule.last_sync_error = None
+            continue
+        if snapshot is None or not snapshot.fresh:
             continue
         if rule.approved_pattern is None and rule.last_snapshot_at == snapshot.last_success_at:
             continue
-        apply_rule(session, rule, snapshot.last_success_at)
+        stale_by_rule.append((rule.id, attach_rule(session, rule, snapshot.last_success_at)))
+    # A grant can move between two rule sources in one snapshot. Attach first so the
+    # existing effective grant ID and history survive that handoff.
+    for rule_id, stale in stale_by_rule:
+        for index in range(0, len(stale), BATCH_SIZE):
+            detach_sources(
+                session,
+                RegexGrantSource.rule_id == rule_id,
+                RegexGrantSource.object_name.in_(stale[index : index + BATCH_SIZE]),
+                reason="no_longer_matches_rule",
+            )
 
 
-def refresh(sv: Services) -> None:
+def report_sync_failure(sv: Services, scope: RuleScope | None, started: datetime) -> None:
     with Session(sv.management_engine) as session, session.begin():
-        reconcile(session, sv.settings)
+        session.execute(SCOPE_LOCK)
+        session.execute(
+            update(RegexGrantRule)
+            .where(
+                *scoped(scope),
+                RegexGrantRule.active_pattern.is_not(None)
+                | RegexGrantRule.approved_pattern.is_not(None),
+                or_(RegexGrantRule.last_sync_at.is_(None), RegexGrantRule.last_sync_at <= started),
+                RegexGrantRule.last_sync_error.is_distinct_from("regex_reconciliation_failed"),
+            )
+            .values(last_sync_error="regex_reconciliation_failed")
+        )
+
+
+def refresh(sv: Services, scope: RuleScope | None = None) -> None:
+    started = None
+    try:
+        with Session(sv.management_engine) as session, session.begin():
+            started = session.scalar(select(func.statement_timestamp()))
+            reconcile(session, sv.settings, scope)
+    except DBAPIError:
+        # Diagnostic state describes a rolled-back attempt; it never changes authorization.
+        if started is not None:
+            report_sync_failure(sv, scope, started)
+        raise

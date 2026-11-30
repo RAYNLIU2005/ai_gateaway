@@ -1,12 +1,14 @@
+from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select, tuple_, update
+from sqlalchemy import delete, func, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
+from ..regex_matcher import object_matcher
 from .models import (
     ApprovedObject,
     AuditEvent,
@@ -31,6 +33,12 @@ def ensure_objects(session: Session, refs: list[s.ObjectRef]) -> None:
         raise ApiError(422, "unregistered_object", "An object is not in the reviewed registry")
 
 
+@dataclass(frozen=True)
+class GrantChanges:
+    created: list[str]
+    attached: list[str]
+
+
 def grant_objects(
     session: Session,
     *,
@@ -39,8 +47,25 @@ def grant_objects(
     app_id: str,
     refs: list[s.ObjectRef],
     approval_id: str | None,
-) -> list[str]:
+) -> GrantChanges:
     ensure_objects(session, refs)
+    attached = list(
+        session.scalars(
+            update(ObjectGrant)
+            .where(
+                ObjectGrant.subject_type == subject_type,
+                ObjectGrant.subject_id == subject_id,
+                ObjectGrant.app_id == app_id,
+                ObjectGrant.revoked_at.is_(None),
+                ObjectGrant.manual_source.is_(False),
+                tuple_(ObjectGrant.schema, ObjectGrant.object_name).in_(
+                    [(ref.schema_name, ref.object_name) for ref in refs]
+                ),
+            )
+            .values(manual_source=True, approval_id=approval_id)
+            .returning(ObjectGrant.id)
+        )
+    )
     statement = (
         insert(ObjectGrant)
         .values(
@@ -57,7 +82,7 @@ def grant_objects(
                 for ref in refs
             ]
         )
-        .on_conflict_do_update(
+        .on_conflict_do_nothing(
             index_elements=[
                 ObjectGrant.subject_type,
                 ObjectGrant.app_id,
@@ -66,12 +91,10 @@ def grant_objects(
                 ObjectGrant.object_name,
             ],
             index_where=ObjectGrant.revoked_at.is_(None),
-            set_={"manual_source": True, "approval_id": approval_id},
-            where=ObjectGrant.manual_source.is_(False),
         )
         .returning(ObjectGrant.id)
     )
-    return list(session.scalars(statement))
+    return GrantChanges(list(session.scalars(statement)), attached)
 
 
 GrantKey = tuple[str, str, str, str, str]
@@ -166,3 +189,16 @@ def exclude_automatic(session: Session, key: GrantKey) -> bool:
         reason="object_excluded",
     )
     return created or bool(canceled)
+
+
+def eligible_objects(session: Session, schema: str, pattern: str) -> list[tuple[str, str]]:
+    matches = object_matcher(pattern)
+    rows = session.execute(
+        text("""
+          SELECT object_name, kind FROM gateway.direct_grant_catalog
+          WHERE schema=:schema AND discovered AND direct_grant_state <> 'unsupported'
+          ORDER BY object_name
+        """),
+        {"schema": schema},
+    )
+    return [(row.object_name, row.kind) for row in rows if matches(row.object_name)]

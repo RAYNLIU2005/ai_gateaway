@@ -262,6 +262,7 @@ export interface RegexGrantRule {
   oa_error: string | null
   oa_instance_code: string | null
   last_sync_at: string | null
+  last_sync_error: string | null
   schema_allowed: boolean
   catalog_status: CatalogSync['status']
 }

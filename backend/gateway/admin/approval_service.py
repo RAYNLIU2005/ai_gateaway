@@ -98,7 +98,7 @@ def queue_oa(
 
 
 def activate_grants(session: Session, approval: Approval) -> list[str]:
-    return grant_objects(
+    changes = grant_objects(
         session,
         subject_type=approval.subject_type,
         subject_id=approval.subject_id,
@@ -106,6 +106,7 @@ def activate_grants(session: Session, approval: Approval) -> list[str]:
         refs=[s.ObjectRef.model_validate(ref) for ref in approval.objects],
         approval_id=approval.id,
     )
+    return changes.created + changes.attached
 
 
 def decide(
