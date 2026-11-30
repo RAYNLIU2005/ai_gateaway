@@ -1,4 +1,10 @@
-import type { ApprovalSummary, OAStatus, SubjectType } from './contracts'
+import type {
+  ApprovalSummary,
+  OAStatus,
+  Permission,
+  RegexGrantRule,
+  SubjectType,
+} from './contracts'
 
 const time = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
@@ -66,4 +72,25 @@ export const show = (value: unknown): string => {
   if (value == null || value === '') return '—'
   if (typeof value === 'object') return JSON.stringify(value, null, 2)
   return String(value)
+}
+
+export function grantSourceLabel(
+  row: Pick<Permission, 'approval_id' | 'manual_source' | 'regex_rule_ids'>,
+) {
+  const sources: string[] = []
+  if (row.manual_source) sources.push(row.approval_id ? '审批授权' : '直接授权')
+  if (row.regex_rule_ids?.length) sources.push(`正则规则（${row.regex_rule_ids.length}）`)
+  return sources.join(' + ') || '无当前来源'
+}
+
+export function regexRuleStatus(
+  row: Pick<RegexGrantRule, 'schema_allowed' | 'active_pattern' | 'approved_pattern' | 'oa_status'>,
+) {
+  if (!row.schema_allowed) return 'Schema 不在允许名单'
+  if (row.approved_pattern) return row.active_pattern ? '旧版本生效 · 新版本待同步' : '已批待同步'
+  if (row.active_pattern) return row.oa_status === 'pending' ? '已生效 · 变更待批' : '已生效'
+  if (row.oa_status === 'pending') return '审批中 · 未生效'
+  if (row.oa_status === 'rejected' || row.oa_status === 'deleted' || row.oa_status === 'blocked')
+    return oaStatusLabel(row.oa_status)
+  return '未生效'
 }

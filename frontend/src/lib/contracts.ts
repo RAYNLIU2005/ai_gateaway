@@ -104,6 +104,9 @@ export interface Subject {
 export interface Permission extends Subject, ObjectRef, UpdatedRecord {
   id: Identifier
   approval_id: Identifier | null
+  manual_source: boolean
+  regex_rule_ids: string[]
+  automatic_excluded: boolean
   created_at: string
   revoked_at: string | null
 }
@@ -230,4 +233,51 @@ export interface Dashboard {
   pending_approvals: number
   trend: { start: string; total: number }[]
   objects: { schema: string; object_name: string; request_count: number }[]
+}
+
+export interface RegexGrantOptions {
+  app_id: string | null
+  schemas: string[]
+}
+export interface RegexGrantDraft extends GrantScope {
+  schema: string
+  pattern: string
+}
+export interface RegexGrantPreview {
+  object_name: string
+  kind: 'table' | 'view'
+  state: 'effective' | 'will_grant' | 'excluded'
+  previously_revoked: boolean
+}
+export type RegexOAStatus = Exclude<OAStatus, 'queued'>
+export interface RegexGrantRule {
+  id: string
+  app_id: string
+  schema: string
+  active_pattern: string | null
+  active_generation: number | null
+  approved_pattern: string | null
+  requested_pattern: string | null
+  oa_status: RegexOAStatus | null
+  oa_error: string | null
+  oa_instance_code: string | null
+  last_sync_at: string | null
+  schema_allowed: boolean
+  catalog_status: CatalogSync['status']
+}
+export interface RegexGrantExclusion {
+  object_name: string
+  created_at: string
+}
+export interface RegexGrantRequest {
+  id: string
+  generation: number
+  pattern: string
+  operation: 'set_pattern' | 'restore'
+  object_name: string | null
+  status: RegexOAStatus
+  oa_instance_code: string | null
+  oa_error: string | null
+  created_at: string
+  decided_at: string | null
 }

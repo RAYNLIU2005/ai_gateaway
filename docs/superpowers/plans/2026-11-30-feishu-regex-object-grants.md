@@ -32,6 +32,6 @@
 - [x] 加契约、权限矩阵及运行手册。运行 `make check-backend`、`make integration` 后提交。
 
 ### 4. 管理后台与端到端验证
-- [ ] 先用 `frontend/tests` 覆盖正则规则 API 与状态显示。
-- [ ] 在主体管理添加预览、规则和排除操作，在权限详情展示来源。
-- [ ] 执行 `make check`、`make integration`；验证不改变原有逐对象 SQL 执行、OA 对象审批、双库配置与只读限制后提交。
+- [x] 先用 `frontend/tests` 覆盖正则规则 API 与状态显示。
+- [x] 在主体管理添加预览、规则和排除操作，在权限详情展示来源。
+- [x] 执行 `make check`、`make integration`；验证不改变原有逐对象 SQL 执行、OA 对象审批、双库配置与只读限制后提交。

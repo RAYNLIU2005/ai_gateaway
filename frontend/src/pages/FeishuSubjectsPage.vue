@@ -4,6 +4,7 @@ import { Plus, Search } from '@lucide/vue'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import GrantedSubjectObjects from '@/components/GrantedSubjectObjects.vue'
+import RegexGrantRules from '@/components/RegexGrantRules.vue'
 import DirectObjectGrantForm from '@/components/DirectObjectGrantForm.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
@@ -39,6 +40,8 @@ const grantTarget = shallowRef<FeishuSubject | null>(null)
 const grantOpen = ref(false)
 const viewedSubject = shallowRef<FeishuSubject | null>(null)
 const viewedGrantsOpen = ref(false)
+const regexSubject = shallowRef<FeishuSubject | null>(null)
+const regexOpen = ref(false)
 const writable = computed(() => may('manageFeishuSubjects'))
 const open = ref(false)
 const editing = shallowRef<FeishuSubject | null>(null)
@@ -66,6 +69,10 @@ function start(row: FeishuSubject | null) {
 function viewGrants(row: FeishuSubject) {
   viewedSubject.value = row
   viewedGrantsOpen.value = true
+}
+function viewRegexRules(row: FeishuSubject) {
+  regexSubject.value = row
+  regexOpen.value = true
 }
 function startDirectGrant(row: FeishuSubject) {
   grantTarget.value = row
@@ -187,6 +194,13 @@ function saved() {
         >对象授权</Button
       >
       <Button
+        size="sm"
+        variant="outline"
+        :aria-label="`查看 ${item.name} 的正则授权`"
+        @click="viewRegexRules(item)"
+        >正则授权</Button
+      >
+      <Button
         v-if="writable"
         size="sm"
         variant="ghost"
@@ -201,6 +215,7 @@ function saved() {
     v-model:open="viewedGrantsOpen"
     :subject="viewedSubject"
   />
+  <RegexGrantRules v-if="regexSubject" v-model:open="regexOpen" :subject="regexSubject" />
   <DirectObjectGrantForm
     v-if="canDirectGrant && grantTarget"
     v-model:open="grantOpen"

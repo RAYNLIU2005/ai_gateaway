@@ -10,7 +10,7 @@ import RecordSheet from '@/components/RecordSheet.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
 import type { Permission } from '@/lib/contracts'
-import { displayTime, subjectLabels } from '@/lib/display'
+import { displayTime, grantSourceLabel, subjectLabels } from '@/lib/display'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 import { objectLabel } from '@/lib/validation'
@@ -32,7 +32,7 @@ const columns: Column<Permission>[] = [
     key: 'approval_id',
     title: '授权来源',
     mono: true,
-    value: (row) => row.approval_id ?? '直接授权',
+    value: grantSourceLabel,
   },
   { key: 'created_at', title: '授权时间', value: (row) => displayTime(row.created_at) },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
@@ -48,7 +48,9 @@ const fields = computed(() => {
         { label: '主体 ID', value: row.subject_id },
         { label: 'Schema', value: row.schema },
         { label: '对象名', value: row.object_name },
-        { label: '授权来源', value: row.approval_id ?? '直接授权' },
+        { label: '授权来源', value: grantSourceLabel(row) },
+        { label: '规则 ID', value: row.regex_rule_ids?.join('、') },
+        { label: '排除自动授权', value: row.automatic_excluded ? '是' : '否' },
         { label: '授权时间', value: displayTime(row.created_at) },
         { label: '撤销时间', value: displayTime(row.revoked_at) },
         { label: '更新时间', value: displayTime(row.updated_at) },
@@ -80,7 +82,7 @@ function revoked() {
   <PageTitle
     eyebrow="权限与审批"
     title="权限记录"
-    description="查看群或私聊用户的对象授权及来源审批。群聊仅使用群授权，私聊仅使用个人授权。"
+    description="查看群或私聊用户的对象授权及审批、直接授权或规则来源。群聊仅使用群授权，私聊仅使用个人授权。"
   >
     <template #actions>
       <Button variant="outline" as-child

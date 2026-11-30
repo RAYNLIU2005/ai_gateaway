@@ -15,6 +15,7 @@ const abilities = {
   readSqlOriginal: ['owner'],
   manageFeishuSubjects: ['owner', 'operator'],
   directGrant: ['owner'],
+  manageRegexGrants: ['owner'],
   applyGrant: ['owner', 'operator'],
   revokeGrant: ['owner', 'operator'],
   decideApproval: ['owner', 'approver'],

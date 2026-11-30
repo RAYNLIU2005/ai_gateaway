@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { adminApi } from '@/lib/api'
 import type { FeishuSubject, GrantedSubjectObject } from '@/lib/contracts'
-import { displayTime, kindLabel, subjectLabels } from '@/lib/display'
+import { displayTime, grantSourceLabel, kindLabel, subjectLabels } from '@/lib/display'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 import { objectLabel } from '@/lib/validation'
@@ -49,7 +49,7 @@ const columns: Column<GrantedSubjectObject>[] = [
   { key: 'kind', title: '类型', value: (row) => kindLabel(row.kind) },
   { key: 'app_id', title: '应用', mono: true, value: (row) => row.app_id },
   { key: 'tenant_key', title: '租户', mono: true, value: (row) => row.tenant_key },
-  { key: 'source', title: '来源', value: (row) => (row.approval_id ? '审批授权' : '直接授权') },
+  { key: 'source', title: '来源', value: grantSourceLabel },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
 
@@ -95,10 +95,10 @@ const revokeDescription = computed(() => {
   const target = revoking.value
   if (!target) return ''
   if ('ids' in target) {
-    return `移除 ${subjectLabels[props.subject.subject_type]}「${props.subject.name}」所选的 ${target.ids.length} 条授权。未选中的授权不受影响，历史记录保留。`
+    return `移除 ${subjectLabels[props.subject.subject_type]}「${props.subject.name}」所选的 ${target.ids.length} 条授权。所选对象的全部授权来源将撤销，扫描不会自动加回。其他授权和历史记录保留。`
   }
   const row = target.row
-  return `移除 ${props.subject.name} 对 ${objectLabel(row)} 的授权（应用：${row.app_id}，租户：${row.tenant_key}）。其他范围的授权不受影响，历史记录保留。`
+  return `移除 ${props.subject.name} 对 ${objectLabel(row)} 的授权（应用：${row.app_id}，租户：${row.tenant_key}）。撤销该范围内的全部来源，扫描不会自动加回。其他范围和历史记录保留。`
 })
 </script>
 

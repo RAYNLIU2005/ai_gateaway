@@ -25,6 +25,14 @@ import type {
   UpdateFeishuSubject,
   Application,
   ApprovalDecision,
+  GrantSubject,
+  Page,
+  RegexGrantDraft,
+  RegexGrantOptions,
+  RegexGrantRule,
+  RegexGrantPreview,
+  RegexGrantExclusion,
+  RegexGrantRequest,
 } from './contracts'
 
 const prefix = '/api/admin'
@@ -230,6 +238,10 @@ export function mutate<T = void>(
   return request<T>(path, { method, csrf, body, signal })
 }
 
+const regexPath = ({ subject_type, subject_id }: GrantSubject, id?: string) =>
+  `/feishu-subjects/${subject_type}/${part(subject_id)}/regex-grant-rules${id ? `/${part(id)}` : ''}`
+const regexPage = (offset: number) => `?limit=25&offset=${offset}`
+
 export const adminApi = {
   dashboard: (range: DashboardRange, signal?: AbortSignal) =>
     request<Dashboard>(`/dashboard?${new URLSearchParams({ range })}`, { signal }),
@@ -264,6 +276,68 @@ export const adminApi = {
     csrf: string,
     signal?: AbortSignal,
   ) => mutate<FeishuSubject>('PATCH', `/feishu-subjects/${type}/${part(id)}`, csrf, body, signal),
+  regexGrantOptions: (signal?: AbortSignal) =>
+    request<RegexGrantOptions>('/regex-grant-options', { signal }),
+  regexGrantRules: (subject: GrantSubject, offset: number, signal?: AbortSignal) =>
+    request<Page<RegexGrantRule>>(`${regexPath(subject)}${regexPage(offset)}`, { signal }),
+  previewRegexGrants: (
+    subject: GrantSubject,
+    body: RegexGrantDraft,
+    offset: number,
+    csrf: string,
+    signal?: AbortSignal,
+  ) =>
+    mutate<Page<RegexGrantPreview>>(
+      'POST',
+      `${regexPath(subject)}/preview${regexPage(offset)}`,
+      csrf,
+      body,
+      signal,
+    ),
+  createRegexGrantRule: (
+    subject: GrantSubject,
+    body: RegexGrantDraft & { exclude_objects: string[] },
+    csrf: string,
+    signal?: AbortSignal,
+  ) => mutate<RegexGrantRule>('POST', regexPath(subject), csrf, body, signal),
+  changeRegexGrantRule: (
+    subject: GrantSubject,
+    id: string,
+    pattern: string,
+    csrf: string,
+    signal?: AbortSignal,
+  ) => mutate<RegexGrantRule>('PATCH', regexPath(subject, id), csrf, { pattern }, signal),
+  disableRegexGrantRule: (subject: GrantSubject, id: string, csrf: string, signal?: AbortSignal) =>
+    mutate<void>('DELETE', regexPath(subject, id), csrf, undefined, signal),
+  regexGrantExclusions: (subject: GrantSubject, id: string, offset: number, signal?: AbortSignal) =>
+    request<Page<RegexGrantExclusion>>(`${regexPath(subject, id)}/exclusions${regexPage(offset)}`, {
+      signal,
+    }),
+  regexGrantRequests: (subject: GrantSubject, id: string, offset: number, signal?: AbortSignal) =>
+    request<Page<RegexGrantRequest>>(`${regexPath(subject, id)}/requests${regexPage(offset)}`, {
+      signal,
+    }),
+  excludeRegexGrant: (
+    subject: GrantSubject,
+    id: string,
+    object_name: string,
+    csrf: string,
+    signal?: AbortSignal,
+  ) => mutate<void>('POST', `${regexPath(subject, id)}/exclude`, csrf, { object_name }, signal),
+  restoreRegexGrant: (
+    subject: GrantSubject,
+    id: string,
+    object_name: string,
+    csrf: string,
+    signal?: AbortSignal,
+  ) =>
+    mutate<RegexGrantRule>(
+      'POST',
+      `${regexPath(subject, id)}/restore`,
+      csrf,
+      { object_name },
+      signal,
+    ),
   directGrantScopes: (signal?: AbortSignal) =>
     request<GrantScope[]>('/object-grants/scopes', { signal }),
   createDirectGrants: (
