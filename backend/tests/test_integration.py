@@ -68,25 +68,55 @@ def env() -> Environment:
         ("EXECUTION_DSN", "gw_business", "gw_reader"),
         ("BUSINESS_OWNER_DSN", "gw_business", "gw_business_owner"),
     ):
-        dsn = conninfo_to_dict(setting(key))
-        assert (dsn["host"], dsn["dbname"], dsn["user"]) == ("127.0.0.1", database, role)
+        connection = conninfo_to_dict(setting(key))
+        assert (connection["host"], connection["dbname"], connection["user"]) == (
+            "127.0.0.1",
+            database,
+            role,
+        )
 
-    settings = Settings(
-        management_dsn=setting("MANAGEMENT_DSN"),
-        feishu_tenant_key="tenant_pilot",
-        sql_original_key=Fernet.generate_key().decode(),
-        execution_dsn=setting("EXECUTION_DSN"),
-        admin_origin=ORIGIN,
-        secure_cookie=False,
-        ldap_uri=setting("LDAP_URI"),
-        ldap_ca_file=setting("LDAP_CA_FILE"),
-        ldap_base_dn=setting("LDAP_BASE_DN"),
-        ldap_bind_dn=setting("LDAP_BIND_DN"),
-        ldap_bind_password=setting("LDAP_BIND_PASSWORD"),
-        max_rows=2,
-        max_result_bytes=1024,
-        execution_timeout_ms=1700,
-    )
+    # Do not pass unrelated local credentials or configuration into the child process.
+    setup_env = {
+        "GATEWAY_FEISHU_TENANT_KEY": "tenant_pilot",
+        "GATEWAY_SQL_ORIGINAL_KEY": Fernet.generate_key().decode(),
+        "GATEWAY_MANAGEMENT_MIGRATION_DSN": setting("MIGRATION_DSN"),
+        "GATEWAY_ADMIN_ORIGIN": ORIGIN,
+        "GATEWAY_SECURE_COOKIE": "false",
+        "GATEWAY_MAX_ROWS": "2",
+        "GATEWAY_MAX_RESULT_BYTES": "1024",
+        "GATEWAY_EXECUTION_TIMEOUT_MS": "1700",
+        **{
+            f"GATEWAY_{key}": setting(key)
+            for key in (
+                "LDAP_URI",
+                "LDAP_CA_FILE",
+                "LDAP_BASE_DN",
+                "LDAP_BIND_DN",
+                "LDAP_BIND_PASSWORD",
+            )
+        },
+    }
+    for role in ("MANAGEMENT", "EXECUTION"):
+        dsn = setting(f"{role}_DSN")
+        connection = conninfo_to_dict(dsn)
+        for field, key in (
+            ("HOST", "host"),
+            ("PORT", "port"),
+            ("NAME", "dbname"),
+            ("USER", "user"),
+            ("PASSWORD", "password"),
+        ):
+            value = connection[key]
+            assert isinstance(value, str)
+            setup_env[f"GATEWAY_{role}_DB_{field}"] = value
+        setup_env[f"GATEWAY_{role}_DB_SSLMODE"] = "disable"  # Isolated loopback test PostgreSQL.
+    with pytest.MonkeyPatch.context() as patch:
+        for key in tuple(os.environ):
+            if key.startswith("GATEWAY_"):
+                patch.delenv(key)
+        for key, value in setup_env.items():
+            patch.setenv(key, value)
+        settings = Settings.from_env()
     output = Environment(
         settings,
         setting("MIGRATION_DSN"),
@@ -96,21 +126,6 @@ def env() -> Environment:
         setting("LDAP_APPROVER_USERNAME"),
         setting("LDAP_APPROVER_PASSWORD"),
     )
-    # Do not pass unrelated local credentials or configuration into the child process.
-    setup_env = {
-        "GATEWAY_MANAGEMENT_DSN": settings.management_dsn,
-        "GATEWAY_FEISHU_TENANT_KEY": settings.feishu_tenant_key,
-        "GATEWAY_SQL_ORIGINAL_KEY": settings.sql_original_key,
-        "GATEWAY_MANAGEMENT_MIGRATION_DSN": output.migration_dsn,
-        "GATEWAY_EXECUTION_DSN": settings.execution_dsn,
-        "GATEWAY_ADMIN_ORIGIN": settings.admin_origin,
-        "GATEWAY_SECURE_COOKIE": "false",
-        "GATEWAY_LDAP_URI": settings.ldap_uri,
-        "GATEWAY_LDAP_CA_FILE": settings.ldap_ca_file or "",
-        "GATEWAY_LDAP_BASE_DN": settings.ldap_base_dn,
-        "GATEWAY_LDAP_BIND_DN": settings.ldap_bind_dn,
-        "GATEWAY_LDAP_BIND_PASSWORD": settings.ldap_bind_password,
-    }
     for args in (
         ("migrate",),
         ("migrate",),

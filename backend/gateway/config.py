@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from psycopg import Error as PsycopgError
-from psycopg.conninfo import conninfo_to_dict
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +153,36 @@ class Settings:
                 raise ValueError(f"{name} must be true or false")
             return value == "true"
 
+        def database_dsn(role: str) -> str:
+            dsn_name = f"GATEWAY_{role}_DSN"
+            prefix = f"GATEWAY_{role}_DB_"
+            fields = ("HOST", "PORT", "NAME", "USER", "PASSWORD", "SSLMODE", "SSLROOTCERT")
+            if dsn := os.getenv(dsn_name):
+                if any(os.getenv(prefix + field) for field in fields):
+                    raise ValueError(f"{dsn_name} cannot be combined with {prefix}* settings")
+                return dsn
+
+            port = os.getenv(prefix + "PORT") or "5432"
+            if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+                raise ValueError(f"Invalid port setting {prefix}PORT")
+            sslmode = os.getenv(prefix + "SSLMODE") or "verify-full"
+            if sslmode not in {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}:
+                raise ValueError(f"Invalid TLS setting {prefix}SSLMODE")
+            options = {
+                "host": require(prefix + "HOST"),
+                "port": port,
+                "dbname": require(prefix + "NAME"),
+                "user": require(prefix + "USER"),
+                "password": require(prefix + "PASSWORD"),
+                "sslmode": sslmode,
+            }
+            if root_cert := os.getenv(prefix + "SSLROOTCERT"):
+                options["sslrootcert"] = root_cert
+            try:
+                return make_conninfo(**options)
+            except (ValueError, PsycopgError):
+                raise ValueError(f"Invalid {role.lower()} database configuration") from None
+
         oa = None
         if boolean("GATEWAY_FEISHU_OA_ENABLED", "false"):
             oa = FeishuOASettings(
@@ -167,8 +197,8 @@ class Settings:
         return cls(
             feishu_oa=oa,
             feishu_tenant_key=require("GATEWAY_FEISHU_TENANT_KEY"),
-            management_dsn=require("GATEWAY_MANAGEMENT_DSN"),
-            execution_dsn=require("GATEWAY_EXECUTION_DSN"),
+            management_dsn=database_dsn("MANAGEMENT"),
+            execution_dsn=database_dsn("EXECUTION"),
             admin_origin=require("GATEWAY_ADMIN_ORIGIN"),
             ldap_uri=require("GATEWAY_LDAP_URI"),
             ldap_base_dn=require("GATEWAY_LDAP_BASE_DN"),
