@@ -332,6 +332,9 @@ function acted() {
         </fieldset>
         <p class="text-sm text-muted-foreground">
           区分大小写，匹配完整对象名。审批范围包含未来匹配的对象。
+          <template v-if="subject.subject_type === 'group'"
+            >群组申请由最近一次成功查询的群成员代提。</template
+          >
         </p>
         <div class="flex flex-wrap gap-2">
           <Button

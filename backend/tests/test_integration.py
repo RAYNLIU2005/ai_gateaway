@@ -2915,15 +2915,13 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
     env: Environment, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from gateway import regex_oa
-    from gateway.config import RegexGrantOASettings
 
     oa = FeishuOASettings("cli_regex_oa", "fixture", str(uuid4()), "r", "d", "o")
     applicant = "ou_" + uuid4().hex
-    rule_oa = RegexGrantOASettings(str(uuid4()), "scope", applicant)
     settings = replace(
         env.settings,
         feishu_oa=oa,
-        regex_grant_oa=rule_oa,
+        regex_grant_oa_enabled=True,
         regex_grant_schemas=("pilot",),
         catalog_sync_interval_seconds=1,
     )
@@ -2932,6 +2930,8 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
     pattern = "orders|regex_new_orders"
     body = {"app_id": oa.app_id, "schema": "pilot", "pattern": pattern}
 
+    expected_applicant = applicant
+
     class StubOA(FeishuOAClient):
         remote: dict[str, Any]
         corrupt = True
@@ -2939,8 +2939,10 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
         def create(
             self, definition: str, applicant: str, uuid: str, form: list[dict[str, Any]]
         ) -> str:
-            assert definition == rule_oa.approval_code
-            assert applicant == rule_oa.applicant_open_id
+            assert definition == oa.approval_code
+            assert applicant == expected_applicant
+            assert [widget["id"] for widget in form] == [oa.reason_widget_id, oa.details_widget_id]
+            assert form[1]["value"][0][0]["id"] == oa.object_widget_id
             assert "未来" in form[0]["value"] and group in form[0]["value"]
             self.remote = {
                 "approval_code": definition,
@@ -2970,10 +2972,6 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
         owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
         pilot.owner_csrf = owner["csrf_token"]
         pilot.post(
-            "feishu-subjects",
-            {"subject_type": "person", "subject_id": applicant, "name": "OA delegate"},
-        )
-        pilot.post(
             "feishu-subjects", {"subject_type": "group", "subject_id": group, "name": "Regex group"}
         )
         token = pilot.post(
@@ -2995,8 +2993,33 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
         with pilot.as_role("owner") as headers:
             del headers["X-CSRF-Token"]
             assert client.post(f"/api/admin/{route}", headers=headers, json=body).status_code == 403
+        # A different app, tenant, chat, private chat, or failed request cannot provide a delegate.
+        success = pilot.execute(
+            ALL_TABLE_METADATA, context={**context, "chat_type": "p2p"}, token=token
+        )
+        for app_id, tenant_key, chat_id in (
+            ("cli_other", settings.feishu_tenant_key, group),
+            (oa.app_id, "other_tenant", group),
+            (oa.app_id, settings.feishu_tenant_key, "oc_other_group"),
+        ):
+            management.execute(
+                """INSERT INTO gateway.sql_requests
+                   (request_id, token_id, app_id, tenant_key, chat_type, chat_id, sender_open_id,
+                    status, finished_at)
+                   SELECT %s, token_id, %s, %s, 'group', %s, sender_open_id, status, finished_at
+                   FROM gateway.sql_requests WHERE request_id=%s""",
+                (uuid4().hex, app_id, tenant_key, chat_id, success.headers["x-request-id"]),
+            )
+        pilot.execute(context=context, token=token, expected=403)
+        missing = pilot.post(route, body, status=409).json()
+        assert missing["error"]["code"] == "regex_oa_group_applicant_unavailable"
+        assert pilot.get(route)["items"] == []
+        # Querying authorized metadata is allowed even before this rule grants any objects.
+        pilot.execute(ALL_TABLE_METADATA, context=context, token=token)
         rule = pilot.post(route, body, status=202).json()
         assert rule["active_pattern"] is None
+        newer = "ou_" + uuid4().hex
+        pilot.execute(ALL_TABLE_METADATA, context={**context, "sender_open_id": newer}, token=token)
         pilot.execute(context=context, token=token, expected=403)
         stub = StubOA(oa)
 
@@ -3006,7 +3029,7 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             )
             assert regex_oa.advance(app.state.services, stub)
 
-        poll()  # submit
+        poll()  # The frozen original applicant is used despite the newer execution.
         poll()  # mismatched form
         assert pilot.get(route)["items"][0]["oa_error"] == "oa_instance_mismatch"
         pilot.execute(context=context, token=token, expected=403)
@@ -3048,10 +3071,15 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             time.sleep(1.2)
             pilot.execute(sql, context=context, token=token, expected=403)
             item = f"{route}/{rule['id']}"
+            pilot.execute(
+                ALL_TABLE_METADATA, context={**context, "sender_open_id": newer}, token=token
+            )
             pilot.post(f"{item}/restore", {"object_name": "regex_new_orders"}, status=202)
             pilot.execute(sql, context=context, token=token, expected=403)
+            expected_applicant = newer
             poll()
             poll()
+            expected_applicant = applicant
             pilot.execute(sql, context=context, token=token)
             pilot.delete(
                 f"object-grants/{order_grant['id']}"
@@ -3099,3 +3127,16 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             assert pilot.get(route)["items"][0]["active_pattern"] is None
         finally:
             business.execute("DROP TABLE IF EXISTS pilot.regex_new_orders, pilot.regex_unmatched")
+
+        person = "ou_" + uuid4().hex
+        pilot.post(
+            "feishu-subjects", {"subject_type": "person", "subject_id": person, "name": "Person"}
+        )
+        personal_rule = pilot.post(
+            f"feishu-subjects/person/{person}/regex-grant-rules", body, status=202
+        ).json()
+        assert management.execute(
+            """SELECT oa_applicant_open_id, oa_definition_code
+               FROM gateway.regex_grant_requests WHERE rule_id=%s""",
+            (personal_rule["id"],),
+        ).fetchone() == (person, oa.approval_code)

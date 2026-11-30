@@ -24,8 +24,8 @@ log = logging.getLogger("gateway.regex_oa")
 
 
 def claim(sv: Services, app_id: str) -> RegexGrantRequest | None:
-    config = sv.settings.regex_grant_oa
-    if config is None:
+    config = sv.settings.feishu_oa
+    if config is None or not sv.settings.regex_grant_oa_enabled or config.app_id != app_id:
         return None
     with Session(sv.management_engine, expire_on_commit=False) as session, session.begin():
         row = session.scalar(
@@ -35,7 +35,6 @@ def claim(sv: Services, app_id: str) -> RegexGrantRequest | None:
                 RegexGrantRequest.app_id == app_id,
                 RegexGrantRequest.tenant_key == sv.settings.feishu_tenant_key,
                 RegexGrantRequest.oa_definition_code == config.approval_code,
-                RegexGrantRequest.oa_applicant_open_id == config.applicant_open_id,
                 RegexGrantRequest.oa_next_attempt_at <= func.now(),
             )
             .order_by(RegexGrantRequest.oa_next_attempt_at, RegexGrantRequest.id)
@@ -161,7 +160,7 @@ def advance(sv: Services, client: FeishuOAClient) -> bool:
 
 async def run(sv: Services, stop: asyncio.Event) -> None:
     oa = sv.settings.feishu_oa
-    if oa is None or sv.settings.regex_grant_oa is None:
+    if oa is None or not sv.settings.regex_grant_oa_enabled:
         return
     client = FeishuOAClient(oa)
     while not stop.is_set():

@@ -26,6 +26,8 @@ const messages: Record<string, string> = {
   oa_disabled: '后台未启用飞书 OA。没有创建申请，请联系管理员。',
   oa_scope_not_enabled: '应用或租户与后台飞书 OA 配置不一致，请核对后重试。',
   invalid_oa_applicant: '该个人主体没有有效的飞书 open_id，请核对主体登记。',
+  regex_oa_group_applicant_unavailable:
+    '该群没有可用的代提人。请先在该群通过可信 Agent 成功执行一次查询，再提交。',
   oa_group_requires_agent: '后台只支持发起个人主体的飞书审批；群授权请通过 Agent 申请。',
   oa_decision_required: '此申请由飞书审批，不能在后台手工作出决定。',
   invalid_request: '请求未通过服务端校验，请检查输入后重试。',

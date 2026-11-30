@@ -114,6 +114,7 @@ class SqlRequest(UpdatedRow, Base):
     __tablename__ = "sql_requests"
     request_id: Mapped[str] = mapped_column(primary_key=True)
     agent_name: Mapped[str | None]
+    token_id: Mapped[str | None]
     app_id: Mapped[str | None]
     tenant_key: Mapped[str | None]
     chat_type: Mapped[str | None]

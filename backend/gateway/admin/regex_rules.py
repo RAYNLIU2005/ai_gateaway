@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .. import schemas as s
 from ..errors import ApiError
 from ..regex_matcher import InvalidPattern, object_matcher
-from .approval_service import require_oa_scope
+from .approval_service import OPEN_ID, build_named_form, require_oa_scope
 from .common import (
     ID,
     RECORD_READ_ROLES,
@@ -37,6 +37,7 @@ from .models import (
     RegexGrantRequest,
     RegexGrantRule,
     RegexGrantSource,
+    SqlRequest,
 )
 from .permissions import active_apps
 
@@ -119,6 +120,39 @@ def serialize_rule(request: Request, session: Session, rule: RegexGrantRule) -> 
     )
 
 
+def rule_applicant(session: Session, rule: RegexGrantRule, tenant_key: str) -> str:
+    if rule.subject_type == "person":
+        if OPEN_ID.fullmatch(rule.subject_id) is None:
+            raise ApiError(422, "invalid_oa_applicant", "An app-scoped Feishu open_id is required")
+        return rule.subject_id
+    applicant = session.scalar(
+        select(SqlRequest.sender_open_id)
+        .where(
+            SqlRequest.app_id == rule.app_id,
+            SqlRequest.tenant_key == tenant_key,
+            SqlRequest.chat_type == "group",
+            SqlRequest.chat_id == rule.subject_id,
+            SqlRequest.status == "succeeded",
+            SqlRequest.token_id.is_not(None),
+            SqlRequest.finished_at.is_not(None),
+            SqlRequest.sender_open_id.regexp_match(r"^ou_[0-9a-fA-F]{32}$"),
+        )
+        .order_by(
+            SqlRequest.finished_at.desc(),
+            SqlRequest.created_at.desc(),
+            SqlRequest.request_id.desc(),
+        )
+        .limit(1)
+    )
+    if applicant is None:
+        raise ApiError(
+            409,
+            "regex_oa_group_applicant_unavailable",
+            "The group has no successful Agent SQL execution with a valid Feishu sender",
+        )
+    return applicant
+
+
 def queue(
     request: Request,
     session: Session,
@@ -128,15 +162,11 @@ def queue(
     object_name: str | None = None,
 ) -> None:
     settings = services(request).settings
-    config = settings.regex_grant_oa
-    if config is None:
+    if not settings.regex_grant_oa_enabled:
         raise ApiError(
             503, "regex_oa_disabled", "Feishu OA for regex grant rules is not configured"
         )
-    if session.get(FeishuSubject, ("person", config.applicant_open_id)) is None:
-        raise ApiError(
-            409, "regex_oa_delegate_unregistered", "The configured OA delegate is not registered"
-        )
+    config = require_oa_scope(settings.feishu_oa, rule.app_id)
     if rule.approved_pattern is not None or session.scalar(
         select(
             select(RegexGrantRequest.id)
@@ -170,14 +200,18 @@ def queue(
         app_id=rule.app_id,
         tenant_key=settings.feishu_tenant_key,
         oa_definition_code=config.approval_code,
-        oa_applicant_open_id=config.applicant_open_id,
-        oa_form=[
-            {
-                "id": config.scope_widget_id,
-                "type": "textarea",
-                "value": json.dumps(frozen, ensure_ascii=False, indent=2),
-            }
-        ],
+        oa_applicant_open_id=rule_applicant(session, rule, settings.feishu_tenant_key),
+        oa_form=build_named_form(
+            config,
+            rule.subject_type,
+            rule.subject_id,
+            "网关管理员代发正则授权申请。\n" + json.dumps(frozen, ensure_ascii=False, indent=2),
+            [
+                f"正则：{rule.schema}.{pattern}"
+                if object_name is None
+                else f"恢复：{rule.schema}.{object_name}"
+            ],
+        ),
     )
     session.add(job)
     event(
@@ -204,7 +238,7 @@ def options(request: Request, admin: User) -> s.RegexGrantOptions:
     settings = services(request).settings
     app_id = (
         settings.feishu_oa.app_id
-        if settings.feishu_oa is not None and settings.regex_grant_oa is not None
+        if settings.feishu_oa is not None and settings.regex_grant_oa_enabled
         else None
     )
     return s.RegexGrantOptions(app_id=app_id, schemas=list(settings.regex_grant_schemas))
@@ -289,7 +323,19 @@ def preview(
     }
 
 
-@router.post(BASE, status_code=202, response_model=s.RegexGrantRule)
+@router.post(
+    BASE,
+    status_code=202,
+    response_model=s.RegexGrantRule,
+    description=(
+        "Queue an owner-managed regex rule using the existing Feishu OA definition. "
+        "The applicant is frozen from the registered person or the latest successful "
+        "Agent SQL request in the same app, tenant, and group."
+    ),
+    responses={
+        409: {"model": s.ErrorResponse, "description": "Scope or group applicant unavailable"}
+    },
+)
 def create(
     subject_type: s.SubjectType,
     subject_id: SubjectID,

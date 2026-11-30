@@ -33,6 +33,18 @@ def oa_object_snapshot(refs: list[s.ObjectRef]) -> list[dict[str, str]]:
 def build_form(
     config: FeishuOASettings, kind: str, subject_id: str, reason: str, objects: list[dict[str, str]]
 ) -> list[dict[str, Any]]:
+    return build_named_form(
+        config,
+        kind,
+        subject_id,
+        reason,
+        [f"{ref['schema']}.{ref['object_name']}" for ref in objects],
+    )
+
+
+def build_named_form(
+    config: FeishuOASettings, kind: str, subject_id: str, reason: str, details: list[str]
+) -> list[dict[str, Any]]:
     # The current template has no explicit subject widget. Do not let the applicant set it.
     return [
         {
@@ -48,10 +60,10 @@ def build_form(
                     {
                         "id": config.object_widget_id,
                         "type": "input",
-                        "value": f"{ref['schema']}.{ref['object_name']}",
+                        "value": detail,
                     }
                 ]
-                for ref in objects
+                for detail in details
             ],
         },
     ]

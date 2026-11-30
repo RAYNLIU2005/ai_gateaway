@@ -91,3 +91,25 @@ def test_split_fields_cannot_bypass_dual_database_checks(monkeypatch: pytest.Mon
     _split(monkeypatch, "EXECUTION", NAME="management")
     with pytest.raises(ValueError, match="distinct database and role names"):
         Settings.from_env()
+
+
+def test_regex_oa_reuses_existing_definition_without_a_configured_applicant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GATEWAY_REGEX_GRANT_OA_ENABLED", "true")
+    with pytest.raises(ValueError, match="Regex grant OA requires Feishu OA"):
+        Settings.from_env()
+
+    for name, value in {
+        "OA_ENABLED": "true",
+        "APP_ID": "cli_fixture",
+        "APP_SECRET": "fixture",
+        "APPROVAL_CODE": "11111111-1111-1111-1111-111111111111",
+        "APPROVAL_REASON_WIDGET_ID": "reason",
+        "APPROVAL_DETAILS_WIDGET_ID": "details",
+        "APPROVAL_OBJECT_WIDGET_ID": "object",
+    }.items():
+        monkeypatch.setenv(f"GATEWAY_FEISHU_{name}", value)
+    settings = Settings.from_env()
+    assert settings.regex_grant_oa_enabled
+    assert settings.feishu_oa is not None
