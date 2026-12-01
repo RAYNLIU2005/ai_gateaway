@@ -3370,7 +3370,9 @@ def test_default_management_schema_preserves_unrelated_public_acl(env: Environme
 
 
 @pytest.mark.integration
-def test_cli_migrates_as_management_app_without_access_to_business(env: Environment) -> None:
+def test_cli_migrates_as_management_app_without_requiring_business_connect_acl(
+    env: Environment,
+) -> None:
     database = "gw_management_owned"
     role = "gw_management_app"
     owner_dsn = make_conninfo(env.migration_dsn, dbname=database)
@@ -3385,11 +3387,10 @@ def test_cli_migrates_as_management_app_without_access_to_business(env: Environm
         assert owner.execute("SELECT to_regclass('public.schema_migrations')").fetchone() == (None,)
         owner.execute("GRANT CREATE ON SCHEMA public TO gw_management_app")
     connectable = {**env_vars, "GATEWAY_EXECUTION_DB_NAME": "gw_management_public"}
-    assert subprocess.run(command, env=connectable).returncode != 0
-    with psycopg.connect(owner_dsn) as owner:
-        assert owner.execute("SELECT to_regclass('public.schema_migrations')").fetchone() == (None,)
-    for _ in range(2):
-        assert subprocess.run(command, env=env_vars).returncode == 0
+    with psycopg.connect(make_conninfo(app_dsn, dbname="gw_management_public")) as other_db:
+        assert other_db.execute("SELECT current_database()").fetchone() == ("gw_management_public",)
+    assert subprocess.run(command, env=connectable).returncode == 0
+    assert subprocess.run(command, env=env_vars).returncode == 0
     with psycopg.connect(app_dsn, autocommit=True) as app:
         assert app.execute(
             "SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='audit_events'"

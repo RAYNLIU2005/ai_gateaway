@@ -45,14 +45,11 @@ def main() -> None:
             print("Expired administrator sessions and login windows cleaned")
             return
         if args.command == "migrate":
-            execution = conninfo_to_dict(settings.execution_dsn)
-            same_server = all(management[key] == execution[key] for key in ("host", "port"))
             migrate(
                 settings.management_dsn,
                 expected_database=app_database,
                 tenant_key=settings.feishu_tenant_key,
                 schema_name=settings.management_schema,
-                forbidden_database=str(execution["dbname"]) if same_server else None,
             )
             print("Management schema is up to date")
             return

@@ -50,7 +50,7 @@ curl --fail http://127.0.0.1:8080/readyz
 
 如果迁移失败，查看 `docker compose --env-file /dev/null logs migration`，修正配置后重新 `up`。该门禁不会主动停止已经在运行的旧容器；不兼容升级需按下节先停旧后端并备份管理库。首次部署可通过 `docker compose --env-file /dev/null run --rm --no-deps migration python -m gateway.cli bootstrap-owner <LDAP用户名>` 初始化 Owner（将占位符换成实际用户名）。
 
-网关管理表所在的 schema 由 `GATEWAY_MANAGEMENT_DB_SCHEMA` 指定（未设置时为 `public`）。迁移、管理 CLI 和后端必须使用相同的值。**已有 `gateway` schema 的部署（含本地）升级前显式设为 `gateway`**；修改配置不会搬迁数据，迁移发现已有旧 `gateway` 迁移记录时会拒绝在另一个空 schema 中初始化。新部署使用 `public` 时，应只允许可信角色在管理库的 `public` 建对象。迁移不修改无关对象或 `public` schema 的 ACL，不连接业务执行库。
+网关管理表所在的 schema 由 `GATEWAY_MANAGEMENT_DB_SCHEMA` 指定（未设置时为 `public`）。迁移、管理 CLI 和后端必须使用相同的值。**已有 `gateway` schema 的部署（含本地）升级前显式设为 `gateway`**；修改配置不会搬迁数据，迁移发现已有旧 `gateway` 迁移记录时会拒绝在另一个空 schema 中初始化。新部署使用 `public` 时，应只允许可信角色在管理库的 `public` 建对象。迁移不修改无关对象或 `public` schema 的 ACL，不连接业务执行库，也不以业务库的 `CONNECT` 授权作为启动条件。
 
 `/readyz` 检查管理库连接和迁移表，不验证业务查询权限；上线前仍须按下节验证真实双库权限。不要把展开后的 Compose 配置、数据库密码或应用密钥输出到日志。
 

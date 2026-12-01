@@ -172,7 +172,6 @@ def migrate(
     tenant_key: str,
     schema_name: str = "public",
     app_role: str | None = None,
-    forbidden_database: str | None = None,
 ) -> None:
     """Migrate as the configured management role, or maintain a split-role installation."""
     validate_management_schema(schema_name)
@@ -183,15 +182,6 @@ def migrate(
         identity = conn.execute("SELECT current_database(), current_user").fetchone()
         if identity is None or identity[0] != expected_database or identity[1] == app_role:
             raise ValueError("Migration must use the configured management database and owner role")
-        if (
-            forbidden_database is not None
-            and conn.execute(
-                "SELECT 1 FROM pg_database WHERE datname=%s AND has_database_privilege(oid, 'CONNECT')",
-                (forbidden_database,),
-            ).fetchone()
-            is not None
-        ):
-            raise ValueError("Management role must not have CONNECT on the business database")
         conn.execute("SELECT pg_advisory_xact_lock(740617091)")
         exists, legacy_exists, has_history, has_binding = conn.execute(
             "SELECT to_regnamespace(%s) IS NOT NULL, "
