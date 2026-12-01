@@ -79,7 +79,6 @@ def env() -> Environment:
     setup_env = {
         "GATEWAY_FEISHU_TENANT_KEY": "tenant_pilot",
         "GATEWAY_SQL_ORIGINAL_KEY": Fernet.generate_key().decode(),
-        "GATEWAY_MANAGEMENT_MIGRATION_DSN": setting("MIGRATION_DSN"),
         "GATEWAY_MANAGEMENT_DB_SCHEMA": "gateway",
         "GATEWAY_ADMIN_ORIGIN": ORIGIN,
         "GATEWAY_SECURE_COOKIE": "false",
@@ -111,6 +110,11 @@ def env() -> Environment:
             assert isinstance(value, str)
             setup_env[f"GATEWAY_{role}_DB_{field}"] = value
         setup_env[f"GATEWAY_{role}_DB_SSLMODE"] = "disable"  # Isolated loopback test PostgreSQL.
+    migration = conninfo_to_dict(setting("MIGRATION_DSN"))
+    for field in ("user", "password"):
+        value = migration[field]
+        assert isinstance(value, str)
+        setup_env[f"GATEWAY_MANAGEMENT_MIGRATION_DB_{field.upper()}"] = value
     with pytest.MonkeyPatch.context() as patch:
         for key in tuple(os.environ):
             if key.startswith("GATEWAY_"):

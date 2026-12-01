@@ -7,7 +7,8 @@ services:
         format: raw
     environment:
       # Never pass a privileged migration credential to the application container.
-      GATEWAY_MANAGEMENT_MIGRATION_DSN: ""
+      GATEWAY_MANAGEMENT_MIGRATION_DB_USER: ""
+      GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD: ""
     volumes: &gateway-certs
       - type: bind
         source: ${GATEWAY_CERT_DIR:-./deploy/certs}
@@ -29,8 +30,6 @@ services:
     build: *gateway-build
     env_file:
       - *gateway-runtime-env
-      - path: ${GATEWAY_MIGRATION_ENV_FILE:-.env.migration}
-        format: raw
     volumes: *gateway-certs
     command: ["python", "-m", "gateway.cli", "migrate"]
     restart: "no"

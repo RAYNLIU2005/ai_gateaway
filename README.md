@@ -35,14 +35,14 @@ make integration
 Compose 不创建 PostgreSQL、LDAP 或测试 Agent。两个数据库必须提前配置，管理库与业务库使用**不同库名、不同账号**，业务账号只读。`docker compose up` 先运行一次性 `migration` 服务，迁移成功后才启动本次待启动的 `backend`；后端通过 `/readyz` 健康检查后才启动 `frontend`（Nginx）。Docker 自动重启单个容器不会重跑迁移。首次 LDAP Owner 仍需单独初始化。
 
 1. 使用支持 `env_file.format: raw` 的 Docker Compose（2.30.0 或更高版本）。本地开发和 Compose 共用 [`.env.example`](.env.example)。首次在仓库根目录执行 `test -e .env || install -m 600 .env.example .env`，然后编辑未纳入 Git 的 `.env`。Compose 按字面读取：每行 `KEY=value`，不要给值再加引号，也不要用 `source` 加载。若已有旧版 `.env.compose`，可用 `GATEWAY_RUNTIME_ENV_FILE=.env.compose` 暂时沿用，不必覆盖现有 `.env`。
-2. 分别填写 `GATEWAY_MANAGEMENT_DB_` 和 `GATEWAY_EXECUTION_DB_` 下的 `HOST`（IP 或域名）、`PORT`（默认 `5432`）、`NAME`、`USER`、`PASSWORD`。`HOST` 必须是从容器可达的地址，容器里的 `127.0.0.1` 不指向宿主机。旧部署也可分别改用 `GATEWAY_MANAGEMENT_DSN`、`GATEWAY_EXECUTION_DSN`；同一库只能选一种写法，使用 DSN 时将该库的拆分字段留空。
+2. 分别填写 `GATEWAY_MANAGEMENT_DB_` 和 `GATEWAY_EXECUTION_DB_` 下的 `HOST`（IP 或域名）、`PORT`（默认 `5432`）、`NAME`、`USER`、`PASSWORD`。`HOST` 必须是从容器可达的地址，容器里的 `127.0.0.1` 不指向宿主机。旧配置使用 DSN 时，升级前须改为这些拆分字段，并从 `.env` 删除旧的 DSN 项。
 3. 拆分字段默认 `SSLMODE=verify-full`。将 PostgreSQL CA 放入 `deploy/certs/`，按库设置 `SSLROOTCERT` 为 `/run/gateway-certs/` 下的证书路径。使用 IP 时证书必须与 IP 匹配。LDAP 使用私有 CA 时也将 CA 放在同一目录，并设置 `GATEWAY_LDAP_CA_FILE`。如需改用其他证书目录，设置 `GATEWAY_CERT_DIR`；证书需允许容器内非特权用户读取，容器只读挂载该目录，不要放入私钥。
 4. 配置 `GATEWAY_ADMIN_ORIGIN` 为实际 HTTPS 源，保留 `GATEWAY_SECURE_COOKIE=true`。默认仅发布宿主机 `127.0.0.1:8080`，可通过 `GATEWAY_HTTP_PORT` 更改；宿主机 HTTPS 反代转发到此入口，前端页面和 `/api` 同源。后端不发布端口，也不信任转发的客户端 IP，因此该部署的登录 IP 限流由所有经同一 Nginx 实例进入的客户端共享。
 
-5. 创建仅部署操作者可读的 `.env.migration`（例如 `test -e .env.migration || install -m 600 /dev/null .env.migration`），只写一行 `GATEWAY_MANAGEMENT_MIGRATION_DSN=<独立管理库迁移账号的 DSN>`，不要将尖括号写入实际值，不要给值加引号，也不要提交该文件。可通过宿主进程环境变量 `GATEWAY_MIGRATION_ENV_FILE` 指定其他路径。只有 `migration` 读取该文件；不要把迁移凭证放进运行 `.env`。
+5. 在同一个 `.env` 中填写独立迁移账号的 `GATEWAY_MANAGEMENT_MIGRATION_DB_USER` 和 `GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD`。迁移复用管理库的 `HOST`、`PORT`、`NAME` 和 TLS 配置。将该文件权限设为 `600`，不要提交或输出文件内容。`migration` 和 `backend` 读取同一个文件（覆盖 `GATEWAY_RUNTIME_ENV_FILE` 时也一样），但 Compose 会将常驻 `backend` 的迁移用户名和密码覆盖为空。
 
 ```sh
-# 不用 .env 做 Compose 变量插值；后端仍按字面读取 .env。
+# 不用 .env 做 Compose 变量插值；服务仍通过 env_file 按字面读取配置。
 docker compose --env-file /dev/null config --quiet
 docker compose --env-file /dev/null up --build -d --wait
 curl --fail http://127.0.0.1:8080/readyz
@@ -50,7 +50,7 @@ curl --fail http://127.0.0.1:8080/readyz
 
 如果迁移失败，查看 `docker compose --env-file /dev/null logs migration`，修正配置后重新 `up`。该门禁不会主动停止已经在运行的旧容器；不兼容升级需按下节先停旧后端并备份管理库。首次部署可通过 `docker compose --env-file /dev/null run --rm --no-deps migration python -m gateway.cli bootstrap-owner <LDAP用户名>` 初始化 Owner（将占位符换成实际用户名）。
 
-网关管理表所在的 schema 由 `GATEWAY_MANAGEMENT_DB_SCHEMA` 指定（未设置时为 `public`，同时适用于 DSN 和拆分配置）。迁移、管理 CLI 和后端必须使用相同的值。**已有 `gateway` schema 的部署（含本地）升级前显式设为 `gateway`**；修改配置不会搬迁数据，迁移发现已有旧 `gateway` 迁移记录时会拒绝在另一个空 schema 中初始化。新部署使用 `public` 时，目标库的 `public` 应只允许可信迁移角色建对象，运行角色只需 schema `USAGE`、不得有 `CREATE`；迁移仅授权网关自身对象，不修改其他表、序列或 `public` schema 的 ACL。迁移仍需独立账号，不读取业务执行库。
+网关管理表所在的 schema 由 `GATEWAY_MANAGEMENT_DB_SCHEMA` 指定（未设置时为 `public`）。迁移、管理 CLI 和后端必须使用相同的值。**已有 `gateway` schema 的部署（含本地）升级前显式设为 `gateway`**；修改配置不会搬迁数据，迁移发现已有旧 `gateway` 迁移记录时会拒绝在另一个空 schema 中初始化。新部署使用 `public` 时，目标库的 `public` 应只允许可信迁移角色建对象，运行角色只需 schema `USAGE`、不得有 `CREATE`；迁移仅授权网关自身对象，不修改其他表、序列或 `public` schema 的 ACL。迁移仍需独立账号，不读取业务执行库。
 
 `/readyz` 检查管理库连接和迁移表，不验证业务查询权限；上线前仍须按下节验证真实双库权限。不要把展开后的 Compose 配置、数据库密码或应用密钥输出到日志。
 
@@ -70,7 +70,7 @@ curl --fail http://127.0.0.1:8080/readyz
    cd ..
    ```
 
-   不要将 `GATEWAY_MANAGEMENT_MIGRATION_DSN` 留在常驻后端的运行环境。可在受控部署时登记对象；所有者也可在飞书主体直接授权时确认已复核，将所选候选表或视图一并登记。后台不能登记任意表，也不会修改业务库。网关后端进程自身不会迁移任何数据库；Compose 通过独立的一次性服务执行管理库迁移。
+   不要将 `GATEWAY_MANAGEMENT_MIGRATION_DB_USER` 和 `GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD` 注入常驻后端进程。可在受控部署时登记对象；所有者也可在飞书主体直接授权时确认已复核，将所选候选表或视图一并登记。后台不能登记任意表，也不会修改业务库。网关后端进程自身不会迁移任何数据库；Compose 通过独立的一次性服务执行管理库迁移。
 
    **SQL 原文留存升级**：发布前配置必填的 `GATEWAY_SQL_ORIGINAL_KEY`，用上述命令应用管理库迁移 `014_sql_execution_records`，然后发布新版前后端。旧记录不回填。
    **已有部署升级**：使用更新后的代码和管理库迁移账号重新执行 `uv run --locked python -m gateway.cli migrate`，即使没有新的建表迁移也要运行。该命令撤销管理运行账号对 `gateway.sql_requests` 的整表 `UPDATE`，只恢复结束状态所需的列级更新，并保留 `INSERT` 和查询权限。不要再通过 `PUBLIC` 或角色继承授予该账号整表更新权限。

@@ -4,7 +4,7 @@ import pytest
 from cryptography.fernet import Fernet
 from psycopg.conninfo import conninfo_to_dict
 
-from gateway.config import Settings
+from gateway.config import Settings, management_migration_conninfo
 
 
 @pytest.fixture(autouse=True)
@@ -20,14 +20,13 @@ def settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LDAP_BIND_PASSWORD": "test-only",
         "SQL_ORIGINAL_KEY": Fernet.generate_key().decode(),
         "FEISHU_TENANT_KEY": "tenant_test",
-        "MANAGEMENT_DSN": "dbname=management user=manager",
-        "EXECUTION_DSN": "dbname=business user=reader",
     }.items():
         monkeypatch.setenv(f"GATEWAY_{name}", value)
+    for role in ("MANAGEMENT", "EXECUTION"):
+        _split(monkeypatch, role)
 
 
 def _split(monkeypatch: pytest.MonkeyPatch, role: str, **overrides: str) -> None:
-    monkeypatch.setenv(f"GATEWAY_{role}_DSN", "")
     for key, value in {
         "HOST": "db.example.invalid",
         "NAME": role.lower(),
@@ -38,10 +37,13 @@ def _split(monkeypatch: pytest.MonkeyPatch, role: str, **overrides: str) -> None
         monkeypatch.setenv(f"GATEWAY_{role}_DB_{key}", value)
 
 
-def test_legacy_dsns_still_work() -> None:
-    settings = Settings.from_env()
-    assert settings.management_dsn == "dbname=management user=manager"
-    assert settings.execution_dsn == "dbname=business user=reader"
+def test_runtime_requires_fields_not_legacy_dsn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GATEWAY_MANAGEMENT_DB_HOST")
+    monkeypatch.setenv(
+        "GATEWAY_MANAGEMENT_DSN", "host=legacy.invalid dbname=management user=manager"
+    )
+    with pytest.raises(ValueError, match="Missing required setting GATEWAY_MANAGEMENT_DB_HOST"):
+        Settings.from_env()
 
 
 def test_split_db_fields_preserve_password_and_tls(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -66,10 +68,31 @@ def test_split_db_fields_preserve_password_and_tls(monkeypatch: pytest.MonkeyPat
     assert "test $secret" not in repr(settings)
 
 
-def test_rejects_mixed_dsn_and_fields(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GATEWAY_EXECUTION_DB_PORT", "5432")
-    with pytest.raises(ValueError, match="GATEWAY_EXECUTION_DSN cannot be combined"):
-        Settings.from_env()
+def test_migration_reuses_management_endpoint_and_tls(monkeypatch: pytest.MonkeyPatch) -> None:
+    _split(monkeypatch, "MANAGEMENT", PORT="15432", SSLROOTCERT="/ca.pem")
+    monkeypatch.setenv("GATEWAY_MANAGEMENT_MIGRATION_DB_USER", "migrator")
+    password = "test $secret @'\\ # value"
+    monkeypatch.setenv("GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD", password)
+    settings = Settings.from_env()
+    assert conninfo_to_dict(management_migration_conninfo(settings)) == {
+        **conninfo_to_dict(settings.management_dsn),
+        "user": "migrator",
+        "password": password,
+    }
+
+
+def test_migration_requires_independent_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings.from_env()
+    with pytest.raises(ValueError, match="GATEWAY_MANAGEMENT_MIGRATION_DB_USER"):
+        management_migration_conninfo(settings)
+    monkeypatch.setenv("GATEWAY_MANAGEMENT_MIGRATION_DB_USER", "migrator")
+    with pytest.raises(ValueError, match="GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD"):
+        management_migration_conninfo(settings)
+    monkeypatch.setenv("GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD", "test-only")
+    for username in ("management_user", "execution_user"):
+        monkeypatch.setenv("GATEWAY_MANAGEMENT_MIGRATION_DB_USER", username)
+        with pytest.raises(ValueError, match="distinct migration role"):
+            management_migration_conninfo(settings)
 
 
 @pytest.mark.parametrize("port", ["0", "65536", "not-a-port"])

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from uuid import uuid4
 
@@ -10,7 +9,7 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 from .audit import record
-from .config import Settings
+from .config import Settings, management_migration_conninfo
 from .db import management_options, migrate
 from .errors import ApiError
 from .identity import Directory
@@ -45,9 +44,7 @@ def main() -> None:
                 conn.execute("DELETE FROM login_rate_limits WHERE expires_at <= now()")
             print("Expired administrator sessions and login windows cleaned")
             return
-        privileged_dsn = os.environ.get("GATEWAY_MANAGEMENT_MIGRATION_DSN")
-        if not privileged_dsn:
-            raise ValueError("Set GATEWAY_MANAGEMENT_MIGRATION_DSN for controlled setup")
+        privileged_dsn = management_migration_conninfo(settings)
         if args.command == "migrate":
             migrate(
                 privileged_dsn,
