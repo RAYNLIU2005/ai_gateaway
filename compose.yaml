@@ -1,19 +1,23 @@
 services:
   backend:
-    build: ./backend
+    build: &gateway-build ./backend
     env_file:
-      - path: ${GATEWAY_RUNTIME_ENV_FILE:-.env}
+      - &gateway-runtime-env
+        path: ${GATEWAY_RUNTIME_ENV_FILE:-.env}
         format: raw
     environment:
       # Never pass a privileged migration credential to the application container.
       GATEWAY_MANAGEMENT_MIGRATION_DSN: ""
-    volumes:
+    volumes: &gateway-certs
       - type: bind
         source: ${GATEWAY_CERT_DIR:-./deploy/certs}
         target: /run/gateway-certs
         read_only: true
         bind:
           create_host_path: false
+    depends_on:
+      migration:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/readyz', timeout=3).close()"]
       interval: 15s
@@ -21,10 +25,20 @@ services:
       start_period: 20s
       retries: 3
     restart: unless-stopped
+  migration:
+    build: *gateway-build
+    env_file:
+      - *gateway-runtime-env
+      - path: ${GATEWAY_MIGRATION_ENV_FILE:-.env.migration}
+        format: raw
+    volumes: *gateway-certs
+    command: ["python", "-m", "gateway.cli", "migrate"]
+    restart: "no"
   frontend:
     build: ./frontend
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${GATEWAY_HTTP_PORT:-8080}:8080"
     restart: unless-stopped
