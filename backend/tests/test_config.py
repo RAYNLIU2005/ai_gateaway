@@ -4,7 +4,7 @@ import pytest
 from cryptography.fernet import Fernet
 from psycopg.conninfo import conninfo_to_dict
 
-from gateway.config import Settings, management_migration_conninfo
+from gateway.config import Settings
 
 
 @pytest.fixture(autouse=True)
@@ -66,33 +66,6 @@ def test_split_db_fields_preserve_password_and_tls(monkeypatch: pytest.MonkeyPat
         "execution_user",
     )
     assert "test $secret" not in repr(settings)
-
-
-def test_migration_reuses_management_endpoint_and_tls(monkeypatch: pytest.MonkeyPatch) -> None:
-    _split(monkeypatch, "MANAGEMENT", PORT="15432", SSLROOTCERT="/ca.pem")
-    monkeypatch.setenv("GATEWAY_MANAGEMENT_MIGRATION_DB_USER", "migrator")
-    password = "test $secret @'\\ # value"
-    monkeypatch.setenv("GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD", password)
-    settings = Settings.from_env()
-    assert conninfo_to_dict(management_migration_conninfo(settings)) == {
-        **conninfo_to_dict(settings.management_dsn),
-        "user": "migrator",
-        "password": password,
-    }
-
-
-def test_migration_requires_independent_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = Settings.from_env()
-    with pytest.raises(ValueError, match="GATEWAY_MANAGEMENT_MIGRATION_DB_USER"):
-        management_migration_conninfo(settings)
-    monkeypatch.setenv("GATEWAY_MANAGEMENT_MIGRATION_DB_USER", "migrator")
-    with pytest.raises(ValueError, match="GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD"):
-        management_migration_conninfo(settings)
-    monkeypatch.setenv("GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD", "test-only")
-    for username in ("management_user", "execution_user"):
-        monkeypatch.setenv("GATEWAY_MANAGEMENT_MIGRATION_DB_USER", username)
-        with pytest.raises(ValueError, match="distinct migration role"):
-            management_migration_conninfo(settings)
 
 
 @pytest.mark.parametrize("port", ["0", "65536", "not-a-port"])

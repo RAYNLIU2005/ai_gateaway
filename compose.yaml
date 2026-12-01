@@ -5,10 +5,6 @@ services:
       - &gateway-runtime-env
         path: ${GATEWAY_RUNTIME_ENV_FILE:-.env}
         format: raw
-    environment:
-      # Never pass a privileged migration credential to the application container.
-      GATEWAY_MANAGEMENT_MIGRATION_DB_USER: ""
-      GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD: ""
     volumes: &gateway-certs
       - type: bind
         source: ${GATEWAY_CERT_DIR:-./deploy/certs}

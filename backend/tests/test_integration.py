@@ -47,6 +47,7 @@ ORIGIN = "http://127.0.0.1:5173"
 class Environment:
     settings: Settings
     migration_dsn: str
+    setup_env: dict[str, str]
     business_owner_dsn: str
     owner_username: str
     owner_password: str
@@ -110,11 +111,6 @@ def env() -> Environment:
             assert isinstance(value, str)
             setup_env[f"GATEWAY_{role}_DB_{field}"] = value
         setup_env[f"GATEWAY_{role}_DB_SSLMODE"] = "disable"  # Isolated loopback test PostgreSQL.
-    migration = conninfo_to_dict(setting("MIGRATION_DSN"))
-    for field in ("user", "password"):
-        value = migration[field]
-        assert isinstance(value, str)
-        setup_env[f"GATEWAY_MANAGEMENT_MIGRATION_DB_{field.upper()}"] = value
     with pytest.MonkeyPatch.context() as patch:
         for key in tuple(os.environ):
             if key.startswith("GATEWAY_"):
@@ -125,20 +121,32 @@ def env() -> Environment:
     output = Environment(
         settings,
         setting("MIGRATION_DSN"),
+        setup_env,
         setting("BUSINESS_OWNER_DSN"),
         setting("LDAP_OWNER_USERNAME"),
         setting("LDAP_OWNER_PASSWORD"),
         setting("LDAP_APPROVER_USERNAME"),
         setting("LDAP_APPROVER_PASSWORD"),
     )
+    migrate(
+        output.migration_dsn,
+        expected_database="gw_management",
+        app_role="gw_management_app",
+        tenant_key=settings.feishu_tenant_key,
+        schema_name=settings.management_schema,
+    )
+    owner_env = setup_env.copy()
+    migration = conninfo_to_dict(output.migration_dsn)
+    owner_env.update(
+        GATEWAY_MANAGEMENT_DB_USER=str(migration["user"]),
+        GATEWAY_MANAGEMENT_DB_PASSWORD=str(migration["password"]),
+    )
     for args in (
-        ("migrate",),
-        ("migrate",),
         ("bootstrap-owner", output.owner_username),
         ("register-object", "pilot", "orders", "table"),
         ("register-object", "pilot", "order_summary", "view"),
     ):
-        result = subprocess.run([sys.executable, "-m", "gateway.cli", *args], env=setup_env)
+        result = subprocess.run([sys.executable, "-m", "gateway.cli", *args], env=owner_env)
         if result.returncode != 0:
             pytest.fail(f"test setup command {args[0]} failed ({result.returncode})", pytrace=False)
     return output
@@ -3359,3 +3367,51 @@ def test_default_management_schema_preserves_unrelated_public_acl(env: Environme
             assert conn.execute(select(Administrator.id)).all() == []
     finally:
         pool.close()
+
+
+@pytest.mark.integration
+def test_cli_migrates_as_management_app_without_access_to_business(env: Environment) -> None:
+    database = "gw_management_owned"
+    role = "gw_management_app"
+    owner_dsn = make_conninfo(env.migration_dsn, dbname=database)
+    app_dsn = make_conninfo(env.settings.management_dsn, dbname=database)
+    env_vars = env.setup_env.copy()
+    env_vars.update(GATEWAY_MANAGEMENT_DB_SCHEMA="public", GATEWAY_MANAGEMENT_DB_NAME=database)
+    command = [sys.executable, "-m", "gateway.cli", "migrate"]
+    with psycopg.connect(owner_dsn) as owner:
+        owner.execute("CREATE TABLE public.unrelated (id int)")
+    assert subprocess.run(command, env=env_vars).returncode != 0
+    with psycopg.connect(owner_dsn) as owner:
+        assert owner.execute("SELECT to_regclass('public.schema_migrations')").fetchone() == (None,)
+        owner.execute("GRANT CREATE ON SCHEMA public TO gw_management_app")
+    connectable = {**env_vars, "GATEWAY_EXECUTION_DB_NAME": "gw_management_public"}
+    assert subprocess.run(command, env=connectable).returncode != 0
+    with psycopg.connect(owner_dsn) as owner:
+        assert owner.execute("SELECT to_regclass('public.schema_migrations')").fetchone() == (None,)
+    for _ in range(2):
+        assert subprocess.run(command, env=env_vars).returncode == 0
+    with psycopg.connect(app_dsn, autocommit=True) as app:
+        assert app.execute(
+            "SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='audit_events'"
+        ).fetchone() == (role,)
+        with app.transaction(force_rollback=True):
+            app.execute("ALTER TABLE public.audit_events ADD COLUMN test_owned integer")
+        with pytest.raises(InsufficientPrivilege):
+            app.execute("ALTER TABLE public.unrelated ADD COLUMN test_not_owned integer")
+        assert app.execute("SELECT tenant_key FROM public.tenant_binding").fetchone() == (
+            env.settings.feishu_tenant_key,
+        )
+    business_db = str(conninfo_to_dict(env.settings.execution_dsn)["dbname"])
+    with pytest.raises(psycopg.OperationalError, match="permission denied for database"):
+        psycopg.connect(make_conninfo(app_dsn, dbname=business_db)).close()
+    with psycopg.connect(env.settings.execution_dsn, autocommit=True) as reader:
+        for command_text in (
+            "UPDATE pilot.orders SET label = 'fixture'",
+            "ALTER TABLE pilot.orders ADD COLUMN blocked int",
+        ):
+            with pytest.raises(InsufficientPrivilege):
+                reader.execute(command_text)
+    with TestClient(
+        create_app(replace(env.settings, management_dsn=app_dsn, management_schema="public"))
+    ) as client:
+        assert client.get("/readyz").json() == {"ok": True}

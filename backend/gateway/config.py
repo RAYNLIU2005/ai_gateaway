@@ -245,21 +245,3 @@ class Settings:
             management_pool_size=number("GATEWAY_MANAGEMENT_POOL_SIZE", 6),
             catalog_sync_interval_seconds=number("GATEWAY_CATALOG_SYNC_INTERVAL_SECONDS", 900),
         )
-
-
-def management_migration_conninfo(settings: Settings) -> str:
-    user = os.getenv("GATEWAY_MANAGEMENT_MIGRATION_DB_USER")
-    password = os.getenv("GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD")
-    if not user:
-        raise ValueError("Missing required setting GATEWAY_MANAGEMENT_MIGRATION_DB_USER")
-    if not password:
-        raise ValueError("Missing required setting GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD")
-    if user in (
-        conninfo_to_dict(settings.management_dsn)["user"],
-        conninfo_to_dict(settings.execution_dsn)["user"],
-    ):
-        raise ValueError("Management migration requires a distinct migration role")
-    try:
-        return make_conninfo(settings.management_dsn, user=user, password=password)
-    except (ValueError, PsycopgError):
-        raise ValueError("Invalid management migration database configuration") from None

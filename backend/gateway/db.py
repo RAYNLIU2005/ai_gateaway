@@ -166,18 +166,32 @@ MIGRATION_SCHEMA_PREFIX = re.compile(r"\bgateway\.(?!migration_tenant_key\b)")
 
 
 def migrate(
-    dsn: str, *, expected_database: str, app_role: str, tenant_key: str, schema_name: str = "public"
+    dsn: str,
+    *,
+    expected_database: str,
+    tenant_key: str,
+    schema_name: str = "public",
+    app_role: str | None = None,
+    forbidden_database: str | None = None,
 ) -> None:
-    """Only called by the explicit migration command, using separate owner credentials."""
+    """Migrate as the configured management role, or maintain a split-role installation."""
     validate_management_schema(schema_name)
     schema = sql.Identifier(schema_name)
-    role = sql.Identifier(app_role)
     with psycopg.connect(
         dsn, connect_timeout=3, options="-c search_path=pg_catalog,pg_temp"
     ) as conn:
         identity = conn.execute("SELECT current_database(), current_user").fetchone()
         if identity is None or identity[0] != expected_database or identity[1] == app_role:
             raise ValueError("Migration must use the configured management database and owner role")
+        if (
+            forbidden_database is not None
+            and conn.execute(
+                "SELECT 1 FROM pg_database WHERE datname=%s AND has_database_privilege(oid, 'CONNECT')",
+                (forbidden_database,),
+            ).fetchone()
+            is not None
+        ):
+            raise ValueError("Management role must not have CONNECT on the business database")
         conn.execute("SELECT pg_advisory_xact_lock(740617091)")
         exists, legacy_exists, has_history, has_binding = conn.execute(
             "SELECT to_regnamespace(%s) IS NOT NULL, "
@@ -199,14 +213,18 @@ def migrate(
             )
         if not exists:
             conn.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
-        if schema_name != "public":
+        if app_role is not None and schema_name != "public":
             conn.execute(sql.SQL("REVOKE ALL ON SCHEMA {} FROM PUBLIC").format(schema))
-            conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema, role))
+            conn.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema, sql.Identifier(app_role))
+            )
         usage, can_create = conn.execute(
             "SELECT has_schema_privilege(%s, %s, 'USAGE'), has_schema_privilege(%s, %s, 'CREATE')",
-            (app_role, schema_name, app_role, schema_name),
+            (app_role or identity[1], schema_name, app_role or identity[1], schema_name),
         ).fetchone() or (False, True)
-        if not usage or can_create:
+        if not usage or can_create != (app_role is None):
+            if app_role is None:
+                raise ValueError("Management owner role requires schema USAGE and CREATE")
             raise ValueError(
                 "Management runtime role requires schema USAGE but must not have CREATE"
             )
@@ -234,6 +252,19 @@ def migrate(
                 conn.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (path.stem,))
         if conn.execute(TENANT_BINDING_QUERY.format(schema), (tenant_key,)).fetchone() is None:
             raise ValueError(TENANT_MISMATCH)
+        if app_role is None:
+            owned = conn.execute(
+                """SELECT count(*) FROM pg_class AS c JOIN pg_namespace AS n ON n.oid=c.relnamespace
+                   WHERE n.nspname=%s AND c.relname=ANY(%s)
+                     AND c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user)""",
+                (schema_name, [*MANAGEMENT_RELATIONS, "audit_events_id_seq"]),
+            ).fetchone()
+            if owned != (len(MANAGEMENT_RELATIONS) + 1,):
+                raise ValueError(
+                    "Management role must own the gateway tables, views and audit sequence"
+                )
+            return
+        role = sql.Identifier(app_role)
         conn.execute(
             sql.SQL("REVOKE ALL ON {}.tenant_binding FROM PUBLIC, {}").format(schema, role)
         )

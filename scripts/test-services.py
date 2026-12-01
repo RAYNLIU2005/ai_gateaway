@@ -324,9 +324,10 @@ def start_postgres(
         + """
 CREATE DATABASE gw_management OWNER gw_migrator;
 CREATE DATABASE gw_management_public OWNER gw_migrator;
+CREATE DATABASE gw_management_owned OWNER gw_migrator;
 CREATE DATABASE gw_business OWNER gw_business_owner;
-REVOKE ALL ON DATABASE gw_management, gw_management_public, gw_business, postgres, template1 FROM PUBLIC;
-GRANT CONNECT ON DATABASE gw_management, gw_management_public TO gw_management_app, gw_migrator;
+REVOKE ALL ON DATABASE gw_management, gw_management_public, gw_management_owned, gw_business, postgres, template1 FROM PUBLIC;
+GRANT CONNECT ON DATABASE gw_management, gw_management_public, gw_management_owned TO gw_management_app, gw_migrator;
 GRANT CONNECT ON DATABASE gw_business TO gw_reader, gw_business_owner;
 """,
         quiet_error=True,

@@ -39,7 +39,7 @@ Compose 不创建 PostgreSQL、LDAP 或测试 Agent。两个数据库必须提�
 3. 拆分字段默认 `SSLMODE=verify-full`。将 PostgreSQL CA 放入 `deploy/certs/`，按库设置 `SSLROOTCERT` 为 `/run/gateway-certs/` 下的证书路径。使用 IP 时证书必须与 IP 匹配。LDAP 使用私有 CA 时也将 CA 放在同一目录，并设置 `GATEWAY_LDAP_CA_FILE`。如需改用其他证书目录，设置 `GATEWAY_CERT_DIR`；证书需允许容器内非特权用户读取，容器只读挂载该目录，不要放入私钥。
 4. 配置 `GATEWAY_ADMIN_ORIGIN` 为实际 HTTPS 源，保留 `GATEWAY_SECURE_COOKIE=true`。默认仅发布宿主机 `127.0.0.1:8080`，可通过 `GATEWAY_HTTP_PORT` 更改；宿主机 HTTPS 反代转发到此入口，前端页面和 `/api` 同源。后端不发布端口，也不信任转发的客户端 IP，因此该部署的登录 IP 限流由所有经同一 Nginx 实例进入的客户端共享。
 
-5. 在同一个 `.env` 中填写独立迁移账号的 `GATEWAY_MANAGEMENT_MIGRATION_DB_USER` 和 `GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD`。迁移复用管理库的 `HOST`、`PORT`、`NAME` 和 TLS 配置。将该文件权限设为 `600`，不要提交或输出文件内容。`migration` 和 `backend` 读取同一个文件（覆盖 `GATEWAY_RUNTIME_ENV_FILE` 时也一样），但 Compose 会将常驻 `backend` 的迁移用户名和密码覆盖为空。
+5. `migration` 和 `backend` 共用 `.env` 中的 `GATEWAY_MANAGEMENT_DB_*`，不需要独立迁移凭证。管理库账号必须拥有网关管理对象，并只在管理库的目标 schema 获得 `USAGE` 与 `CREATE`；不得连接业务库。将 `.env` 权限设为 `600`，不要提交或输出文件内容。
 
 ```sh
 # 不用 .env 做 Compose 变量插值；服务仍通过 env_file 按字面读取配置。
@@ -50,15 +50,15 @@ curl --fail http://127.0.0.1:8080/readyz
 
 如果迁移失败，查看 `docker compose --env-file /dev/null logs migration`，修正配置后重新 `up`。该门禁不会主动停止已经在运行的旧容器；不兼容升级需按下节先停旧后端并备份管理库。首次部署可通过 `docker compose --env-file /dev/null run --rm --no-deps migration python -m gateway.cli bootstrap-owner <LDAP用户名>` 初始化 Owner（将占位符换成实际用户名）。
 
-网关管理表所在的 schema 由 `GATEWAY_MANAGEMENT_DB_SCHEMA` 指定（未设置时为 `public`）。迁移、管理 CLI 和后端必须使用相同的值。**已有 `gateway` schema 的部署（含本地）升级前显式设为 `gateway`**；修改配置不会搬迁数据，迁移发现已有旧 `gateway` 迁移记录时会拒绝在另一个空 schema 中初始化。新部署使用 `public` 时，目标库的 `public` 应只允许可信迁移角色建对象，运行角色只需 schema `USAGE`、不得有 `CREATE`；迁移仅授权网关自身对象，不修改其他表、序列或 `public` schema 的 ACL。迁移仍需独立账号，不读取业务执行库。
+网关管理表所在的 schema 由 `GATEWAY_MANAGEMENT_DB_SCHEMA` 指定（未设置时为 `public`）。迁移、管理 CLI 和后端必须使用相同的值。**已有 `gateway` schema 的部署（含本地）升级前显式设为 `gateway`**；修改配置不会搬迁数据，迁移发现已有旧 `gateway` 迁移记录时会拒绝在另一个空 schema 中初始化。新部署使用 `public` 时，应只允许可信角色在管理库的 `public` 建对象。迁移不修改无关对象或 `public` schema 的 ACL，不连接业务执行库。
 
 `/readyz` 检查管理库连接和迁移表，不验证业务查询权限；上线前仍须按下节验证真实双库权限。不要把展开后的 Compose 配置、数据库密码或应用密钥输出到日志。
 
 ## 部门试点配置
 
-1. 建立**不同数据库、不同角色、不同连接池**。管理库需要迁移所有者及非所有者的应用账号；业务库需要只读执行账号。业务账号不授予 `TEMP`、写操作或管理库连接权限，仅授予测试对象所需的 `USAGE`/`SELECT`。同一实例也须显式撤销两库面向 `PUBLIC` 的连接权并分别授权。生产连接请配置 PostgreSQL TLS 证书校验。
+1. 建立**不同数据库、不同角色、不同连接池**。管理库账号是网关管理对象的所有者；业务库需要独立的只读执行账号。业务账号不授予 `TEMP`、写操作或管理库连接权限，仅授予测试对象所需的 `USAGE`/`SELECT`。同一实例也须显式撤销两库面向 `PUBLIC` 的连接权并分别授权。生产连接请配置 PostgreSQL TLS 证书校验。
 2. 由数据负责人核对候选对象和实际暴露数据。只登记明确批准的表/视图，不开放系统或外部表、未经复核的视图、需要但尚未实现行级隔离的对象。需要完整分区数据时登记经复核的业务视图；评估视图依赖、扩展和自定义类型或转换。执行库的对象定义及行为必须可信。对象定义变更前撤销相关授权并安排复核。SQL 语法检查**不能替代**业务库权限和这一步评审。
-3. 按 [.env.example](.env.example) 设置环境变量。`GATEWAY_FEISHU_TENANT_KEY` 必填，即使不启用 OA。升级前确认该值与管理库绑定、既有授权和令牌，以及可信 Agent 的预期租户一致。LDAP 需要只读查找账号，能查询登录属性和 `entryUUID`。默认只支持校验证书的 LDAPS 或强制 StartTLS；本机测试例外见下节。应用启动只注入运行凭证，迁移凭证只在受控初始化环境中使用。生产配置使用 HTTPS 管理后台源及 Secure Cookie。
+3. 按 [.env.example](.env.example) 设置环境变量。`GATEWAY_FEISHU_TENANT_KEY` 必填，即使不启用 OA。升级前确认该值与管理库绑定、既有授权和令牌，以及可信 Agent 的预期租户一致。LDAP 需要只读查找账号，能查询登录属性和 `entryUUID`。默认只支持校验证书的 LDAPS 或强制 StartTLS；本机测试例外见下节。管理账号权限仅适用于管理库；它可修改自身拥有的管理表（含审计表），因此管理审计不以数据库防篡改为保证。生产配置使用 HTTPS 管理后台源及 Secure Cookie。
 4. 在项目根目录加载配置后，显式执行管理库初始化（将示例用户名、对象替换成已审核测试值）：
 
    ```sh
@@ -70,10 +70,10 @@ curl --fail http://127.0.0.1:8080/readyz
    cd ..
    ```
 
-   不要将 `GATEWAY_MANAGEMENT_MIGRATION_DB_USER` 和 `GATEWAY_MANAGEMENT_MIGRATION_DB_PASSWORD` 注入常驻后端进程。可在受控部署时登记对象；所有者也可在飞书主体直接授权时确认已复核，将所选候选表或视图一并登记。后台不能登记任意表，也不会修改业务库。网关后端进程自身不会迁移任何数据库；Compose 通过独立的一次性服务执行管理库迁移。
+   升级时删除 `.env` 中已废弃的迁移专用用户名和密码。可在受控部署时登记对象；所有者也可在飞书主体直接授权时确认已复核，将所选候选表或视图一并登记。后台不能登记任意表，也不会修改业务库。网关后端进程自身不会迁移任何数据库；Compose 通过独立的一次性服务执行管理库迁移。
 
    **SQL 原文留存升级**：发布前配置必填的 `GATEWAY_SQL_ORIGINAL_KEY`，用上述命令应用管理库迁移 `014_sql_execution_records`，然后发布新版前后端。旧记录不回填。
-   **已有部署升级**：使用更新后的代码和管理库迁移账号重新执行 `uv run --locked python -m gateway.cli migrate`，即使没有新的建表迁移也要运行。该命令撤销管理运行账号对 `gateway.sql_requests` 的整表 `UPDATE`，只恢复结束状态所需的列级更新，并保留 `INSERT` 和查询权限。不要再通过 `PUBLIC` 或角色继承授予该账号整表更新权限。
+   **已有部署升级**：如果网关对象由旧迁移账号拥有，先停旧后端并备份管理库，由 DBA 仅转移所选 schema 中网关表、视图、序列和函数的所有权，并确认管理账号有该 schema 的 `USAGE`、`CREATE`；不要转移同库其他应用的对象。随后用新版执行迁移并验证 `/readyz`。本地已有分离角色数据库也需进行相同处理。
 
    **单租户迁移**：停掉旧版本的所有后端实例，备份管理库，确认 `GATEWAY_FEISHU_TENANT_KEY` 后运行 `migrate`，再启动新版本。迁移将管理库绑定到该租户，移除 `object_grants.tenant_key` 和 `execution_tokens.tenant_key`。同租户授权与令牌的 ID 和状态不变，现有令牌无需重新签发。任何其他租户的授权或令牌（包括已撤销或过期记录）都会使迁移整体回滚，不会自动删除或重新归属。迁移后不能只改环境变量就切换租户；不同租户必须使用独立管理库。
    **飞书主体迁移**：升级时先停止旧网关并备份管理库，运行管理库迁移，再一起发布新版前后端。旧 `/api/admin/groups` 被 `/api/admin/feishu-subjects` 替代，SQL 执行接口不变。迁移把原停用群或未登记群的旧授权标记为撤销并保留审计；如需恢复，重新授权。回退旧版必须配套恢复迁移前的管理库备份。
@@ -109,7 +109,7 @@ SQL、审计、权限变更和审批列表只返回摘要；点击后再通过�
 
 ### 对象目录定时同步
 
-现有部署升级时先用管理库迁移账号运行 `uv run --locked python -m gateway.cli migrate`，再启动新版本。后端启动时检查是否需要同步，其后默认每 900 秒扫描一次；通过 `GATEWAY_CATALOG_SYNC_INTERVAL_SECONDS`（1–86400 秒）配置，多实例应使用相同间隔。扫描复用业务库只读账号，但使用独立的短连接，只读取非系统 Schema 下的表、分区表、外部表、视图和物化视图的名称及类型，不读业务数据。管理库协调同一轮只由一个进程扫描。
+现有部署升级时先用管理库账号运行 `uv run --locked python -m gateway.cli migrate`，再启动新版本。后端启动时检查是否需要同步，其后默认每 900 秒扫描一次；通过 `GATEWAY_CATALOG_SYNC_INTERVAL_SECONDS`（1–86400 秒）配置，多实例应使用相同间隔。扫描复用业务库只读账号，但使用独立的短连接，只读取非系统 Schema 下的表、分区表、外部表、视图和物化视图的名称及类型，不读业务数据。管理库协调同一轮只由一个进程扫描。
 
 「对象目录」支持按完整 Schema 精确筛选和按关键词检索（可组合），在服务端先检索再分页。对象目录读取管理库快照，并显示最近一次成功同步时间。失败时保留上次成功结果；已登记对象若从快照中消失，会标记为未发现。自动发现不等于登记，逐对象审批表单仍只展示已登记的对象。同步本身不授权；只有下述所有者直接保存或获 OA 批准的正则规则才会在成功扫描后登记和授权匹配对象。外部表等不支持的对象不会通过规则开放。
 
