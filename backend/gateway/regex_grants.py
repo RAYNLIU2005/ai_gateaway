@@ -57,7 +57,7 @@ def accept_sources(
     missing = set(names).difference(present)
     if missing:
         registered = session.execute(
-            text("""SELECT name, gateway.register_catalog_object(:schema, name) AS kind
+            text("""SELECT name, register_catalog_object(:schema, name) AS kind
                     FROM unnest(CAST(:names AS text[])) AS name"""),
             {"schema": rule.schema, "names": sorted(missing)},
         )
@@ -73,10 +73,10 @@ def accept_sources(
                 )
         new = session.execute(
             text("""
-            INSERT INTO gateway.object_grants (id, subject_type, subject_id, app_id, schema, object_name, manual_source)
+            INSERT INTO object_grants (id, subject_type, subject_id, app_id, schema, object_name, manual_source)
             SELECT input.id, :subject_type, :subject_id, :app_id, a.schema, a.object_name, false
             FROM unnest(CAST(:names AS text[]), CAST(:ids AS text[])) AS input(name, id)
-            JOIN gateway.approved_objects a ON a.schema=:schema AND a.object_name=input.name
+            JOIN approved_objects a ON a.schema=:schema AND a.object_name=input.name
             ON CONFLICT (subject_type, app_id, subject_id, schema, object_name) WHERE revoked_at IS NULL
             DO NOTHING RETURNING object_name, id
             """),
@@ -181,7 +181,7 @@ def reconcile(session: Session, settings: Settings, scope: RuleScope | None = No
         text("""
           SELECT last_success_at,
                  last_success_at >= statement_timestamp() - make_interval(secs => :interval) AS fresh
-          FROM gateway.catalog_sync_state JOIN gateway.catalog_settings USING (id)
+          FROM catalog_sync_state JOIN catalog_settings USING (id)
           WHERE status='ok' AND last_success_at IS NOT NULL AND attempted_rules_revision=revision
         """),
         {"interval": settings.catalog_sync_interval_seconds},

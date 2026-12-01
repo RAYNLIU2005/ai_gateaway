@@ -12,6 +12,7 @@ from uuid import uuid4
 import psycopg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
+from psycopg import sql
 from psycopg_pool import PoolTimeout, TooManyRequests
 from sqlalchemy.exc import DBAPIError
 from starlette.concurrency import run_in_threadpool
@@ -213,7 +214,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         orm = management_engine(management)
         try:
             await run_in_threadpool(management.open, wait=True)
-            await run_in_threadpool(verify_management_tenant, management, config.feishu_tenant_key)
+            await run_in_threadpool(
+                verify_management_tenant,
+                management,
+                config.feishu_tenant_key,
+                config.management_schema,
+            )
             await business.open()
             app.state.services = Services(
                 config,
@@ -267,7 +273,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def ready(request: Request) -> dict[str, bool]:
         sv = cast(Services, request.app.state.services)
         with sv.management.connection() as conn:
-            conn.execute("SELECT version FROM gateway.schema_migrations LIMIT 1")
+            conn.execute(
+                sql.SQL("SELECT version FROM {}.schema_migrations LIMIT 1").format(
+                    sql.Identifier(sv.settings.management_schema)
+                )
+            )
         return {"ok": True}
 
     @app.exception_handler(ApiError)

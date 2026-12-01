@@ -14,7 +14,7 @@ log = logging.getLogger("gateway.sql_retention")
 
 def purge(management: ManagementPool) -> None:
     with management.connection() as conn:
-        conn.execute("SELECT gateway.purge_expired_sql_originals()")
+        conn.execute("SELECT purge_expired_sql_originals()")
 
 
 async def run(management: ManagementPool, stop: asyncio.Event) -> None:

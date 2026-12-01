@@ -107,7 +107,7 @@ def rule_rows(request: Request):
         RegexGrantRule.__table__,
         *latest.c,
         allowed.label("schema_allowed"),
-        literal_column("(SELECT status FROM gateway.catalog_sync_state WHERE id=1)").label(
+        literal_column("(SELECT status FROM catalog_sync_state WHERE id=1)").label(
             "catalog_status"
         ),
     ).outerjoin(latest, true())

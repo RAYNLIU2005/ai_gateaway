@@ -76,7 +76,7 @@ def get_sql_original(entry_id: ID, request: Request, admin: User) -> s.SqlOrigin
     with mutation(request, admin) as session:
         ciphertext = session.scalar(
             text(
-                "SELECT ciphertext FROM gateway.sql_request_originals "
+                "SELECT ciphertext FROM sql_request_originals "
                 "WHERE request_id=:rid AND expires_at > statement_timestamp()"
             ),
             {"rid": entry_id},

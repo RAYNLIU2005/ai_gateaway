@@ -46,6 +46,8 @@ docker compose --env-file /dev/null up --build -d --wait
 curl --fail http://127.0.0.1:8080/readyz
 ```
 
+网关管理表所在的 schema 由 `GATEWAY_MANAGEMENT_DB_SCHEMA` 指定（未设置时为 `public`，同时适用于 DSN 和拆分配置）。迁移、管理 CLI 和后端必须使用相同的值。**已有 `gateway` schema 的部署（含本地）升级前显式设为 `gateway`**；修改配置不会搬迁数据，迁移发现已有旧 `gateway` 迁移记录时会拒绝在另一个空 schema 中初始化。新部署使用 `public` 时，目标库的 `public` 应只允许可信迁移角色建对象，运行角色只需 schema `USAGE`、不得有 `CREATE`；迁移仅授权网关自身对象，不修改其他表、序列或 `public` schema 的 ACL。迁移仍需独立账号，不读取业务执行库。
+
 `/readyz` 检查管理库连接和迁移表，不验证业务查询权限；上线前仍须按下节验证真实双库权限。不要把展开后的 Compose 配置、数据库密码或应用密钥输出到日志。
 
 ## 部门试点配置

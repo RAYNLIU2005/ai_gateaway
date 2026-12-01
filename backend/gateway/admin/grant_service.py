@@ -195,7 +195,7 @@ def eligible_objects(session: Session, schema: str, pattern: str) -> list[tuple[
     matches = object_matcher(pattern)
     rows = session.execute(
         text("""
-          SELECT object_name, kind FROM gateway.direct_grant_catalog
+          SELECT object_name, kind FROM direct_grant_catalog
           WHERE schema=:schema AND discovered AND direct_grant_state <> 'unsupported'
           ORDER BY object_name
         """),

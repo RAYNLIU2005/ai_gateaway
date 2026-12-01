@@ -30,7 +30,7 @@ from psycopg.errors import (
     UniqueViolation,
 )
 from psycopg.types.json import Jsonb
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -80,6 +80,7 @@ def env() -> Environment:
         "GATEWAY_FEISHU_TENANT_KEY": "tenant_pilot",
         "GATEWAY_SQL_ORIGINAL_KEY": Fernet.generate_key().decode(),
         "GATEWAY_MANAGEMENT_MIGRATION_DSN": setting("MIGRATION_DSN"),
+        "GATEWAY_MANAGEMENT_DB_SCHEMA": "gateway",
         "GATEWAY_ADMIN_ORIGIN": ORIGIN,
         "GATEWAY_SECURE_COOKIE": "false",
         "GATEWAY_MAX_ROWS": "2",
@@ -148,6 +149,19 @@ def test_gateway_rejects_management_database_bound_to_another_tenant(env: Enviro
 
 
 @pytest.mark.integration
+def test_default_migration_refuses_to_initialize_over_legacy_schema(env: Environment) -> None:
+    with pytest.raises(ValueError, match="GATEWAY_MANAGEMENT_DB_SCHEMA=gateway"):
+        migrate(
+            env.migration_dsn,
+            expected_database="gw_management",
+            app_role="gw_management_app",
+            tenant_key=env.settings.feishu_tenant_key,
+        )
+    with psycopg.connect(env.migration_dsn) as owner:
+        assert owner.execute("SELECT to_regclass('public.schema_migrations')").fetchone() == (None,)
+
+
+@pytest.mark.integration
 def test_migration_cannot_rebind_management_database(env: Environment) -> None:
     with pytest.raises(ValueError, match="Management database tenant does not match"):
         migrate(
@@ -155,6 +169,7 @@ def test_migration_cannot_rebind_management_database(env: Environment) -> None:
             expected_database="gw_management",
             app_role="gw_management_app",
             tenant_key="different_tenant",
+            schema_name="gateway",
         )
     with psycopg.connect(env.settings.management_dsn) as app:
         assert app.execute("SELECT tenant_key FROM gateway.tenant_binding").fetchone() == (
@@ -3285,3 +3300,58 @@ def test_owner_regex_rule_does_not_require_oa(env: Environment) -> None:
         pilot.execute(context=context, token=token, expected=403)
         pilot.delete(f"{route}/{rule['id']}")
         pilot.execute(context=context, token=token, expected=403)
+
+
+@pytest.mark.integration
+def test_default_management_schema_preserves_unrelated_public_acl(env: Environment) -> None:
+    database = "gw_management_public"
+    role = "gw_management_app"
+    migrator = make_conninfo(env.migration_dsn, dbname=database)
+    application = make_conninfo(env.settings.management_dsn, dbname=database)
+    with psycopg.connect(migrator) as owner:
+        owner.execute("CREATE TABLE public.unrelated (id int)")
+        owner.execute("CREATE SEQUENCE public.unrelated_seq")
+        owner.execute("GRANT CREATE ON SCHEMA public TO gw_management_app")
+
+    def apply_migrations() -> None:
+        migrate(
+            migrator,
+            expected_database=database,
+            app_role=role,
+            tenant_key=env.settings.feishu_tenant_key,
+        )
+
+    with pytest.raises(ValueError, match="CREATE"):
+        apply_migrations()
+    with psycopg.connect(migrator) as owner:
+        assert owner.execute("SELECT to_regclass('public.schema_migrations')").fetchone() == (None,)
+        owner.execute("REVOKE CREATE ON SCHEMA public FROM gw_management_app")
+        owner.execute("CREATE TABLE public.schema_migrations (version text PRIMARY KEY)")
+    with pytest.raises(ValueError, match="schema_migrations"):
+        apply_migrations()
+    with psycopg.connect(migrator) as owner:
+        assert owner.execute("SELECT count(*) FROM public.schema_migrations").fetchone() == (0,)
+        owner.execute("DROP TABLE public.schema_migrations")
+    apply_migrations()
+    apply_migrations()
+    with psycopg.connect(application) as app:
+        assert app.execute("""SELECT has_table_privilege('public.unrelated', 'SELECT'),
+            has_sequence_privilege('public.unrelated_seq', 'USAGE'),
+            has_schema_privilege('public', 'USAGE'), has_schema_privilege('public', 'CREATE'),
+            to_regnamespace('gateway') IS NULL""").fetchone() == (False, False, True, False, True)
+        assert app.execute("SELECT tenant_key FROM public.tenant_binding").fetchone() == (
+            env.settings.feishu_tenant_key,
+        )
+        assert app.execute("SELECT public.purge_expired_sql_originals()").fetchone() == (None,)
+    settings = replace(env.settings, management_dsn=application, management_schema="public")
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/readyz").json() == {"ok": True}
+    pool = management_pool(settings)
+    pool.open(wait=True)
+    try:
+        with management_engine(pool).connect() as conn:
+            from gateway.admin.models import Administrator
+
+            assert conn.execute(select(Administrator.id)).all() == []
+    finally:
+        pool.close()

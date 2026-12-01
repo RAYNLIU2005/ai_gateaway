@@ -3,13 +3,12 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, FetchedValue, Identity, MetaData
+from sqlalchemy import BigInteger, DateTime, FetchedValue, Identity
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
-    metadata = MetaData(schema="gateway")
     type_annotation_map = {datetime: DateTime(timezone=True)}
 
 

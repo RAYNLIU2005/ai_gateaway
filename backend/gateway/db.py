@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +15,7 @@ from psycopg_pool import AsyncConnectionPool, ConnectionPool
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.pool import NullPool
 
-from .config import Settings
+from .config import Settings, validate_management_schema
 
 if TYPE_CHECKING:
     from .identity import Directory
@@ -61,7 +62,9 @@ class Services:
     management_engine: Engine
 
 
-MANAGEMENT_OPTIONS = "-c search_path=pg_catalog,gateway -c statement_timeout=4000"
+def management_options(settings: Settings) -> str:
+    # The schema name has already been validated by Settings. Place pg_temp last.
+    return f'-c search_path=pg_catalog,"{settings.management_schema}",pg_temp -c statement_timeout=4000'
 
 
 def management_engine(pool: ManagementPool) -> Engine:
@@ -80,7 +83,11 @@ def management_pool(settings: Settings) -> ManagementPool:
     return ConnectionPool(
         settings.management_dsn,
         connection_class=ManagementConnection,
-        kwargs={"row_factory": dict_row, "options": MANAGEMENT_OPTIONS, "connect_timeout": 3},
+        kwargs={
+            "row_factory": dict_row,
+            "options": management_options(settings),
+            "connect_timeout": 3,
+        },
         name="gateway-management",
         min_size=1,
         max_size=settings.management_pool_size,
@@ -112,46 +119,128 @@ def execution_pool(settings: Settings) -> ExecutionPool:
     return pool
 
 
-TENANT_BINDING_QUERY = "SELECT 1 FROM gateway.tenant_binding WHERE tenant_key = %s"
+TENANT_BINDING_QUERY = sql.SQL("SELECT 1 FROM {}.tenant_binding WHERE tenant_key = %s")
 TENANT_MISMATCH = "Management database tenant does not match GATEWAY_FEISHU_TENANT_KEY"
 
 
-def verify_management_tenant(pool: ManagementPool, tenant_key: str) -> None:
+def verify_management_tenant(pool: ManagementPool, tenant_key: str, schema_name: str) -> None:
     with pool.connection() as conn:
-        if conn.execute(TENANT_BINDING_QUERY, (tenant_key,)).fetchone() is None:
+        if (
+            conn.execute(
+                TENANT_BINDING_QUERY.format(sql.Identifier(schema_name)), (tenant_key,)
+            ).fetchone()
+            is None
+        ):
             raise RuntimeError(TENANT_MISMATCH)
 
 
-def migrate(dsn: str, *, expected_database: str, app_role: str, tenant_key: str) -> None:
+# Do not grant rights on unrelated objects even if the schema is shared.
+MANAGEMENT_RELATIONS = (
+    "schema_migrations",
+    "tenant_binding",
+    "administrators",
+    "admin_sessions",
+    "login_rate_limits",
+    "execution_tokens",
+    "feishu_subjects",
+    "approved_objects",
+    "approvals",
+    "object_grants",
+    "sql_requests",
+    "sql_request_originals",
+    "audit_events",
+    "catalog_objects",
+    "object_catalog",
+    "catalog_sync_state",
+    "catalog_settings",
+    "direct_grant_catalog",
+    "object_usage_counts",
+    "regex_grant_rules",
+    "regex_grant_sources",
+    "regex_grant_exclusions",
+    "regex_grant_requests",
+)
+# Historical migrations qualify objects (including inside stored function bodies).
+# The two-part GUC name is not an object name and must remain unchanged.
+MIGRATION_SCHEMA_PREFIX = re.compile(r"\bgateway\.(?!migration_tenant_key\b)")
+
+
+def migrate(
+    dsn: str, *, expected_database: str, app_role: str, tenant_key: str, schema_name: str = "public"
+) -> None:
     """Only called by the explicit migration command, using separate owner credentials."""
-    with psycopg.connect(dsn, connect_timeout=3) as conn:
+    validate_management_schema(schema_name)
+    schema = sql.Identifier(schema_name)
+    role = sql.Identifier(app_role)
+    with psycopg.connect(
+        dsn, connect_timeout=3, options="-c search_path=pg_catalog,pg_temp"
+    ) as conn:
         identity = conn.execute("SELECT current_database(), current_user").fetchone()
         if identity is None or identity[0] != expected_database or identity[1] == app_role:
             raise ValueError("Migration must use the configured management database and owner role")
         conn.execute("SELECT pg_advisory_xact_lock(740617091)")
-        conn.execute("CREATE SCHEMA IF NOT EXISTS gateway")
-        conn.execute("SET LOCAL search_path TO gateway, pg_catalog")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS gateway.schema_migrations (
+        exists, legacy_exists, has_history, has_binding = conn.execute(
+            "SELECT to_regnamespace(%s) IS NOT NULL, "
+            "to_regclass('gateway.schema_migrations') IS NOT NULL, "
+            "to_regclass(%s) IS NOT NULL, to_regclass(%s) IS NOT NULL",
+            (
+                schema.as_string(conn),
+                sql.Identifier(schema_name, "schema_migrations").as_string(conn),
+                sql.Identifier(schema_name, "tenant_binding").as_string(conn),
+            ),
+        ).fetchone() or (False, False, False, False)
+        if schema_name != "gateway" and legacy_exists and not has_history:
+            raise ValueError(
+                "Existing gateway management schema: set GATEWAY_MANAGEMENT_DB_SCHEMA=gateway"
+            )
+        if schema_name != "gateway" and has_history and not has_binding:
+            raise ValueError(
+                "Selected schema already contains an unrelated schema_migrations table"
+            )
+        if not exists:
+            conn.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+        if schema_name != "public":
+            conn.execute(sql.SQL("REVOKE ALL ON SCHEMA {} FROM PUBLIC").format(schema))
+            conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema, role))
+        usage, can_create = conn.execute(
+            "SELECT has_schema_privilege(%s, %s, 'USAGE'), has_schema_privilege(%s, %s, 'CREATE')",
+            (app_role, schema_name, app_role, schema_name),
+        ).fetchone() or (False, True)
+        if not usage or can_create:
+            raise ValueError(
+                "Management runtime role requires schema USAGE but must not have CREATE"
+            )
+        # Historical unqualified DDL must create objects in the selected schema.
+        conn.execute(sql.SQL("SET LOCAL search_path TO {}, pg_catalog, pg_temp").format(schema))
+        conn.execute(
+            sql.SQL("""
+            CREATE TABLE IF NOT EXISTS {}.schema_migrations (
               version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now()
             )
-        """)
+        """).format(schema)
+        )
         conn.execute("SELECT set_config('gateway.migration_tenant_key', %s, true)", (tenant_key,))
         directory = Path(__file__).resolve().parents[1] / "migrations"
+        schema_prefix = schema.as_string(conn) + "."
         for path in sorted(directory.glob("[0-9]*.sql")):
             already = conn.execute(
                 "SELECT 1 FROM schema_migrations WHERE version = %s", (path.stem,)
             ).fetchone()
             if not already:
-                conn.execute(path.read_text(encoding="utf-8"))
+                body = MIGRATION_SCHEMA_PREFIX.sub(
+                    lambda _: schema_prefix, path.read_text(encoding="utf-8")
+                )
+                conn.execute(body)
                 conn.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (path.stem,))
-        if conn.execute(TENANT_BINDING_QUERY, (tenant_key,)).fetchone() is None:
+        if conn.execute(TENANT_BINDING_QUERY.format(schema), (tenant_key,)).fetchone() is None:
             raise ValueError(TENANT_MISMATCH)
-        role = sql.Identifier(app_role)
-        conn.execute(sql.SQL("REVOKE ALL ON SCHEMA gateway FROM PUBLIC"))
-        conn.execute(sql.SQL("GRANT USAGE ON SCHEMA gateway TO {}").format(role))
-        conn.execute(sql.SQL("REVOKE ALL ON gateway.tenant_binding FROM PUBLIC, {}").format(role))
-        conn.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA gateway TO {}").format(role))
+        conn.execute(
+            sql.SQL("REVOKE ALL ON {}.tenant_binding FROM PUBLIC, {}").format(schema, role)
+        )
+        relations = sql.SQL(", ").join(
+            sql.Identifier(schema_name, name) for name in MANAGEMENT_RELATIONS
+        )
+        conn.execute(sql.SQL("GRANT SELECT ON {} TO {}").format(relations, role))
         conn.execute(
             sql.SQL("""
                 GRANT INSERT, UPDATE ON administrators, execution_tokens, feishu_subjects,
@@ -168,13 +257,13 @@ def migrate(dsn: str, *, expected_database: str, app_role: str, tenant_key: str)
         )
         conn.execute(sql.SQL("GRANT INSERT, DELETE ON regex_grant_exclusions TO {}").format(role))
         # Reconcile the ACL even when all schema migrations were already applied.
-        conn.execute(sql.SQL("REVOKE UPDATE ON TABLE gateway.sql_requests FROM {}").format(role))
+        conn.execute(sql.SQL("REVOKE UPDATE ON TABLE {}.sql_requests FROM {}").format(schema, role))
         conn.execute(
             sql.SQL("""
                 GRANT INSERT, UPDATE (status, error_code, row_count, column_count, truncated,
                                       elapsed_ms, finished_at)
-                ON TABLE gateway.sql_requests TO {}
-            """).format(role)
+                ON TABLE {}.sql_requests TO {}
+            """).format(schema, role)
         )
         conn.execute(
             sql.SQL(
@@ -184,8 +273,8 @@ def migrate(dsn: str, *, expected_database: str, app_role: str, tenant_key: str)
         conn.execute(sql.SQL("GRANT INSERT, DELETE ON catalog_objects TO {}").format(role))
         conn.execute(
             sql.SQL(
-                "GRANT EXECUTE ON FUNCTION gateway.register_catalog_object(text, text) TO {}"
-            ).format(role)
+                "GRANT EXECUTE ON FUNCTION {}.register_catalog_object(text, text) TO {}"
+            ).format(schema, role)
         )
         conn.execute(
             sql.SQL(
@@ -205,11 +294,13 @@ def migrate(dsn: str, *, expected_database: str, app_role: str, tenant_key: str)
             )
         )
         conn.execute(
-            sql.SQL("GRANT EXECUTE ON FUNCTION gateway.purge_expired_sql_originals() TO {}").format(
-                role
+            sql.SQL("GRANT EXECUTE ON FUNCTION {}.purge_expired_sql_originals() TO {}").format(
+                schema, role
             )
         )
         conn.execute(sql.SQL("GRANT INSERT ON audit_events TO {}").format(role))
         conn.execute(
-            sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA gateway TO {}").format(role)
+            sql.SQL("GRANT USAGE, SELECT ON SEQUENCE {}.audit_events_id_seq TO {}").format(
+                schema, role
+            )
         )

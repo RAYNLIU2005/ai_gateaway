@@ -85,7 +85,13 @@ def test_sql_request_acl_is_restricted_for_new_and_upgraded_databases() -> None:
                         (request_id,),
                     )
 
-    migrate(migration_dsn, expected_database=dbname, app_role=role, tenant_key="tenant_pilot")
+    migrate(
+        migration_dsn,
+        expected_database=dbname,
+        app_role=role,
+        tenant_key="tenant_pilot",
+        schema_name="gateway",
+    )
     check_permissions()
 
     with psycopg.connect(migration_dsn) as owner:
@@ -95,5 +101,11 @@ def test_sql_request_acl_is_restricted_for_new_and_upgraded_databases() -> None:
             "SELECT has_table_privilege('gateway.sql_requests', 'UPDATE')"
         ).fetchone() == (True,)
 
-    migrate(migration_dsn, expected_database=dbname, app_role=role, tenant_key="tenant_pilot")
+    migrate(
+        migration_dsn,
+        expected_database=dbname,
+        app_role=role,
+        tenant_key="tenant_pilot",
+        schema_name="gateway",
+    )
     check_permissions()

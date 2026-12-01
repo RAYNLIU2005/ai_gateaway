@@ -169,7 +169,7 @@ def register_reviewed_objects(
         raise ApiError(422, "catalog_review_required", "Confirm review of the unregistered objects")
     for row in pending:
         schema, object_name = row["schema"], row["object_name"]
-        kind = session.scalar(select(func.gateway.register_catalog_object(schema, object_name)))
+        kind = session.scalar(select(func.register_catalog_object(schema, object_name)))
         if kind is not None:
             event(
                 session, request, admin, "object.registered", f"{schema}.{object_name}", kind=kind

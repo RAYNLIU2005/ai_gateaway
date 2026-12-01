@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 
 from .audit import record
 from .config import Settings
-from .db import migrate
+from .db import management_options, migrate
 from .errors import ApiError
 from .identity import Directory
 from .schemas import ObjectRef
@@ -38,9 +38,11 @@ def main() -> None:
         app_dsn = conninfo_to_dict(settings.management_dsn)
         app_database, app_role = str(app_dsn["dbname"]), str(app_dsn["user"])
         if args.command == "cleanup-sessions":
-            with psycopg.connect(settings.management_dsn, connect_timeout=3) as conn:
-                conn.execute("DELETE FROM gateway.admin_sessions WHERE expires_at <= now()")
-                conn.execute("DELETE FROM gateway.login_rate_limits WHERE expires_at <= now()")
+            with psycopg.connect(
+                settings.management_dsn, connect_timeout=3, options=management_options(settings)
+            ) as conn:
+                conn.execute("DELETE FROM admin_sessions WHERE expires_at <= now()")
+                conn.execute("DELETE FROM login_rate_limits WHERE expires_at <= now()")
             print("Expired administrator sessions and login windows cleaned")
             return
         privileged_dsn = os.environ.get("GATEWAY_MANAGEMENT_MIGRATION_DSN")
@@ -52,16 +54,21 @@ def main() -> None:
                 expected_database=app_database,
                 app_role=app_role,
                 tenant_key=settings.feishu_tenant_key,
+                schema_name=settings.management_schema,
             )
             print("Management schema is up to date")
             return
-        with psycopg.connect(privileged_dsn, row_factory=dict_row, connect_timeout=3) as conn:
+        with psycopg.connect(
+            privileged_dsn,
+            row_factory=dict_row,
+            connect_timeout=3,
+            options=management_options(settings),
+        ) as conn:
             who = conn.execute("SELECT current_database() AS db, current_user AS role").fetchone()
             if not who or who["db"] != app_database or who["role"] == app_role:
                 raise ValueError(
                     "Setup requires the management owner role on the management database"
                 )
-            conn.execute("SET LOCAL search_path TO pg_catalog,gateway")
             conn.execute("SELECT pg_advisory_xact_lock(740617092)")
             if args.command == "bootstrap-owner":
                 if conn.execute("SELECT 1 FROM administrators LIMIT 1").fetchone():

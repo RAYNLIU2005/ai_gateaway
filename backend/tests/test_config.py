@@ -113,3 +113,22 @@ def test_regex_oa_reuses_existing_definition_without_a_configured_applicant(
     settings = Settings.from_env()
     assert settings.regex_grant_oa_enabled
     assert settings.feishu_oa is not None
+
+
+def test_management_schema_defaults_to_public_and_accepts_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Settings.from_env().management_schema == "public"
+    monkeypatch.setenv("GATEWAY_MANAGEMENT_DB_SCHEMA", "gateway")
+    assert Settings.from_env().management_schema == "gateway"
+
+
+@pytest.mark.parametrize(
+    "schema", ["", "pg_catalog", "pg_temp", "information_schema", "public,gateway", "x" * 64]
+)
+def test_invalid_management_schema_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, schema: str
+) -> None:
+    monkeypatch.setenv("GATEWAY_MANAGEMENT_DB_SCHEMA", schema)
+    with pytest.raises(ValueError, match="GATEWAY_MANAGEMENT_DB_SCHEMA"):
+        Settings.from_env()

@@ -35,6 +35,15 @@ class FeishuOASettings:
             raise ValueError("Invalid Feishu OA configuration")
 
 
+def validate_management_schema(schema: str) -> None:
+    if (
+        not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema)
+        or schema.startswith("pg_")
+        or schema == "information_schema"
+    ):
+        raise ValueError("Invalid GATEWAY_MANAGEMENT_DB_SCHEMA")
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     management_dsn: str = field(repr=False)
@@ -47,6 +56,7 @@ class Settings:
     sql_original_key: str = field(repr=False)
     feishu_tenant_key: str
     sql_original_cipher: Fernet = field(init=False, repr=False, compare=False)
+    management_schema: str = "public"
     ldap_ca_file: str | None = None
     ldap_allow_plaintext: bool = False
     ldap_login_attribute: str = "uid"
@@ -69,6 +79,7 @@ class Settings:
     regex_grant_oa_enabled: bool = False
 
     def __post_init__(self) -> None:
+        validate_management_schema(self.management_schema)
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", self.feishu_tenant_key):
             raise ValueError("Invalid GATEWAY_FEISHU_TENANT_KEY")
         if self.regex_grant_oa_enabled and self.feishu_oa is None:
@@ -215,6 +226,7 @@ class Settings:
             ),
             feishu_tenant_key=require("GATEWAY_FEISHU_TENANT_KEY"),
             management_dsn=database_dsn("MANAGEMENT"),
+            management_schema=os.getenv("GATEWAY_MANAGEMENT_DB_SCHEMA", "public"),
             execution_dsn=database_dsn("EXECUTION"),
             admin_origin=require("GATEWAY_ADMIN_ORIGIN"),
             ldap_uri=require("GATEWAY_LDAP_URI"),
