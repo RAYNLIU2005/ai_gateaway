@@ -53,7 +53,7 @@ class Directory:
             secure = uri.scheme == "ldaps"
             tls = (
                 None
-                if settings.ldap_allow_plaintext
+                if settings.ldap_plaintext_enabled
                 else Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=settings.ldap_ca_file, sni=host)
             )
             server = Server(

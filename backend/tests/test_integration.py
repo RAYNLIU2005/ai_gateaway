@@ -1839,6 +1839,41 @@ def test_plaintext_ldap_login_without_certificate(env: Environment) -> None:
         assert "admin_session" in response.cookies
 
 
+@pytest.mark.integration
+def test_production_plaintext_ldap_keeps_https_login_controls(
+    env: Environment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin = "https://admin.example.invalid"
+    plaintext_uri = os.environ["GATEWAY_TEST_LDAP_PLAINTEXT_URI"]
+    for key in tuple(os.environ):
+        if key.startswith("GATEWAY_"):
+            monkeypatch.delenv(key)
+    for key, value in env.setup_env.items():
+        monkeypatch.setenv(key, value)
+    for key, value in {
+        "LDAP_URI": plaintext_uri,
+        "LDAP_CA_FILE": "",
+        "LDAP_ALLOW_PLAINTEXT": "false",
+        "LDAP_ALLOW_PLAINTEXT_PRODUCTION": "true",
+        "ADMIN_ORIGIN": origin,
+        "SECURE_COOKIE": "true",
+    }.items():
+        monkeypatch.setenv(f"GATEWAY_{key}", value)
+    payload = {"username": env.owner_username, "password": env.owner_password}
+    settings = Settings.from_env()
+    with TestClient(
+        create_app(settings), base_url=origin, client=("production-ldap-test", 50000)
+    ) as client:
+        rejected = client.post("/api/admin/auth/login", headers={"Origin": ORIGIN}, json=payload)
+        assert rejected.status_code == 403
+        assert rejected.json()["error"]["code"] == "invalid_origin"
+        assert not rejected.cookies
+        response = client.post("/api/admin/auth/login", headers={"Origin": origin}, json=payload)
+        assert response.status_code == 200
+        assert "__Host-admin_session" in response.cookies
+        assert "; secure" in response.headers["set-cookie"].lower()
+
+
 def wait_for_catalog(client: TestClient, condition: Callable[[dict[str, Any]], bool]):
     deadline = time.monotonic() + 8
     while True:

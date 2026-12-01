@@ -22,7 +22,7 @@ def settings() -> Settings:
         SimpleNamespace(
             ldap_uri="ldap://ldap.example.invalid:1389",
             ldap_ca_file=None,
-            ldap_allow_plaintext=False,
+            ldap_plaintext_enabled=False,
             ldap_base_dn="ou=people,dc=example,dc=invalid",
             ldap_bind_dn="cn=lookup,dc=example,dc=invalid",
             ldap_bind_password=secrets.token_urlsafe(16),
@@ -139,10 +139,11 @@ def plaintext_env(monkeypatch: pytest.MonkeyPatch) -> None:
     }.items():
         monkeypatch.setenv(f"GATEWAY_{key}", value)
     monkeypatch.delenv("GATEWAY_LDAP_ALLOW_PLAINTEXT", raising=False)
+    monkeypatch.delenv("GATEWAY_LDAP_ALLOW_PLAINTEXT_PRODUCTION", raising=False)
 
 
 def test_plaintext_requires_explicit_opt_in(plaintext_env: None) -> None:
-    assert Settings.from_env().ldap_allow_plaintext is False
+    assert Settings.from_env().ldap_plaintext_enabled is False
 
 
 def test_plaintext_skips_tls_for_both_binds(plaintext_env: None, monkeypatch, ldap):
@@ -188,6 +189,22 @@ def test_plaintext_rejects_non_loopback_admin_origin(plaintext_env: None, monkey
 def test_plaintext_rejects_invalid_flag(plaintext_env: None, monkeypatch):
     monkeypatch.setenv("GATEWAY_LDAP_ALLOW_PLAINTEXT", "yes")
     with pytest.raises(ValueError, match="GATEWAY_LDAP_ALLOW_PLAINTEXT"):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize(
+    ("uri", "secure_cookie"),
+    [("ldaps://ldap.example.invalid:636", True), ("ldap://ldap.example.invalid:389", False)],
+)
+def test_production_plaintext_rejects_incompatible_configuration(
+    plaintext_env: None, monkeypatch: pytest.MonkeyPatch, uri: str, secure_cookie: bool
+) -> None:
+    monkeypatch.setenv("GATEWAY_LDAP_ALLOW_PLAINTEXT_PRODUCTION", "true")
+    monkeypatch.setenv("GATEWAY_LDAP_URI", uri)
+    if secure_cookie:
+        monkeypatch.setenv("GATEWAY_SECURE_COOKIE", "true")
+        monkeypatch.setenv("GATEWAY_ADMIN_ORIGIN", "https://admin.example.invalid")
+    with pytest.raises(ValueError, match="GATEWAY_LDAP_ALLOW_PLAINTEXT_PRODUCTION"):
         Settings.from_env()
 
 

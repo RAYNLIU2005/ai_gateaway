@@ -58,7 +58,7 @@ curl --fail http://127.0.0.1:8080/readyz
 
 1. 建立**不同数据库、不同角色、不同连接池**。管理库账号是网关管理对象的所有者；业务库需要独立的只读执行账号。业务账号不授予 `TEMP`、写操作或管理库连接权限，仅授予测试对象所需的 `USAGE`/`SELECT`。同一实例也须显式撤销两库面向 `PUBLIC` 的连接权并分别授权。生产连接请配置 PostgreSQL TLS 证书校验。
 2. 由数据负责人核对候选对象和实际暴露数据。只登记明确批准的表/视图，不开放系统或外部表、未经复核的视图、需要但尚未实现行级隔离的对象。需要完整分区数据时登记经复核的业务视图；评估视图依赖、扩展和自定义类型或转换。执行库的对象定义及行为必须可信。对象定义变更前撤销相关授权并安排复核。SQL 语法检查**不能替代**业务库权限和这一步评审。
-3. 按 [.env.example](.env.example) 设置环境变量。`GATEWAY_FEISHU_TENANT_KEY` 必填，即使不启用 OA。升级前确认该值与管理库绑定、既有授权和令牌，以及可信 Agent 的预期租户一致。LDAP 需要只读查找账号，能查询登录属性和 `entryUUID`。默认只支持校验证书的 LDAPS 或强制 StartTLS；本机测试例外见下节。管理账号权限仅适用于管理库；它可修改自身拥有的管理表（含审计表），因此管理审计不以数据库防篡改为保证。生产配置使用 HTTPS 管理后台源及 Secure Cookie。
+3. 按 [.env.example](.env.example) 设置环境变量。`GATEWAY_FEISHU_TENANT_KEY` 必填，即使不启用 OA。升级前确认该值与管理库绑定、既有授权和令牌，以及可信 Agent 的预期租户一致。LDAP 需要只读查找账号，能查询登录属性和 `entryUUID`。默认使用校验证书的 LDAPS 或强制 StartTLS；明文例外见下节。管理账号权限仅适用于管理库；它可修改自身拥有的管理表（含审计表），因此管理审计不以数据库防篡改为保证。生产配置使用 HTTPS 管理后台源及 Secure Cookie。
 4. 在项目根目录加载配置后，显式执行管理库初始化（将示例用户名、对象替换成已审核测试值）：
 
    ```sh
@@ -137,7 +137,11 @@ GATEWAY_LDAP_URI=ldap://ldap.example.invalid:389
 GATEWAY_LDAP_ALLOW_PLAINTEXT=true
 ```
 
-保持前后端只监听回环地址，不对外代理。将目录地址、Base DN 和只读查询账号配置写入本机未跟踪的 `.env`，无需填写 `GATEWAY_LDAP_CA_FILE`。此模式不使用 LDAPS 或 StartTLS，查询账号和登录用户的 Bind 密码均不加密；来源 IP 白名单不能替代链路加密。关闭该开关或不设置它时，`ldap://` 仍强制 StartTLS，且失败不会降级。生产保留证书校验，不得启用此例外。
+保持前后端只监听回环地址，不对外代理。将目录地址、Base DN 和只读查询账号配置写入本机未跟踪的 `.env`，无需填写 `GATEWAY_LDAP_CA_FILE`。此模式不使用 LDAPS 或 StartTLS，查询账号和登录用户的 Bind 密码均不加密；来源 IP 白名单不能替代链路加密。关闭该开关或不设置它时，`ldap://` 仍强制 StartTLS，且失败不会降级。生产不得启用这个开发开关。
+
+### 正式环境 LDAP 明文例外
+
+仅在明确接受风险且网关与目录之间是受控网络时，将 `GATEWAY_LDAP_URI` 配为 `ldap://`，并显式设置 `GATEWAY_LDAP_ALLOW_PLAINTEXT_PRODUCTION=true`。开发开关保持关闭；后台管理源仍必须使用 HTTPS，`GATEWAY_SECURE_COOKIE=true`。该例外默认关闭，不使用证书或 StartTLS，服务账号和登录用户的凭证均以明文传输；服务启动日志会告警。恢复 TLS 后应关闭该开关。
 
 ## API 文档
 

@@ -59,6 +59,7 @@ class Settings:
     management_schema: str = "public"
     ldap_ca_file: str | None = None
     ldap_allow_plaintext: bool = False
+    ldap_allow_plaintext_production: bool = False
     ldap_login_attribute: str = "uid"
     ldap_directory_id: str = "department"
     source_id: str = "department"
@@ -141,6 +142,12 @@ class Settings:
                 "GATEWAY_LDAP_ALLOW_PLAINTEXT requires ldap:// and loopback-only development "
                 "(GATEWAY_SECURE_COOKIE=false)"
             )
+        if self.ldap_allow_plaintext_production and (
+            ldap.scheme != "ldap" or not self.secure_cookie
+        ):
+            raise ValueError(
+                "GATEWAY_LDAP_ALLOW_PLAINTEXT_PRODUCTION requires ldap:// and Secure Cookies"
+            )
         if not (
             1 <= self.ldap_timeout_seconds <= 10
             and 60 <= self.session_ttl_seconds <= 86400
@@ -154,6 +161,10 @@ class Settings:
             and 1 <= self.catalog_sync_interval_seconds <= 86400
         ):
             raise ValueError("One or more gateway limits are out of range")
+
+    @property
+    def ldap_plaintext_enabled(self) -> bool:
+        return self.ldap_allow_plaintext or self.ldap_allow_plaintext_production
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -234,6 +245,9 @@ class Settings:
             secure_cookie=boolean("GATEWAY_SECURE_COOKIE", "true"),
             swagger_ui_enabled=boolean("GATEWAY_SWAGGER_UI_ENABLED", "false"),
             ldap_allow_plaintext=boolean("GATEWAY_LDAP_ALLOW_PLAINTEXT", "false"),
+            ldap_allow_plaintext_production=boolean(
+                "GATEWAY_LDAP_ALLOW_PLAINTEXT_PRODUCTION", "false"
+            ),
             ldap_timeout_seconds=number("GATEWAY_LDAP_TIMEOUT_SECONDS", 3),
             session_ttl_seconds=number("GATEWAY_SESSION_TTL_SECONDS", 3600),
             login_attempts_per_minute=number("GATEWAY_LOGIN_ATTEMPTS_PER_MINUTE", 12),
