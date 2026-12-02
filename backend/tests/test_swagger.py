@@ -3,7 +3,9 @@ from types import SimpleNamespace
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, ValidationError
 
+from gateway import schemas as s
 from gateway.config import Settings
 from gateway.main import create_app
 
@@ -134,3 +136,44 @@ def test_openapi_does_not_offer_tenant_as_an_input(gateway_env: None) -> None:
         "get"
     ]["parameters"]
     assert "tenant_key" not in {param["name"] for param in params}
+
+
+@pytest.mark.parametrize(
+    ("model", "payload"),
+    [
+        (s.TokenCreate, {"name": "Agent", "app_id": "cli_fixture", "expires_in_days": 1}),
+        (
+            s.DirectGrantCreate,
+            {"app_id": "cli_fixture", "objects": [{"schema": "pilot", "object_name": "orders"}]},
+        ),
+        (
+            s.ApprovalCreate,
+            {
+                "subject_type": "person",
+                "subject_id": "ou_fixture",
+                "app_id": "cli_fixture",
+                "objects": [{"schema": "pilot", "object_name": "orders"}],
+                "reason": "Fixture",
+            },
+        ),
+        (
+            s.FeishuContext,
+            {
+                "chat_type": "p2p",
+                "chat_id": "oc_fixture",
+                "sender_open_id": "ou_fixture",
+                "app_id": "cli_fixture",
+                "message_id": "om_fixture",
+            },
+        ),
+    ],
+)
+def test_request_models_reject_tenant_key(
+    model: type[BaseModel], payload: dict[str, object]
+) -> None:
+    model.model_validate(payload)
+    with pytest.raises(ValidationError) as error:
+        model.model_validate({**payload, "tenant_key": "tenant_pilot"})
+    assert [(item["loc"], item["type"]) for item in error.value.errors()] == [
+        (("tenant_key",), "extra_forbidden")
+    ]

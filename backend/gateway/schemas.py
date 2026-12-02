@@ -41,16 +41,6 @@ class Input(BaseModel):
     )
 
 
-class LegacyTenantInput(Input):
-    # Older clients can still send the key, but it never enters the validated model.
-    @model_validator(mode="before")
-    @classmethod
-    def discard_legacy_tenant(cls, value: Any) -> Any:
-        if isinstance(value, dict) and "tenant_key" in value:
-            return {key: item for key, item in value.items() if key != "tenant_key"}
-        return value
-
-
 class Output(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -88,7 +78,7 @@ class Administrator(UpdatedRecord):
     last_login_at: datetime | None
 
 
-class TokenCreate(LegacyTenantInput):
+class TokenCreate(Input):
     name: Name
     app_id: Identifier
     expires_in_days: Annotated[int, Field(ge=1, le=90)]
@@ -193,7 +183,7 @@ class GrantScope(Input):
     tenant_key: Identifier
 
 
-class DirectGrantCreate(LegacyTenantInput):
+class DirectGrantCreate(Input):
     app_id: Identifier
     objects: Annotated[list[ObjectRef], Field(min_length=1, max_length=50)]
     confirm_catalog_review: Annotated[bool, Field(strict=True)] = False
@@ -208,7 +198,7 @@ class BatchGrantRevoke(Input):
     grant_ids: Annotated[list[RecordId], Field(min_length=1, max_length=50)]
 
 
-class ApprovalCreate(LegacyTenantInput):
+class ApprovalCreate(Input):
     subject_type: SubjectType
     app_id: Identifier
     subject_id: Identifier
@@ -315,7 +305,7 @@ class AuditEvent(AuditSummary):
     details: dict[str, Any]
 
 
-class FeishuContext(LegacyTenantInput):
+class FeishuContext(Input):
     chat_type: ChatType
     chat_id: Identifier
     sender_open_id: Identifier

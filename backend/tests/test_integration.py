@@ -715,7 +715,6 @@ def test_department_pilot(env: Environment) -> None:
             {
                 "name": "wrong-field",
                 "app_id": "cli_pilot",
-                "tenant_key": "tenant_pilot",
                 "expires_in_days": "1",
             },
             status=422,
@@ -726,7 +725,6 @@ def test_department_pilot(env: Environment) -> None:
             json={
                 "name": "agent",
                 "app_id": "cli_pilot",
-                "tenant_key": "tenant_pilot",
                 "expires_in_days": 1,
             },
         )
@@ -753,7 +751,6 @@ def test_department_pilot(env: Environment) -> None:
             {
                 "name": "department-agent",
                 "app_id": "cli_pilot",
-                "tenant_key": "tenant_pilot",
                 "expires_in_days": 1,
             },
         ).json()
@@ -1060,7 +1057,6 @@ def test_department_pilot(env: Environment) -> None:
                 "subject_type": "person",
                 "subject_id": "ou_direct",
                 "app_id": "cli_pilot",
-                "tenant_key": "tenant_pilot",
                 "reason": "OA disabled",
                 "objects": [{"schema": "pilot", "object_name": "orders"}],
             },
@@ -1266,7 +1262,8 @@ def test_direct_object_grants(env: Environment) -> None:
         pilot.approver_csrf = approver["csrf_token"]
         approvals = pilot.get("approvals")["total"]
         subject = "fixture_direct_grant"
-        scope = {"app_id": "direct_fixture", "tenant_key": env.settings.feishu_tenant_key}
+        scope = {"app_id": "direct_fixture"}
+        scope_response = {**scope, "tenant_key": env.settings.feishu_tenant_key}
         route = f"feishu-subjects/person/{subject}/object-grants"
         scopes = "object-grants/scopes"
         token_body = {"name": "direct fixture", "expires_in_days": 1, **scope}
@@ -1276,16 +1273,15 @@ def test_direct_object_grants(env: Environment) -> None:
             "feishu-subjects",
             {"subject_type": "person", "subject_id": subject, "name": "Direct fixture"},
         )
-        assert scope not in pilot.get(scopes)
-        pilot.post(route, {**payload, "tenant_key": "another_direct_tenant"}, status=409)
-        token = pilot.post(
-            "execution-tokens", {**token_body, "tenant_key": {"ignored": True}}
-        ).json()
+        assert scope_response not in pilot.get(scopes)
+        pilot.post(route, payload, status=409)
+        pilot.post(
+            "execution-tokens", {**token_body, "tenant_key": "another_direct_tenant"}, status=422
+        )
+        token = pilot.post("execution-tokens", token_body).json()
         assert "tenant_key" not in token
-        second = pilot.post(
-            "execution-tokens", {k: v for k, v in token_body.items() if k != "tenant_key"}
-        ).json()
-        assert pilot.get(scopes).count(scope) == 1
+        second = pilot.post("execution-tokens", token_body).json()
+        assert pilot.get(scopes).count(scope_response) == 1
         with pilot.as_role("approver") as headers:
             assert client.get(f"/api/admin/{scopes}", headers=headers).status_code == 403
         pilot.post(route, payload, who="approver", status=403)
@@ -1319,7 +1315,9 @@ def test_direct_object_grants(env: Environment) -> None:
                 conn.execute(
                     "ALTER TABLE gateway.audit_events DROP CONSTRAINT direct_test_audit_block"
                 )
-        assert pilot.post(route, {**payload, "tenant_key": "another_direct_tenant"}).json() == {
+        pilot.post(route, {**payload, "tenant_key": "another_direct_tenant"}, status=422)
+        assert grants() == []
+        assert pilot.post(route, payload).json() == {
             "created": 2,
             "existing": 0,
         }
@@ -1330,12 +1328,6 @@ def test_direct_object_grants(env: Environment) -> None:
         assert all(
             row["tenant_key"] == env.settings.feishu_tenant_key for row in pilot.get(route)["items"]
         )
-        assert (
-            pilot.get(f"{picker}?{filters}&tenant_key=ignored%20tenant&grant_status=granted")[
-                "total"
-            ]
-            == 2
-        )
         assert pilot.get(f"{picker}?{filters}&grant_status=granted&limit=1")["total"] == 2
         assert pilot.get(f"{picker}?{filters}&search=order_summary")["items"][0]["granted"] is True
         assert (
@@ -1343,10 +1335,7 @@ def test_direct_object_grants(env: Environment) -> None:
             == 0
         )
         assert (
-            pilot.get(f"{picker}?app_id=other&tenant_key=direct_tenant&search=order_summary")[
-                "items"
-            ][0]["granted"]
-            is False
+            pilot.get(f"{picker}?app_id=other&search=order_summary")["items"][0]["granted"] is False
         )
         pilot.post(
             f"{route}/revoke",
@@ -1379,7 +1368,13 @@ def test_direct_object_grants(env: Environment) -> None:
             expected=403,
             code="object_not_granted",
         )
-        pilot.execute(context={**context, "tenant_key": {"ignored": True}}, token=token["token"])
+        pilot.execute(
+            context={**context, "tenant_key": "another_direct_tenant"},
+            token=token["token"],
+            expected=422,
+            code="invalid_request",
+        )
+        pilot.execute(context=context, token=token["token"])
         other_scope = {"app_id": "another_direct_app"}
         other_token = pilot.post("execution-tokens", {**token_body, **other_scope}).json()
         pilot.execute(
@@ -1568,7 +1563,6 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
         scope = {"app_id": "discovery_fixture"}
         token_body = {"name": "Discovery fixture", "expires_in_days": 1, **scope}
         token = pilot.post("execution-tokens", token_body).json()
-        other_scope = {"tenant_key": "discovery_other_tenant"}
         other_token = pilot.post(
             "execution-tokens", {**token_body, "app_id": "discovery_other_app"}
         ).json()
@@ -1598,7 +1592,7 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
         assert pending["status"] == "pending"
         pilot.execute(
             "SELECT 1 FROM pilot.order_summary",
-            context={**ctx, **other_scope},
+            context=ctx,
             token=token["token"],
             expected=403,
             code="object_not_granted",
@@ -1626,15 +1620,11 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
         ]
         ungranted = client.post(
             path,
-            json={**body, "feishu_context": {**ctx, **other_scope}},
+            json=body,
             headers={"Authorization": f"Bearer {other_token['token']}"},
         )
         assert ungranted.status_code == 403
         assert ungranted.json()["error"]["code"] == "source_scope_mismatch"
-        ignored = client.post(
-            path, json={**body, "feishu_context": {**ctx, **other_scope}}, headers=headers
-        )
-        assert ignored.status_code == 200 and ignored.json()["items"] == group.json()["items"]
 
         for payload, auth, status, code in (
             (body, {}, 401, "invalid_execution_token"),
@@ -1646,6 +1636,12 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
                 "source_scope_mismatch",
             ),
             ({**body, "subject_id": "override"}, headers, 422, "invalid_request"),
+            (
+                {**body, "feishu_context": {**ctx, "tenant_key": "discovery_other_tenant"}},
+                headers,
+                422,
+                "invalid_request",
+            ),
         ):
             denied = client.post(path, json=payload, headers=auth)
             assert denied.status_code == status, denied.text
@@ -1659,7 +1655,7 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
         pilot.delete(f"execution-tokens/{other_token['id']}")
         revoked = client.post(
             path,
-            json={**body, "feishu_context": {**ctx, **other_scope}},
+            json=body,
             headers={"Authorization": f"Bearer {other_token['token']}"},
         )
         assert revoked.status_code == 401
@@ -1717,7 +1713,7 @@ def test_direct_grant_reviewed_catalog_objects(env: Environment) -> None:
         owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
         pilot.owner_csrf = owner["csrf_token"]
         subject = "catalog_review_fixture"
-        scope = {"app_id": "catalog_fixture", "tenant_key": "review_fixture"}
+        scope = {"app_id": "catalog_fixture"}
         route = f"feishu-subjects/person/{subject}/object-grants"
         pilot.post(
             "feishu-subjects", {"subject_type": "person", "subject_id": subject, "name": subject}
@@ -2183,7 +2179,6 @@ def test_oa_route_requires_agent_authentication(env: Environment) -> None:
             "data_source_id": "department",
             "feishu_context": {
                 "app_id": "cli_oa_fixture",
-                "tenant_key": "tenant_oa_fixture",
                 "chat_type": "group",
                 "chat_id": "oc_oa_fixture",
                 "sender_open_id": "ou_00000000000000000000000000000001",
@@ -2255,7 +2250,8 @@ def test_admin_approval_uses_registered_person_for_oa(
             "objects": [{"schema": "pilot", "object_name": "orders"}],
             "reason": "OA admin fixture",
         }
-        created = pilot.post("approvals", {**payload, "tenant_key": {"ignored": True}})
+        pilot.post("approvals", {**payload, "tenant_key": "other_tenant"}, status=422)
+        created = pilot.post("approvals", payload)
         row = created.json()
         entry_id = row["id"]
         queued_at = row["updated_at"]
@@ -2462,7 +2458,8 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
         entry_id = initial["id"]
         assert initial["oa_status"] == "queued" and initial["status"] == "pending"
         legacy = {**body, "feishu_context": {**context, "tenant_key": "other_tenant"}}
-        assert client.post(path, json=legacy, headers=headers).json() == initial
+        denied = client.post(path, json=legacy, headers=headers)
+        assert denied.status_code == 422 and denied.json()["error"]["code"] == "invalid_request"
         assert (
             client.post(path, json={**body, "reason": "Different"}, headers=headers).status_code
             == 409
@@ -2796,7 +2793,6 @@ def test_record_updates_use_database_timestamps_without_relaxing_acl(env: Enviro
             {
                 "name": "Timestamps",
                 "app_id": "cli_pilot",
-                "tenant_key": "tenant_pilot",
                 "expires_in_days": 1,
             },
         ).json()

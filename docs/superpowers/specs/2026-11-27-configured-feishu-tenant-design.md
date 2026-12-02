@@ -1,6 +1,6 @@
 # 飞书租户统一由网关配置决定
 
-> 本文记录请求字段变更时的设计。后续单租户授权迁移移除了 `object_grants.tenant_key`，现行存储和验收规则以 [网关设计](../../gateway-design.md) 为准。
+> 本文记录请求字段变更时的设计。后续单租户授权迁移移除了 `object_grants.tenant_key`，现行接口已停止兼容旧 JSON 字段，接口、存储和验收规则以 [网关设计](../../gateway-design.md) 为准。
 
 ## 目标
 
