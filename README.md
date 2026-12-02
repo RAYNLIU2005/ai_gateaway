@@ -21,6 +21,16 @@ make check
 
 `make check` 运行前后端格式、静态分析、类型检查、单元测试和前端生产构建。`make hooks` 给当前仓库安装提交检查；提交信息使用 `type(scope): subject`。每个独立模块检查通过后即可本地提交，无需等待整体完成；不自动推送。
 
+### GitLab CI/CD
+
+MR 和分支流水线在 `gl.mom` Runner 上检查提交格式、运行 `make install` 与 `make check`，并分别用 PostgreSQL 16、17 和临时 OpenLDAP 运行集成验收。已有 MR 的分支推送不重复创建流水线。
+
+验证通过后，可在受保护的默认分支流水线中手动运行 `deploy-gateway-production`。部署检查正式机工作树干净、待发布提交仍是默认分支最新版本后，快进更新 `/opt/docker-compose/ai-chat-gateway`。Compose 共用服务器上的 `.env`，先迁移再启动后端，最后检查正式 HTTPS `/readyz`；CI 本身不持有生产数据库或 LDAP 凭证。生产任务串行执行。
+
+启用部署前，在 GitLab 配置受保护的 `SSH_PRIVATE_KEY`（文本变量）、`SSH_KNOWN_HOSTS`（文件变量，使用经可信渠道核对的正式 SSH 主机公钥），并为正式机仓库配置只读拉取权限。有不兼容迁移时，先按下文停旧后端并备份后再手动部署。GitLab 项目应启用流水线通过后方可合并，并限制谁可部署 `production`。
+
+### 真实测试服务
+
 使用真实测试服务验收（不会访问现有数据库或企业 LDAP）：
 
 ```sh

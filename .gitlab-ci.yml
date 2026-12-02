@@ -1,0 +1,134 @@
+include:
+  - project: "gl.devops/cicd-template"
+    ref: 7747022dd7b3b93af04765ae1ac184c96ac3976b
+    file: "/common/deploy-to-ssh/.gitlab-ci.yml"
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+
+stages:
+  - check
+  - deploy
+
+default:
+  tags:
+    - gl.mom
+
+variables:
+  UV_VERSION: "0.9.8"
+  UV_PYTHON: "3.12"
+  UV_NO_PROGRESS: "1"
+
+check-gateway:
+  stage: check
+  image: node:22-bookworm
+  variables:
+    GIT_DEPTH: "0"
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends python3 python3-venv make
+    - python3 -m venv /opt/ci-uv
+    - /opt/ci-uv/bin/pip install --disable-pip-version-check "uv==$UV_VERSION"
+    - export PATH="/opt/ci-uv/bin:$PATH"
+  script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = merge_request_event ]; then
+        base="${CI_MERGE_REQUEST_DIFF_BASE_SHA:?Missing merge request diff base}"
+        head="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+        range="$base..$head"
+      elif [ -n "${CI_COMMIT_BEFORE_SHA:-}" ] && [ "$CI_COMMIT_BEFORE_SHA" != 0000000000000000000000000000000000000000 ]; then
+        range="$CI_COMMIT_BEFORE_SHA..$CI_COMMIT_SHA"
+      elif [ "$CI_COMMIT_BRANCH" != "$CI_DEFAULT_BRANCH" ]; then
+        git fetch origin "refs/heads/$CI_DEFAULT_BRANCH"
+        range="$(git merge-base FETCH_HEAD "$CI_COMMIT_SHA")..$CI_COMMIT_SHA"
+      else
+        range="$CI_COMMIT_SHA^!"
+      fi
+      python3 scripts/check-commit.py --range "$range"
+    - make install
+    - make check
+
+integration-gateway:
+  stage: check
+  image: "postgres:${PG_MAJOR}-bookworm"
+  parallel:
+    matrix:
+      - PG_MAJOR: ["16", "17"]
+  variables:
+    DEBIAN_FRONTEND: noninteractive
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends git make openssl python3 python3-venv slapd
+    - python3 -m venv /opt/ci-uv
+    - /opt/ci-uv/bin/pip install --disable-pip-version-check "uv==$UV_VERSION"
+  script:
+    - |
+      # initdb refuses root; copy only tracked files into a disposable non-root workspace.
+      workspace="$(mktemp -d)"
+      git archive --format=tar -o "$workspace/source.tar" HEAD
+      tar -xf "$workspace/source.tar" -C "$workspace"
+      unlink "$workspace/source.tar"
+      chown -R postgres:postgres "$workspace"
+      cd "$workspace"
+      runuser -u postgres -- env -i HOME=/var/lib/postgresql \
+        PATH="/opt/ci-uv/bin:/usr/bin:/bin" UV_PYTHON="$UV_PYTHON" UV_NO_PROGRESS="$UV_NO_PROGRESS" \
+        PG_BIN="/usr/lib/postgresql/$PG_MAJOR/bin" SLAPD=/usr/sbin/slapd LDAP_SCHEMA_DIR=/etc/ldap/schema \
+        make integration
+
+deploy-gateway-production:
+  extends: .deploy-to-ssh
+  stage: deploy
+  variables:
+    GIT_STRATEGY: none
+    APP_DEPLOY_HOST: "10.100.23.137"
+    APP_DEPLOY_USER: "root"
+  # Keep the shared deploy image, but do not inherit its disabled host-key verification.
+  before_script:
+    - ': "${SSH_PRIVATE_KEY:?Configure the protected SSH_PRIVATE_KEY variable}"'
+    - 'test -s "${SSH_KNOWN_HOSTS:?Configure SSH_KNOWN_HOSTS as a protected file variable}"'
+    - eval "$(ssh-agent -s)"
+    - printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+  script:
+    - |
+      case "$CI_COMMIT_SHA" in ''|*[!0-9a-f]*) exit 2 ;; esac
+      test "${#CI_COMMIT_SHA}" -eq 40
+      git_branch="$CI_DEFAULT_BRANCH"
+      case "$git_branch" in ''|*[!a-zA-Z0-9._/-]*) exit 2 ;; esac
+      ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+        -o "UserKnownHostsFile=$SSH_KNOWN_HOSTS" "${APP_DEPLOY_USER}@${APP_DEPLOY_HOST}" \
+        "sh -s -- '$git_branch' '$CI_COMMIT_SHA'" <<'REMOTE'
+      set -eu
+      branch="$1"
+      revision="$2"
+      cd /opt/docker-compose/ai-chat-gateway
+      test "$(git branch --show-current)" = "$branch"
+      test -z "$(git status --porcelain)"
+      git fetch origin "refs/heads/$branch"
+      if [ "$(git rev-parse FETCH_HEAD)" != "$revision" ]; then
+        echo 'Refusing to deploy: the pipeline revision is no longer the tip of the default branch.' >&2
+        exit 1
+      fi
+      git merge --ff-only "$revision"
+      test "$(git rev-parse HEAD)" = "$revision"
+      export GATEWAY_HTTP_PORT=8010
+      docker compose --env-file /dev/null config --quiet
+      docker compose --env-file /dev/null up --build -d --wait --wait-timeout 150
+      docker compose --env-file /dev/null ps -a
+      status=$(curl --fail --silent --show-error --max-time 15 -o /dev/null \
+        --write-out "%{http_code}" https://ai-chat-gateway.gl-inet.net/readyz)
+      test "$status" = 200
+      REMOTE
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: manual
+      allow_failure: true
+  resource_group: ai-chat-gateway-production
+  interruptible: false
+  environment:
+    name: production
+    url: https://ai-chat-gateway.gl-inet.net
+    deployment_tier: production
