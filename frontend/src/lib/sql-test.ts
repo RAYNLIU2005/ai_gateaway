@@ -83,7 +83,7 @@ export function validateSqlExecutionDraft(
 
 type AuditedSqlContext = Pick<
   SqlRequest,
-  'source_id' | 'chat_type' | 'chat_id' | 'sender_open_id' | 'app_id' | 'tenant_key' | 'message_id'
+  'source_id' | 'chat_type' | 'chat_id' | 'sender_open_id' | 'app_id' | 'message_id'
 >
 
 export function readSqlExecutionContext(record: AuditedSqlContext) {
@@ -94,7 +94,6 @@ export function readSqlExecutionContext(record: AuditedSqlContext) {
       chat_id: record.chat_id,
       sender_open_id: record.sender_open_id,
       app_id: record.app_id,
-      tenant_key: record.tenant_key,
       message_id: record.message_id,
     },
   }

@@ -9,7 +9,7 @@ import {
   updateGrantPageSelection,
 } from '@/lib/direct-object-grants'
 
-const scope = { app_id: 'fixture:app', tenant_key: 'fixture-tenant' }
+const scope = { app_id: 'fixture:app' }
 const other = { app_id: 'other:app' }
 
 const item = (

@@ -23,7 +23,7 @@ const statusLabels: Record<CatalogGrant['status'], string> = {
 }
 const columns: Column<CatalogGrant>[] = [
   { key: 'subject', title: '授权主体' },
-  { key: 'scope', title: '应用 / 租户' },
+  { key: 'app_id', title: '应用', mono: true, value: (row) => row.app_id },
   { key: 'source', title: '来源', value: grantSourceLabel },
   { key: 'status', title: '状态', value: (row) => statusLabels[row.status] },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
@@ -58,12 +58,6 @@ const columns: Column<CatalogGrant>[] = [
         </div>
         <div class="font-mono text-xs break-all whitespace-normal text-muted-foreground">
           {{ item.subject_id }}
-        </div>
-      </template>
-      <template v-else-if="column.key === 'scope'">
-        <div class="font-mono text-xs break-all whitespace-normal">{{ item.app_id }}</div>
-        <div class="font-mono text-xs break-all whitespace-normal text-muted-foreground">
-          {{ item.tenant_key }}
         </div>
       </template>
       <template v-else>{{ column.value?.(item) }}</template>

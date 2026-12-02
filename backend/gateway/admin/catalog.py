@@ -24,7 +24,7 @@ router = APIRouter(prefix="/object-catalog")
 
 GRANTS_QUERY = sql.SQL("""
 WITH grants AS (
-    SELECT g.id, g.subject_type, g.subject_id, g.app_id, %s::text AS tenant_key, g.schema, g.object_name,
+    SELECT g.id, g.subject_type, g.subject_id, g.app_id, g.schema, g.object_name,
            g.approval_id, g.manual_source,
            ARRAY(SELECT r.rule_id FROM regex_grant_sources r WHERE r.grant_id=g.id ORDER BY r.rule_id) AS regex_rule_ids,
            EXISTS (SELECT 1 FROM regex_grant_exclusions e
@@ -144,7 +144,6 @@ def object_grants(
             ).fetchone()
         )
         params = (
-            services(request).settings.feishu_tenant_key,
             obj["registered"],
             schema_name,
             object_name,

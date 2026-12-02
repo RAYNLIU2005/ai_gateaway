@@ -268,7 +268,6 @@ def approval_rows():
         RegexGrantRequest.object_name,
         RegexGrantRequest.status,
         RegexGrantRequest.app_id,
-        RegexGrantRequest.tenant_key,
         RegexGrantRequest.requested_by,
         RegexGrantRequest.oa_applicant_open_id,
         RegexGrantRequest.reason,

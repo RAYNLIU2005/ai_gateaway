@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import column, func, literal, select, table, text, tuple_, update
+from sqlalchemy import column, func, select, table, text, tuple_, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
@@ -60,10 +60,9 @@ def objects(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 
     return list_page(request, query, limit, offset)
 
 
-def grant_rows(request: Request):
+def grant_rows():
     return select(
         ObjectGrant.__table__,
-        literal(services(request).settings.feishu_tenant_key).label("tenant_key"),
         func.coalesce(
             select(func.jsonb_agg(RegexGrantSource.rule_id))
             .where(RegexGrantSource.grant_id == ObjectGrant.id)
@@ -86,7 +85,7 @@ def grant_rows(request: Request):
 @router.get("/permissions", response_model=s.Page[s.Grant])
 def grants(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
     require(admin, *RECORD_READ_ROLES)
-    query = grant_rows(request).order_by(ObjectGrant.created_at.desc(), ObjectGrant.id.desc())
+    query = grant_rows().order_by(ObjectGrant.created_at.desc(), ObjectGrant.id.desc())
     return list_page(request, query, limit, offset)
 
 
@@ -123,14 +122,7 @@ def grant_scopes(request: Request, admin: User):
     require(admin, "owner")
     with management_session(request) as session:
         return (
-            session.execute(
-                active_apps()
-                .add_columns(
-                    literal(services(request).settings.feishu_tenant_key).label("tenant_key")
-                )
-                .distinct()
-                .order_by(ExecutionToken.app_id)
-            )
+            session.execute(active_apps().distinct().order_by(ExecutionToken.app_id))
             .mappings()
             .all()
         )
@@ -192,7 +184,7 @@ def subject_granted_objects(
     with management_session(request) as session:
         found(session.get(FeishuSubject, (subject_type, subject_id)))
     query = (
-        grant_rows(request)
+        grant_rows()
         .add_columns(ApprovedObject.kind)
         .join(
             ApprovedObject,

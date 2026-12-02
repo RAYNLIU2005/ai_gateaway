@@ -8,6 +8,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -178,9 +179,8 @@ class ScopedCatalogPage(Page[ScopedCatalogObject]):
     sync: CatalogSync
 
 
-class GrantScope(Input):
+class GrantScope(Output):
     app_id: Identifier
-    tenant_key: Identifier
 
 
 class DirectGrantCreate(Input):
@@ -218,7 +218,6 @@ class ApprovalSummary(UpdatedRecord):
     id: str
     subject_type: SubjectType
     app_id: str
-    tenant_key: str
     subject_id: str
     status: Literal["pending", "approved", "rejected"]
     requested_by: str | None
@@ -241,7 +240,6 @@ class Grant(UpdatedRecord):
     id: str
     subject_type: SubjectType
     app_id: str
-    tenant_key: str
     subject_id: str
     schema_name: str = Field(alias="schema")
     object_name: str
@@ -277,7 +275,6 @@ class SqlRecord(SqlSummary):
     column_count: int | None
     truncated: bool | None
     app_id: str | None
-    tenant_key: str | None
     chat_id: str | None
     sender_open_id: str | None
     message_id: str | None
@@ -303,6 +300,10 @@ class AuditSummary(Output):
 
 class AuditEvent(AuditSummary):
     details: dict[str, Any]
+
+    @field_serializer("details")
+    def serialize_details(self, details: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in details.items() if key != "tenant_key"}
 
 
 class FeishuContext(Input):
@@ -494,7 +495,6 @@ class RegexApprovalSummary(RegexGrantRequest):
     subject_id: str
     schema_name: str = Field(alias="schema")
     app_id: str
-    tenant_key: str
     requested_by: str | None
 
 

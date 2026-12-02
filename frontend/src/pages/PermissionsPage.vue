@@ -44,7 +44,6 @@ const fields = computed(() => {
         { label: '授权 ID', value: row.id },
         { label: '主体类型', value: subjectLabels[row.subject_type] },
         { label: '应用 ID', value: row.app_id },
-        { label: '租户标识', value: row.tenant_key },
         { label: '主体 ID', value: row.subject_id },
         { label: 'Schema', value: row.schema },
         { label: '对象名', value: row.object_name },

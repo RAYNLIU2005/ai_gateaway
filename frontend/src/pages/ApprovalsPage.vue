@@ -61,7 +61,6 @@ const regexFields = computed(() => {
         { label: '飞书状态', value: regexOAStatus(row) },
         { label: '主体', value: `${subjectLabels[row.subject_type]} · ${row.subject_id}` },
         { label: '应用 ID', value: row.app_id },
-        { label: '租户标识', value: row.tenant_key },
         { label: 'Schema', value: row.schema },
         { label: '对象名正则', value: row.pattern },
         {
@@ -131,7 +130,6 @@ const fields = computed(() => {
           : []),
         { label: '主体类型', value: subjectLabels[row.subject_type] },
         { label: '应用 ID', value: row.app_id },
-        { label: '租户标识', value: row.tenant_key },
         { label: '主体 ID', value: row.subject_id },
         { label: '拟授予对象', value: row.objects.map(objectLabel).join('\n') },
         { label: '申请理由', value: row.reason },

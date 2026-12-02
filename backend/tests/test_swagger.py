@@ -177,3 +177,30 @@ def test_request_models_reject_tenant_key(
     assert [(item["loc"], item["type"]) for item in error.value.errors()] == [
         (("tenant_key",), "extra_forbidden")
     ]
+
+
+def test_openapi_has_no_tenant_key_properties(gateway_env: None) -> None:
+    schemas = make_client().get("/openapi.json").json()["components"]["schemas"]
+    assert [
+        name for name, schema in schemas.items() if "tenant_key" in schema.get("properties", {})
+    ] == []
+
+
+def test_audit_response_hides_tenant_without_changing_stored_details() -> None:
+    details = {"tenant_key": "tenant_fixture", "app_id": "cli_fixture", "grant_ids": ["grant"]}
+    audit = s.AuditEvent.model_validate(
+        {
+            "id": 1,
+            "request_id": None,
+            "actor": "admin",
+            "action": "grant.direct_created",
+            "resource": "object",
+            "created_at": "2026-12-01T00:00:00Z",
+            "details": details,
+        }
+    )
+    assert audit.model_dump(mode="json")["details"] == {
+        "app_id": "cli_fixture",
+        "grant_ids": ["grant"],
+    }
+    assert details["tenant_key"] == "tenant_fixture"

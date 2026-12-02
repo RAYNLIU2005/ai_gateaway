@@ -98,7 +98,6 @@ export interface ObjectGrantFilter extends ObjectRef {
 export interface Subject {
   subject_type: SubjectType
   app_id: string
-  tenant_key: string
   subject_id: string
 }
 export interface Permission extends Subject, ObjectRef, UpdatedRecord {
@@ -174,7 +173,6 @@ export interface SqlRequest extends SqlRequestSummary {
   chat_id: string | null
   sender_open_id: string | null
   app_id: string | null
-  tenant_key: string | null
   message_id: string | null
   source_id: string | null
   sql_fingerprint: string | null
@@ -292,7 +290,6 @@ export interface RegexApprovalInput extends GrantSubject, RegexGrantDraft {
 
 export interface RegexApprovalSummary extends RegexGrantRequest, GrantSubject, RegexGrantDraft {
   rule_id: string
-  tenant_key: string
   requested_by: Identifier | null
 }
 

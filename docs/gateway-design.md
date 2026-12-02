@@ -115,10 +115,10 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `GET /api/admin/audit-events` · `GET /api/admin/audit-events/{id}` | 分页查询审计摘要（支持按请求 ID 过滤）与事件详情。管理后台列表传 `exclude_sql_execution=true`，在统计总数和分页前排除 `sql.*` 执行事件，但保留 `sql.original_read`；不传时仍返回全部事件。 |
 | `GET /api/admin/object-catalog` · `GET /api/admin/objects` | 前者根据目录排除规则分页返回发现与登记对象的并集、同步状态及每项 `direct_grant_state`（`registered`、`review_required`、`unsupported`）；`schema` 为区分大小写的精确名称筛选，可与 `search` 组合；`search` 为最多 127 字符的 `schema.对象名` 不区分大小写字面子串搜索。后者仍只返回登记对象，供审批申请选择。四个后台角色均可读取。 |
 | `GET /api/admin/object-catalog/settings` · `PATCH /api/admin/object-catalog/settings` | 仅 `owner` 可读取或整体保存 `excluded_schemas`、`excluded_prefixes` 两组规则。PATCH 沿用管理端 CSRF 校验，发生变更时记录 `catalog.settings_updated`。 |
-| `GET /api/admin/object-catalog/grants` | 四个后台角色均可通过 `schema` + `object_name` 分页查询对象授权；可按 `subject_type` 筛选，默认只返回有效网关授权，`include_inactive=true` 同时返回未生效和撤销记录。返回 `subject_name`，群和个人名称来自同一主体目录；授权按应用和主体隔离；响应的 `tenant_key` 来自配置，不从授权行读取。对象不存在于目录时返回 404。 |
+| `GET /api/admin/object-catalog/grants` | 四个后台角色均可通过 `schema` + `object_name` 分页查询对象授权；可按 `subject_type` 筛选，默认只返回有效网关授权，`include_inactive=true` 同时返回未生效和撤销记录。返回 `subject_name`，群和个人名称来自同一主体目录；授权按应用和主体隔离。对象不存在于目录时返回 404。 |
 | `GET /api/admin/permissions` · `GET /api/admin/permission-changes` · `GET /api/admin/permission-changes/{id}` | 查看对象授权、变更历史摘要及变更详情。 |
 | `GET /api/admin/feishu-subjects` · `POST /api/admin/feishu-subjects` · `PATCH /api/admin/feishu-subjects/{subject_type}/{subject_id}` | 替代原群管理接口。四个管理角色可查询，`subject_type` 可与 `search` 组合：关键词去除首尾空白后对名称或 ID 做大小写不敏感的字面子串匹配，先筛选再计数和分页；空关键词不筛选，超过 128 字符或含 NUL 返回 422。仅所有者和操作员可登记或改名；登记包含类型、飞书主体 ID、名称，更新只接受 `name`。重复登记返回 409。响应的 `created_at` 为只读网关登记时间，可为 `null`。 |
-| `GET /api/admin/object-grants/scopes` | 仅所有者可读取当前配置租户中未撤销且未过期的执行令牌所对应的应用。去重后仅返回 `app_id` 和 `tenant_key`，不返回令牌信息。 |
+| `GET /api/admin/object-grants/scopes` | 仅所有者可读取当前配置租户中未撤销且未过期的执行令牌所对应的应用。去重后仅返回 `app_id`，不返回令牌信息。 |
 | `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 四个后台角色可分页查看该主体在当前租户各应用范围内未撤销、对象仍已登记的授权，含审批与直接授权；不受发现目录排除规则影响。 |
 | `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-catalog` | 仅所有者可按指定 `app_id` 与网关配置租户查看目录；每项 `granted` 标记同一主体和范围的有效授权。支持 `schema`、`search` 和 `grant_status=all/granted/ungranted` 组合筛选。 |
 | `POST /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 仅所有者可为已登记主体直接授予 1–50 个不同的目录对象；要求 CSRF。请求包含 `app_id`、`objects`；租户取自网关配置，未登记候选还须传布尔 `confirm_catalog_review: true`（默认 `false`），否则返回 422；排除、缺失或不支持的对象同样拒绝整批，范围失效返回 409。返回 `created` / `existing` 数量，不创建审批记录。 |
@@ -156,9 +156,9 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 - **权限未生效**：不存在有效的对象授权（含尚在审批、已拒绝或已撤销）时返回 `403`，不访问业务库。重复查询不新建审批，也不消费先前的审批。
 - **失败**：`401` 未认证、`403` 策略拒绝、`422` 请求或 SQL 不符合契约、`429` 超限、`503` 关键依赖不可用、`504` 执行超时。通过网关校验但被业务库拒绝的 SQL 使用现有的脱敏查询失败路径，不会因服务端主版本返回专用拒绝码。返回稳定错误码和 `request_id`；不回传原始驱动异常、凭证或非授权对象详情。
 - **执行令牌沿用单租户绑定**：令牌表不再保存租户。迁移先核对所有令牌的旧租户值与管理库绑定，异租户记录（包括撤销或过期）会使迁移回滚，不能通过迁移重新归属；同租户记录保留 ID、哈希、应用、到期和撤销状态。Agent 对飞书事件的租户校验保持不变。
-- **对象授权采用单租户管理库**：迁移时将 `GATEWAY_FEISHU_TENANT_KEY` 写入管理库的单行绑定表；运行账号只读该绑定，后端在启动业务连接池前检查配置是否一致。只有所有历史授权都属于绑定租户才可删除 `object_grants.tenant_key`；发现不同租户的记录时回滚整个迁移。有效授权唯一键为主体类型、应用、主体 ID、Schema 和对象名。授权列表响应保留配置派生的 `tenant_key`；审批和执行记录继续保留各自的租户字段。
+- **对象授权采用单租户管理库**：迁移时将 `GATEWAY_FEISHU_TENANT_KEY` 写入管理库的单行绑定表；运行账号只读该绑定，后端在启动业务连接池前检查配置是否一致。只有所有历史授权都属于绑定租户才可删除 `object_grants.tenant_key`；发现不同租户的记录时回滚整个迁移。有效授权唯一键为主体类型、应用、主体 ID、Schema 和对象名。管理接口和后台不暴露 `tenant_key`（包括审计和权限变更详情）；审批、执行及审计原始记录继续保留租户归属。
 - **首页统计**：部门试点 `owner`、`operator`、`approver`、`auditor` 可通过管理会话读取，响应不缓存。整个统计使用只读管理库快照，不查询业务库、不返回请求明细、身份信息、SQL 原文或结果。按香港自然日和请求创建时间归入范围，最近 7/30 天含今天；当天统计截止请求时刻，坐标仍展示完整自然日。成功率分母为总数减去执行中；当前配置租户的待批数量不受时间窗影响。对象排行复用执行记录中的授权 ID（含后来被撤销的授权），排除拒绝和没有可归属授权的请求，按对象键去重并取前 10，数量相同按 schema 及对象名升序。
-- **记录查询**：统一分页契约，SQL、审计、权限变更和审批列表只返回摘要；完整飞书上下文、审计内容及申请理由通过独立详情接口获取。部门试点四个后台角色均可读取普通详情，SQL 成功详情新增 `column_count` 和 `truncated`，失败或旧记录中两字段为 `null`。普通列表、详情与审计事件不返回 SQL 原文；不保存绑定参数、结果行或完整请求体。
+- **记录查询**：统一分页契约，SQL、审计、权限变更和审批列表只返回摘要；可公开的飞书上下文、审计内容及申请理由通过独立详情接口获取。部门试点四个后台角色均可读取普通详情，SQL 成功详情新增 `column_count` 和 `truncated`，失败或旧记录中两字段为 `null`。普通列表、详情与审计事件不返回 SQL 原文；不保存绑定参数、结果行或完整请求体。
 
 ### 管理后台与 Agent 发起的飞书 OA 审批
 
@@ -329,7 +329,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 
 Compose 部署验收：一次性迁移服务成功退出后才启动后端，迁移失败阻止后端启动，后端就绪后才启动前端。迁移服务和后端共用管理库配置，无独立迁移凭证；后端无宿主机端口，同源入口能提供页面和 API；使用临时外部双库验证 `/readyz` 和业务库使用独立只读账号。
 
-配置租户验收：未启用 OA 时仍须配置租户；真实双库中验证令牌签发、直接授权、后台和 Agent OA 申请、SQL 执行以及授权对象发现的 JSON 请求多传 `tenant_key` 时返回 `422 invalid_request`，不带该字段的请求继续使用配置租户，异租户历史审批不可用；验证管理库单租户绑定不可由运行账号修改、配置不符不能启动、旧库含异租户授权或令牌（包括已撤销或过期记录）时迁移回滚、同租户迁移保留授权、令牌和撤销历史，以及群／个人和应用隔离不变。
+配置租户验收：未启用 OA 时仍须配置租户；真实双库中验证令牌签发、直接授权、后台和 Agent OA 申请、SQL 执行以及授权对象发现的 JSON 请求多传 `tenant_key` 时返回 `422 invalid_request`，不带该字段的请求继续使用配置租户，异租户历史审批不可用；验证响应模型、SQL 和审计详情不暴露租户标识，而数据库记录仍保留归属；验证管理库单租户绑定不可由运行账号修改、配置不符不能启动、旧库含异租户授权或令牌（包括已撤销或过期记录）时迁移回滚、同租户迁移保留授权、令牌和撤销历史，以及群／个人和应用隔离不变。
 
 审批验收：群和个人都须登记，申请和授权均关联主体表；迁移不会启用旧停用群或无登记群的授权；待审批或拒绝不产生授权；审批通过只为指定群或个人开通指定对象，不扩大到其他主体；同一申请并发作出决定至多成功一次，重复审批同一对象不创建第二条有效授权；审批审计写入失败时决定和新增授权都回滚；后续查询不需要提交审批 ID。
 

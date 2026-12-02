@@ -1130,7 +1130,7 @@ def test_department_pilot(env: Environment) -> None:
             code="object_not_granted",
         )
         subject_grants = pilot.get("feishu-subjects/group/oc_pilot_group/object-grants")["items"]
-        assert {row["tenant_key"] for row in subject_grants} == {"tenant_pilot"}
+        assert subject_grants and all("tenant_key" not in row for row in subject_grants)
         assert all(row["approval_id"] is not None for row in subject_grants)
         assert pilot.get("feishu-subjects/person/ou_declined/object-grants")["total"] == 0
         current = pilot.get(grant_route)
@@ -1144,9 +1144,10 @@ def test_department_pilot(env: Environment) -> None:
         assert pilot.get(f"{grant_route}&limit=1")["total"] == 2
         assert pilot.get(f"{grant_route}&subject_type=person")["total"] == 1
         groups = pilot.get(f"{grant_route}&subject_type=group&include_inactive=true")["items"]
-        assert {(g["tenant_key"], g["subject_name"], g["status"]) for g in groups} == {
-            ("tenant_pilot", "Pilot group renamed", "effective"),
-        }
+        assert [(g["subject_name"], g["status"]) for g in groups] == [
+            ("Pilot group renamed", "effective"),
+        ]
+        assert "tenant_key" not in groups[0]
         assert (
             pilot.get("object-catalog/grants?schema=pilot&object_name=order_summary")["total"] == 1
         )
@@ -1263,7 +1264,6 @@ def test_direct_object_grants(env: Environment) -> None:
         approvals = pilot.get("approvals")["total"]
         subject = "fixture_direct_grant"
         scope = {"app_id": "direct_fixture"}
-        scope_response = {**scope, "tenant_key": env.settings.feishu_tenant_key}
         route = f"feishu-subjects/person/{subject}/object-grants"
         scopes = "object-grants/scopes"
         token_body = {"name": "direct fixture", "expires_in_days": 1, **scope}
@@ -1273,7 +1273,7 @@ def test_direct_object_grants(env: Environment) -> None:
             "feishu-subjects",
             {"subject_type": "person", "subject_id": subject, "name": "Direct fixture"},
         )
-        assert scope_response not in pilot.get(scopes)
+        assert scope not in pilot.get(scopes)
         pilot.post(route, payload, status=409)
         pilot.post(
             "execution-tokens", {**token_body, "tenant_key": "another_direct_tenant"}, status=422
@@ -1281,7 +1281,7 @@ def test_direct_object_grants(env: Environment) -> None:
         token = pilot.post("execution-tokens", token_body).json()
         assert "tenant_key" not in token
         second = pilot.post("execution-tokens", token_body).json()
-        assert pilot.get(scopes).count(scope_response) == 1
+        assert pilot.get(scopes).count(scope) == 1
         with pilot.as_role("approver") as headers:
             assert client.get(f"/api/admin/{scopes}", headers=headers).status_code == 403
         pilot.post(route, payload, who="approver", status=403)
@@ -1325,9 +1325,7 @@ def test_direct_object_grants(env: Environment) -> None:
         picker = f"feishu-subjects/person/{subject}/object-catalog"
         filters = "app_id=direct_fixture"
         assert pilot.get(route)["total"] == 2
-        assert all(
-            row["tenant_key"] == env.settings.feishu_tenant_key for row in pilot.get(route)["items"]
-        )
+        assert all("tenant_key" not in row for row in pilot.get(route)["items"])
         assert pilot.get(f"{picker}?{filters}&grant_status=granted&limit=1")["total"] == 2
         assert pilot.get(f"{picker}?{filters}&search=order_summary")["items"][0]["granted"] is True
         assert (
@@ -1357,11 +1355,22 @@ def test_direct_object_grants(env: Environment) -> None:
         assert pilot.get("approvals")["total"] == approvals
         change = pilot.get("permission-changes")["items"][0]
         assert change["action"] == "grant.direct_created"
-        assert set(pilot.get(f"permission-changes/{change['id']}")["details"]["grant_ids"]) == {
-            g["id"] for g in active
-        }
+        for route_name in ("permission-changes", "audit-events"):
+            details = pilot.get(f"{route_name}/{change['id']}")["details"]
+            assert "tenant_key" not in details
+            assert set(details["grant_ids"]) == {g["id"] for g in active}
         context = {**scope, "chat_type": "p2p", "sender_open_id": subject}
-        pilot.execute(context=context, token=token["token"])
+        success = pilot.execute(context=context, token=token["token"])
+        request_id = success.headers["x-request-id"]
+        assert "tenant_key" not in pilot.get(f"sql-requests/{request_id}")
+        with psycopg.connect(env.migration_dsn) as conn:
+            assert conn.execute(
+                "SELECT details->>'tenant_key' FROM gateway.audit_events WHERE id=%s",
+                (change["id"],),
+            ).fetchone() == (env.settings.feishu_tenant_key,)
+            assert conn.execute(
+                "SELECT tenant_key FROM gateway.sql_requests WHERE request_id=%s", (request_id,)
+            ).fetchone() == (env.settings.feishu_tenant_key,)
         pilot.execute(
             context={**context, "chat_type": "group", "chat_id": subject},
             token=token["token"],
@@ -2257,7 +2266,11 @@ def test_admin_approval_uses_registered_person_for_oa(
         queued_at = row["updated_at"]
         assert queued_at is not None
         assert row["requested_by"] == owner["id"]
-        assert row["tenant_key"] == env.settings.feishu_tenant_key
+        assert "tenant_key" not in row
+        with psycopg.connect(env.migration_dsn) as conn:
+            assert conn.execute(
+                "SELECT tenant_key FROM gateway.approvals WHERE id=%s", (entry_id,)
+            ).fetchone() == (env.settings.feishu_tenant_key,)
         assert row["oa_status"] == "queued" and row["oa_applicant_open_id"] == person
         assert row["status"] == "pending" and row["oa_instance_code"] is None
         audits = pilot.get(f"audit-events?request_id={created.headers['x-request-id']}")["items"]

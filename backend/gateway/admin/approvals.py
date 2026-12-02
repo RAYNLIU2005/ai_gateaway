@@ -33,7 +33,6 @@ def approvals(request: Request, admin: User, limit: Limit = 25, offset: Offset =
         Approval.id,
         Approval.subject_type,
         Approval.app_id,
-        Approval.tenant_key,
         Approval.subject_id,
         Approval.status,
         Approval.requested_by,

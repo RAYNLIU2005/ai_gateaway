@@ -28,7 +28,6 @@ const approvalSummary = {
   id: 'approval-fixture',
   subject_type: 'group',
   app_id: 'app-fixture',
-  tenant_key: 'tenant-fixture',
   subject_id: 'chat-fixture',
   status: 'pending',
   requested_by: 'other-admin',
