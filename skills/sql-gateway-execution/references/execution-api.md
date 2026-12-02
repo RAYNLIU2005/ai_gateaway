@@ -19,7 +19,6 @@
 
 ```json
 {
-  "data_source_id": "department_demo",
   "sql": "SELECT id FROM demo.orders WHERE id >= $1 ORDER BY id LIMIT 20",
   "parameters": [10],
   "feishu_context": {
@@ -36,7 +35,7 @@
 
 ## 发现可见对象
 
-优先把授权发现注册为**不接收模型参数**的工具。可信运行时向同一网关发送 `POST /api/sql-authorized-objects`，复用上例的 HTTPS Bearer 认证、`data_source_id` 和完整 `feishu_context`，不传 `sql` 或 `parameters`。示例成功响应：
+优先把授权发现注册为**不接收模型参数**的工具。可信运行时向同一网关发送 `POST /api/sql-authorized-objects`，复用上例的 HTTPS Bearer 认证和完整 `feishu_context`，不传 `sql` 或 `parameters`。示例成功响应：
 
 ```json
 {
@@ -64,7 +63,7 @@ WHERE table_schema = $1 AND table_name = $2
 ORDER BY ordinal_position
 ```
 
-两个受限元数据视图都走同一执行接口，仍校验令牌、飞书上下文和逻辑数据源，并受审计及结果限制。不要改查其他系统目录来绕过可见范围。
+两个受限元数据视图都走同一执行接口，仍校验令牌和飞书上下文，并受审计及结果限制。不要改查其他系统目录来绕过可见范围。
 
 ## 响应和验收
 

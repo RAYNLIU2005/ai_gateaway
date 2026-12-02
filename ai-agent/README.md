@@ -19,7 +19,7 @@ uv sync --locked
 (umask 077; cp -n .env.example .env)
 ```
 
-在本机编辑 `.env`，填 `FEISHU_APP_ID`、轮换后的 `FEISHU_APP_SECRET`、`FEISHU_TENANT_KEY`、`FEISHU_ALLOWED_OPEN_IDS`（逗号分隔）、`GATEWAY_BASE_URL`、`GATEWAY_EXECUTION_TOKEN` 和 `GATEWAY_DATA_SOURCE_ID`。不要在聊天、命令行参数、测试样例或 Git 中放真实凭证。`GATEWAY_BASE_URL` 只填 origin，例如 `https://gateway.example.test`；只有 `127.0.0.1` 或 `::1` 可用 HTTP。不走 HTTP 代理，也不会跟随网关重定向。
+在本机编辑 `.env`，填 `FEISHU_APP_ID`、轮换后的 `FEISHU_APP_SECRET`、`FEISHU_TENANT_KEY`、`FEISHU_ALLOWED_OPEN_IDS`（逗号分隔）、`GATEWAY_BASE_URL`和 `GATEWAY_EXECUTION_TOKEN`。不要在聊天、命令行参数、测试样例或 Git 中放真实凭证。`GATEWAY_BASE_URL` 只填 origin，例如 `https://gateway.example.test`；只有 `127.0.0.1` 或 `::1` 可用 HTTP。不走 HTTP 代理，也不会跟随网关重定向。
 
 ```sh
 uv run --locked --env-file .env python agent.py

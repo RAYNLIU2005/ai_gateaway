@@ -58,14 +58,7 @@ def test_agent_authorized_objects_openapi(gateway_env: None) -> None:
     schemas = api["components"]["schemas"]
     request = schemas["AuthorizedObjectsQuery"]
     assert request["additionalProperties"] is False
-    assert (
-        set(request["properties"])
-        == set(request["required"])
-        == {
-            "data_source_id",
-            "feishu_context",
-        }
-    )
+    assert set(request["properties"]) == set(request["required"]) == {"feishu_context"}
     assert set(schemas["AuthorizedObjectsResult"]["required"]) == {"request_id", "items"}
     for status in ("401", "403", "413", "415", "422", "503"):
         response = route["responses"][status]["content"]["application/json"]["schema"]
@@ -204,3 +197,13 @@ def test_audit_response_hides_tenant_without_changing_stored_details() -> None:
         "grant_ids": ["grant"],
     }
     assert details["tenant_key"] == "tenant_fixture"
+
+
+@pytest.mark.parametrize(
+    "name", ["ExecutionCreate", "AuthorizedObjectsQuery", "AgentApprovalCreate"]
+)
+def test_single_business_database_has_no_source_selector(gateway_env: None, name: str) -> None:
+    schema = make_client().get("/openapi.json").json()["components"]["schemas"][name]
+    assert schema["additionalProperties"] is False
+    assert "data_source_id" not in schema["properties"]
+    assert "data_source_id" not in schema["required"]

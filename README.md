@@ -149,7 +149,7 @@ Swagger UI 默认关闭。需要浏览接口时，可在后端环境中设置 `G
 
 ## SQL 运行验证
 
-所有者登录后，从「运行与审计 → SQL 运行验证」填写 SQL、可选绑定参数、数据源和飞书会话字段。联调操作者只能使用可信 Agent 已核验的飞书事件值；页面不向飞书查询，也不能验证手填身份。群聊仍按群授权，私聊按发起用户授权。
+所有者登录后，从「运行与审计 → SQL 运行验证」填写 SQL、可选绑定参数和飞书会话字段。联调操作者只能使用可信 Agent 已核验的飞书事件值；页面不向飞书查询，也不能验证手填身份。群聊仍按群授权，私聊按发起用户授权。
 
 1. 在「实际执行」输入后台签发的 Agent 执行令牌，推荐使用有效期为 1 天、与所测应用匹配的专用令牌；只在 HTTPS 或本机回环页面使用。点击「实际执行 SQL」直接调用同源 `POST /api/sql-executions`。令牌仅临时保留在当前页面内存中，连续执行无需重填；切换标签页、刷新、离开页面或管理会话变更时清除。令牌只通过执行请求的 `Authorization` 头发送，不随管理会话 Cookie、草稿或运行记录传递。联调结束后撤销专用令牌。
 2. 执行走现有业务 PostgreSQL 连接、只读规则、对象授权和审计，无需新增数据库配置。成功显示服务器返回的列、行和截断状态；失败显示错误码及可用的请求 ID。请求 ID 自动填入运行记录查询，可核对状态、耗时和审计。超时、未知结果或断线时不要自动重跑。
@@ -157,11 +157,12 @@ Swagger UI 默认关闭。需要浏览接口时，可在后端环境中设置 `G
 
 ## Agent 调用契约
 
+网关使用服务端配置的唯一业务数据库；SQL 执行、授权对象发现和 Agent 审批均不接收 `data_source_id`，旧请求带此字段会收到 `422 invalid_request`。`GATEWAY_SOURCE_ID` 仅用于标记 SQL 审计记录，不参与路由。
+
 以运行中的 `/openapi.json` 为接口契约。`POST /api/sql-executions` 接受 HTTPS `Authorization: Bearer <后台签发的执行令牌>`，`Content-Type: application/json`。下面完全是虚构输入：
 
 ```json
 {
-  "data_source_id": "department",
   "sql": "SELECT id FROM pilot.orders WHERE id >= $1 ORDER BY id",
   "parameters": [10],
   "feishu_context": {
@@ -180,7 +181,7 @@ Swagger UI 默认关闭。需要浏览接口时，可在后端环境中设置 `G
 
 ### 查询当前飞书会话已授权的对象
 
-生成 SQL 前，可信 Agent 可用同一执行令牌调用 `POST /api/sql-authorized-objects`。请求体只传 `data_source_id` 和上例相同的 `feishu_context`，不传 SQL、参数或独立的主体 ID。Agent 从运行时配置和已核验的飞书事件组装请求，不把身份或令牌交给模型。
+生成 SQL 前，可信 Agent 可用同一执行令牌调用 `POST /api/sql-authorized-objects`。请求体只传和上例相同的 `feishu_context`，不传 SQL、参数或独立的主体 ID。Agent 从运行时配置和已核验的飞书事件组装请求，不把身份或令牌交给模型。
 
 ```json
 {
@@ -193,7 +194,7 @@ Swagger UI 默认关闭。需要浏览接口时，可在后端环境中设置 `G
 
 ### 查询表和列结构
 
-Agent 可用同一个 `POST /api/sql-executions` 查询下列两个受限元数据视图，无需单独审批元数据视图。仍需有效执行令牌、匹配的应用/租户和数据源，以及受信任的飞书上下文。只返回**已登记且当前主体获授权**的对象：群聊只看群授权，私聊只看个人授权。没有可见对象时返回空结果；管理员的「对象目录」不是 Agent 的授权清单。
+Agent 可用同一个 `POST /api/sql-executions` 查询下列两个受限元数据视图，无需单独审批元数据视图。仍需有效执行令牌、匹配的应用/租户，以及受信任的飞书上下文。只返回**已登记且当前主体获授权**的对象：群聊只看群授权，私聊只看个人授权。没有可见对象时返回空结果；管理员的「对象目录」不是 Agent 的授权清单。
 
 | SQL 引用 | 可查询字段 |
 | --- | --- |
@@ -220,7 +221,7 @@ ORDER BY table_schema, table_name;
 
 管理后台中，`owner` / `operator` 从已登记的飞书个人主体选择申请人，选定的主体 ID 必须是当前 OA 应用下的个人 `open_id`。在「审批记录 → 发起授权申请」选择该主体、OA 应用和已登记对象后，`POST /api/admin/approvals` 以其 `open_id` 入队（`201`）；操作者另以管理员身份审计。不接受独立的发起人字段，也不以群 ID 代替用户 `open_id`；群申请由可信 Agent 发起。未启用 OA 时返回 `503`，不创建本地审批。升级前执行管理库迁移 `015_admin_feishu_oa`；历史本地单不自动补发，仍按原规则处理。
 
-Agent 使用执行令牌 `Authorization: Bearer …` 调用 `POST /api/agent/approvals`。请求在 `data_source_id` 和已核验的 `feishu_context` 之外传 `objects`（1–50 个已登记、去重的 `{"schema":"pilot","object_name":"orders"}`）或 `regex`（如 `{"schema":"pilot","pattern":"^sales_[0-9]{4}$"}`，二选一），以及 `reason`（显式申请理由，不附 SQL 或聊天内容）。群聊只申请群授权，私聊只申请发起人授权；不接受手动指定主体、模板、审批人或状态。发送时使用稳定的 `feishu_context.message_id`；同内容同令牌重试返回原申请，冲突返回 `409`。`202` 表示已落库，**不是提单成功或授权成功**。
+Agent 使用执行令牌 `Authorization: Bearer …` 调用 `POST /api/agent/approvals`。请求在已核验的 `feishu_context` 之外传 `objects`（1–50 个已登记、去重的 `{"schema":"pilot","object_name":"orders"}`）或 `regex`（如 `{"schema":"pilot","pattern":"^sales_[0-9]{4}$"}`，二选一），以及 `reason`（显式申请理由，不附 SQL 或聊天内容）。群聊只申请群授权，私聊只申请发起人授权；不接受手动指定主体、模板、审批人或状态。发送时使用稳定的 `feishu_context.message_id`；同内容同令牌重试返回原申请，冲突返回 `409`。`202` 表示已落库，**不是提单成功或授权成功**。
 
 管理员按「对象／正则」筛选后台及 Agent 申请，正则响应另外返回 `regex` 和 `rule_id`；Agent 只能用同一有效令牌 `GET /api/agent/approvals/{id}` 查看自己的申请。`status` 表示网关授权决定，`oa_status` 表示提交／同步进度：`queued`、`pending`、`approved`、`rejected`、`canceled`、`deleted`、`blocked`；`oa_instance_code` 在确认提单后返回。`oa_error` 非空时查看后台审批记录；故障或一致性校验失败会保留待审并重试，`blocked` 表示已通过但因本地登记不再满足而未授权。模板回写与冻结表单、发起人和实例关联不一致时不会新授权。管理员仍可依现有权限手动撤销已生效的授权，不可在网关手工批准 OA 单。
 

@@ -10,13 +10,12 @@
 
 ## Agent 提交请求
 
-可信运行时向配置好的网关发送 `Authorization: Bearer <运行时执行令牌>` 与 `Content-Type: application/json`，使用 HTTPS。工具只让模型提供 `objects`（1–50 个不同且已登记的 `schema` / `object_name`）和 `reason`（去掉首尾空白后 1–500 字）；运行时注入配置好的 `data_source_id` 和当前经核验的 `feishu_context`。用户须先确认对象和申请理由；对象发现接口只列已获授权的对象，不能用空清单来推断应申请什么。
+可信运行时向配置好的网关发送 `Authorization: Bearer <运行时执行令牌>` 与 `Content-Type: application/json`，使用 HTTPS。工具只让模型提供 `objects`（1–50 个不同且已登记的 `schema` / `object_name`）和 `reason`（去掉首尾空白后 1–500 字）；运行时注入当前经核验的 `feishu_context`。用户须先确认对象和申请理由；对象发现接口只列已获授权的对象，不能用空清单来推断应申请什么。
 
 下面是虚构 HTTP 请求体，用于说明字段；不要拿示例身份测试真实审批，也不要把整个 HTTP 请求体暴露给模型填写。
 
 ```json
 {
-  "data_source_id": "department_demo",
   "feishu_context": {
     "chat_type": "group",
     "chat_id": "oc_example_group",
@@ -52,5 +51,5 @@
 - `oa_status=queued` 表示等待发到飞书；`pending` 表示飞书待审批。`oa_instance_code` 非空才表明飞书已收单。由网关轮询飞书，Agent 只查网关状态。
 - `oa_status=approved` 且 `status=approved` 表示已核验通过并写入授权；下一次查询仍须走授权发现和正常 SQL 执行接口复核。`rejected`、`canceled`、`deleted`、`blocked` 不授予权限；`blocked` 表示飞书已通过，但网关未能开通授权。
 - `oa_error` 非空是网关的提单或同步错误码。保留原申请 ID 交给负责人排查，不因为卡在队列就重复新建申请。
-- `401 invalid_execution_token` 或 `403 source_scope_mismatch`、`data_source_not_allowed`、`oa_scope_not_enabled`：停止，检查令牌、范围或数据源，不换身份。提交时主体未登记返回 `404`；查询时不存在、不同令牌或管理后台的申请也返回 `404`。`422` 时修正输入或核对主体和对象登记，不凭猜测替换。
+- `401 invalid_execution_token` 或 `403 source_scope_mismatch`、`oa_scope_not_enabled`：停止，检查令牌、应用范围或 OA 配置，不换身份。提交时主体未登记返回 `404`；查询时不存在、不同令牌或管理后台的申请也返回 `404`。`422` 时修正输入或核对主体和对象登记，不凭猜测替换。
 - `503 oa_disabled` 表示接口存在但 OA 未配置或未启用；要检查部署配置，而不是调用飞书或回退到本地审批。错误响应为 `{error: {code, message, request_id}}`，反馈错误码和请求 ID，不披露令牌或原始飞书上下文。

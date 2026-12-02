@@ -25,7 +25,6 @@ export class SqlExecutionError extends Error {
 const failures: Record<string, string> = {
   invalid_execution_token: '执行令牌无效、已过期或已撤销。请使用有效的 Agent 执行令牌。',
   source_scope_mismatch: '飞书应用或租户与执行令牌的登记范围不匹配。',
-  data_source_not_allowed: '数据源 ID 不可用，请核对 Agent 当前配置。',
   group_disabled: '该飞书群未登记或未启用 SQL 执行。',
   object_not_granted: '当前群或私聊用户没有查询所引用对象的授权。',
   invalid_request: '请求未通过后端格式校验。',

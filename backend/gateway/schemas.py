@@ -325,7 +325,6 @@ class RegexApprovalScope(Input):
 
 
 class AgentApprovalCreate(Input):
-    data_source_id: Identifier
     feishu_context: FeishuContext
     objects: Annotated[list[ObjectRef], Field(min_length=1, max_length=50)] | None = None
     regex: RegexApprovalScope | None = None
@@ -359,7 +358,6 @@ class ErrorResponse(Output):
 
 
 class AuthorizedObjectsQuery(Input):
-    data_source_id: Identifier
     feishu_context: FeishuContext
 
 
@@ -369,7 +367,6 @@ class AuthorizedObjectsResult(Output):
 
 
 class ExecutionCreate(Input):
-    data_source_id: Identifier
     sql: Annotated[str, StringConstraints(min_length=1, max_length=16384, pattern=r"^[^\x00]*$")]
     parameters: Annotated[list[Scalar], Field(max_length=32)] = Field(default_factory=list)
     feishu_context: FeishuContext

@@ -4,7 +4,6 @@ import { executeSqlTest, executionTokenError } from '@/lib/sql-execution'
 const token = 'qgw_' + 'z'.repeat(43)
 const requestId = 'c'.repeat(32)
 const body = {
-  data_source_id: 'fixture_source',
   sql: 'SELECT id FROM example.orders WHERE id >= $1',
   parameters: [2],
   feishu_context: {

@@ -18,7 +18,6 @@ CONFIG = Settings(
     frozenset({"ou_example"}),
     "http://127.0.0.1:8000",
     "test-only",
-    "department",
     "SELECT test_col FROM test.example",
 )
 
@@ -119,7 +118,6 @@ class AgentTests(unittest.TestCase):
             "FEISHU_TENANT_KEY": "tenant_example",
             "FEISHU_ALLOWED_OPEN_IDS": "ou_example",
             "GATEWAY_EXECUTION_TOKEN": "unused",
-            "GATEWAY_DATA_SOURCE_ID": "department",
         }
         for url in [
             "http://example.org",
@@ -185,7 +183,6 @@ class GatewayTests(unittest.TestCase):
                     "/api/sql-executions",
                     "Bearer test-only",
                     {
-                        "data_source_id": "department",
                         "sql": CONFIG.sql,
                         "parameters": [],
                         "feishu_context": {"message_id": "om_example"},

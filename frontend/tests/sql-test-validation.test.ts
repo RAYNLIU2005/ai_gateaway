@@ -47,7 +47,6 @@ describe('Agent 测试请求草稿', () => {
 
 describe('现有执行接口的飞书参数', () => {
   const fields = {
-    data_source_id: ' fixture_source ',
     chat_type: 'p2p',
     chat_id: 'oc_fixture_chat',
     sender_open_id: 'ou_fixture_sender',
@@ -62,7 +61,6 @@ describe('现有执行接口的飞书参数', () => {
       input: {
         sql,
         parameters: [2],
-        data_source_id: 'fixture_source',
         feishu_context: {
           chat_type,
           chat_id: 'oc_fixture_chat',
@@ -113,7 +111,7 @@ describe('现有执行接口的飞书参数', () => {
         message_id: null,
       }),
     ).toEqual({
-      data_source_id: 'fixture_source',
+      source_id: 'fixture_source',
       feishu_context: {
         chat_type: 'p2p',
         chat_id: 'oc_fixture_chat',

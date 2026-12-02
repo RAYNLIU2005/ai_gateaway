@@ -37,7 +37,6 @@ const sql = ref('')
 const parameters = ref('')
 const errors = ref<FieldErrors>({})
 const context = reactive<SqlExecutionDraftFields>({
-  data_source_id: '',
   chat_type: '',
   chat_id: '',
   sender_open_id: '',
@@ -197,10 +196,10 @@ function lookUp() {
             hint="顺序对应 $1、$2 等占位符；没有参数时可留空。"
           />
           <fieldset class="min-w-0 space-y-3 rounded-lg border p-4">
-            <legend class="px-2 text-sm font-medium">飞书参数与数据源</legend>
+            <legend class="px-2 text-sm font-medium">飞书参数</legend>
             <p class="text-sm text-muted-foreground">
-              生成完整报文或运行时必填。请从 Agent 已核验的飞书事件取得上下文，并使用 Agent
-              配置的数据源。 后台不会校验飞书身份，也不会对接飞书。
+              生成完整报文或运行时必填。请从 Agent
+              已核验的飞书事件取得上下文。后台不会校验飞书身份，也不会对接飞书。
             </p>
             <div class="grid gap-4 sm:grid-cols-2">
               <FieldControl

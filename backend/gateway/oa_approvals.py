@@ -23,7 +23,7 @@ from .admin.models import Approval, AuditEvent, FeishuSubject, RegexGrantRequest
 from .config import FeishuOASettings
 from .db import Services
 from .errors import ApiError
-from .execution import agent_bearer, lookup_agent_token, require_agent_scope, require_data_source
+from .execution import agent_bearer, lookup_agent_token, require_agent_scope
 from .feishu_oa import INSTANCE_ID, FeishuError, FeishuOAClient
 
 router = APIRouter(prefix="/api/agent/approvals", tags=["agent approvals"])
@@ -99,7 +99,7 @@ def message_conflict() -> ApiError:
         **READ_ERRORS,
         403: {
             "model": s.ErrorResponse,
-            "description": "Source scope or data source is not allowed",
+            "description": "Feishu application or OA scope is not allowed",
         },
         409: {"model": s.ErrorResponse, "description": "Message already has a different request"},
     },
@@ -110,7 +110,6 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval | s.Age
     ctx = payload.feishu_context
     token = agent_token(request, app_id=ctx.app_id)
     tenant_key = sv.settings.feishu_tenant_key
-    require_data_source(sv, payload.data_source_id)
     config = require_oa_scope(sv.settings.feishu_oa, ctx.app_id)
     kind, subject_id = ctx.subject()
     with management_session(request) as session, session.begin():

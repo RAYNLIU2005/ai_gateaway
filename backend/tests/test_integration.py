@@ -619,6 +619,7 @@ class Pilot:
         sql: str = "SELECT id FROM pilot.orders ORDER BY id",
         *,
         context: dict[str, Any] | None = None,
+        extra_fields: dict[str, Any] | None = None,
         parameters: list[Any] | None = None,
         token: str | None = None,
         expected: int = 200,
@@ -626,9 +627,9 @@ class Pilot:
     ):
         auth = self.agent_token if token is None else token
         payload = {
-            "data_source_id": "department",
             "sql": sql,
             "parameters": parameters or [],
+            **(extra_fields or {}),
             "feishu_context": {
                 "chat_id": "oc_pilot_group",
                 "sender_open_id": "ou_no_person_grant",
@@ -1235,7 +1236,8 @@ def test_department_pilot(env: Environment) -> None:
 
 @pytest.mark.integration
 def test_direct_object_grants(env: Environment) -> None:
-    with TestClient(create_app(env.settings), base_url="http://127.0.0.1:8000") as client:
+    settings = replace(env.settings, source_id="configured_audit_label")
+    with TestClient(create_app(settings), base_url="http://127.0.0.1:8000") as client:
         pilot = Pilot(client, env)
         owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
         pilot.owner_csrf = owner["csrf_token"]
@@ -1362,7 +1364,16 @@ def test_direct_object_grants(env: Environment) -> None:
         context = {**scope, "chat_type": "p2p", "sender_open_id": subject}
         success = pilot.execute(context=context, token=token["token"])
         request_id = success.headers["x-request-id"]
-        assert "tenant_key" not in pilot.get(f"sql-requests/{request_id}")
+        sql_record = pilot.get(f"sql-requests/{request_id}")
+        assert "tenant_key" not in sql_record
+        assert sql_record["source_id"] == settings.source_id
+        pilot.execute(
+            context=context,
+            token=token["token"],
+            extra_fields={"data_source_id": settings.source_id},
+            expected=422,
+            code="invalid_request",
+        )
         with psycopg.connect(env.migration_dsn) as conn:
             assert conn.execute(
                 "SELECT details->>'tenant_key' FROM gateway.audit_events WHERE id=%s",
@@ -1583,7 +1594,7 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
             "sender_open_id": subject_id,
             "message_id": "om_discovery_fixture",
         }
-        body = {"data_source_id": "department", "feishu_context": ctx}
+        body = {"feishu_context": ctx}
         path = "/api/sql-authorized-objects"
         for subject_type, object_name in (("group", "orders"), ("person", "order_summary")):
             pilot.post(
@@ -1637,7 +1648,7 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
 
         for payload, auth, status, code in (
             (body, {}, 401, "invalid_execution_token"),
-            ({**body, "data_source_id": "other"}, headers, 403, "data_source_not_allowed"),
+            ({**body, "data_source_id": env.settings.source_id}, headers, 422, "invalid_request"),
             (
                 {**body, "feishu_context": {**ctx, "app_id": "other_app"}},
                 headers,
@@ -2185,7 +2196,6 @@ def test_oa_route_requires_agent_authentication(env: Environment) -> None:
     app = create_app(env.settings)
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         body = {
-            "data_source_id": "department",
             "feishu_context": {
                 "app_id": "cli_oa_fixture",
                 "chat_type": "group",
@@ -2441,7 +2451,6 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
             "message_id": "om_oa_fixture",
         }
         body: dict[str, Any] = {
-            "data_source_id": "department",
             "feishu_context": context,
             "reason": "OA fixture reason",
             "objects": [{"schema": "pilot", "object_name": "orders"}],
@@ -2465,6 +2474,11 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
         assert client.post(path, json=unknown_subject, headers=headers).status_code == 404
         unknown_object = {**body, "objects": [{"schema": "pilot", "object_name": "unregistered"}]}
         assert client.post(path, json=unknown_object, headers=headers).status_code == 422
+        rejected_source = client.post(
+            path, json={**body, "data_source_id": env.settings.source_id}, headers=headers
+        )
+        assert rejected_source.status_code == 422
+        assert rejected_source.json()["error"]["code"] == "invalid_request"
         response = client.post(path, json=body, headers=headers)
         assert response.status_code == 202, response.text
         initial = response.json()
@@ -3193,7 +3207,6 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
                 "sender_open_id": newer,
             }
             agent_payload: dict[str, Any] = {
-                "data_source_id": "department",
                 "feishu_context": agent_context,
                 "regex": {"schema": "pilot", "pattern": "^orders$"},
                 "reason": "Agent rule",

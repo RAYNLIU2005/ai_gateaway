@@ -204,11 +204,6 @@ def require_agent_scope(
     return token
 
 
-def require_data_source(sv: Services, data_source_id: str) -> None:
-    if data_source_id != sv.settings.source_id:
-        raise ApiError(403, "data_source_not_allowed", "Data source is not available")
-
-
 def record_authorized_objects(
     conn: Conn,
     rid: str,
@@ -243,7 +238,6 @@ def list_authorized_objects(
         token = lookup_agent_token(conn, authorization)
         try:
             require_agent_scope(token, app_id=ctx.app_id)
-            require_data_source(sv, payload.data_source_id)
             items = [ApprovedObject.model_validate(row) for row in effective_objects(conn, ctx)]
         except ApiError as exc:
             error = exc
@@ -277,7 +271,6 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
             ctx = payload.feishu_context
             require_agent_scope(token, app_id=ctx.app_id)
             trusted_context = ctx
-            require_data_source(sv, payload.data_source_id)
             source = sv.settings.source_id
             try:
                 prepared = prepare_sql(payload.sql, len(payload.parameters))
@@ -435,7 +428,10 @@ async def with_disconnect(request: Request, work: Awaitable[ExecutionResult]) ->
     response_model=AuthorizedObjectsResult,
     responses={
         401: {"model": ErrorResponse, "description": "Execution token is missing or invalid"},
-        403: {"model": ErrorResponse, "description": "Source scope or data source is not allowed"},
+        403: {
+            "model": ErrorResponse,
+            "description": "Feishu application is outside the token scope",
+        },
         413: {"model": ErrorResponse, "description": "Request body exceeds the size limit"},
         415: {"model": ErrorResponse, "description": "Request must use application/json"},
         422: {"model": ErrorResponse, "description": "Request body does not match the schema"},

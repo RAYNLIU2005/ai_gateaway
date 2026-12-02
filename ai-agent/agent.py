@@ -32,7 +32,6 @@ REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 KNOWN_ERRORS = frozenset(
     {
         "audit_unavailable",
-        "data_source_not_allowed",
         "execution_busy",
         "execution_outcome_pending",
         "execution_timed_out",
@@ -56,7 +55,6 @@ class Settings:
     allowed_open_ids: frozenset[str]
     gateway_url: str
     execution_token: str = field(repr=False)
-    data_source_id: str
     sql: str = field(repr=False)
 
 
@@ -121,7 +119,6 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         users,
         url.rstrip("/"),
         token,
-        identifier("GATEWAY_DATA_SOURCE_ID"),
         sql,
     )
 
@@ -203,7 +200,6 @@ class Gateway:
             f"{self.settings.gateway_url}/api/sql-executions",
             data=json.dumps(
                 {
-                    "data_source_id": self.settings.data_source_id,
                     "sql": self.settings.sql,
                     "parameters": [],
                     "feishu_context": context,

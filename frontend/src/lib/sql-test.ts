@@ -35,7 +35,6 @@ export function validateSqlTestInput(
 
 // Mirror the required identifiers in ExecutionCreate and FeishuContext.
 export const sqlExecutionIdentifiers = [
-  ['data_source_id', '数据源 ID'],
   ['chat_id', '飞书会话 ID'],
   ['sender_open_id', '发起用户 Open ID'],
   ['app_id', '飞书应用 ID'],
@@ -68,7 +67,6 @@ export function validateSqlExecutionDraft(
   return {
     errors,
     input: {
-      data_source_id: fields.data_source_id.trim(),
       ...query.input,
       feishu_context: {
         chat_type,
@@ -88,7 +86,7 @@ type AuditedSqlContext = Pick<
 
 export function readSqlExecutionContext(record: AuditedSqlContext) {
   return {
-    data_source_id: record.source_id,
+    source_id: record.source_id,
     feishu_context: {
       chat_type: record.chat_type,
       chat_id: record.chat_id,
