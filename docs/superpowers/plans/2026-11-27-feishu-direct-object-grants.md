@@ -1,5 +1,7 @@
 # Direct Feishu Object Grants Implementation Plan
 
+> **历史实施计划**：保留当时的方案或步骤，不作为当前操作说明或待办。现行说明见[文档入口](../../gateway-design.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Let owners grant multiple reviewed objects to a registered group or person without approval or free-text application/tenant entry.

@@ -1,5 +1,7 @@
 # 配置唯一决定飞书租户：实施计划
 
+> **历史实施计划**：保留当时的方案或步骤，不作为当前操作说明或待办。现行说明见[文档入口](../../gateway-design.md)。
+
 设计：`docs/superpowers/specs/2026-11-27-configured-feishu-tenant-design.md`。
 
 1. **网关契约与授权**：先在 `backend/tests` 添加缺配置、OpenAPI 无租户输入、兼容任意旧字段值、历史异租户令牌/授权/审批拒绝的用例。将 `Settings.feishu_tenant_key` 设为必填；在原兼容输入模型的预校验仅丢弃 `tenant_key`；保留严格其他字段校验。在 `execution.py` 通过 `require_agent_scope(token, app_id, tenant_key)` 校验服务端范围并把配置租户传给授权查找及审计；签发、候选应用、直接授权和目录取同一个 `settings.feishu_tenant_key`。OA 入队、读取、轮询及历史决定由配置租户约束。历史输出字段、撤销能力和数据库结构不变。同步 `.env.example`、接口与权限文档；通过 `make check-backend` / `make integration`，独立提交。

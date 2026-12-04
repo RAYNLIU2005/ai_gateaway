@@ -1,5 +1,7 @@
 # Object Catalog Sync Implementation Plan
 
+> **历史实施计划**：保留当时的方案或步骤，不作为当前操作说明或待办。现行说明见[文档入口](../../gateway-design.md)。
+
 > **For agentic workers:** Execute task-by-task. Steps use checkbox syntax for tracking.
 
 **Goal:** Discover business tables and views automatically and show whom each object is granted to.

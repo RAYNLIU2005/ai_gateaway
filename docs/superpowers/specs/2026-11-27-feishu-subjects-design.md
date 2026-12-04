@@ -1,5 +1,7 @@
 # 飞书主体统一管理设计
 
+> **历史设计稿**：保留当时的方案或步骤，不作为当前操作说明或待办。现行说明见[文档入口](../../gateway-design.md)。
+
 ## 主体目录
 
 以 `feishu_subjects` 替代 `chat_groups`，仅保存 `subject_type`（`group` / `person`）、`subject_id`（群的 `chat_id` / 个人的 `sender_open_id`）和 `name`。`(subject_type, subject_id)` 为联合主键，名称仅用于展示。目录不保存应用、租户、启停状态，也不调用飞书 API。

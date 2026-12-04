@@ -1,5 +1,7 @@
 # 飞书主体正则对象授权 Implementation Plan
 
+> **历史实施计划**：保留当时的方案或步骤，不作为当前操作说明或待办。现行说明见[文档入口](../../gateway-design.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 让 OA 已批准的飞书主体规则立即授权已有匹配对象，并由目录扫描持续补齐和撤回规则来源。

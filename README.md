@@ -1,13 +1,23 @@
 # AI Chat SQL Gateway
 
-一个用于部门内部试点的只读 SQL 网关。外部 Agent 验证飞书身份，再提交 SQL 和可信会话；本项目只认证 Agent 和范围，不直接对接飞书。管理后台使用 shadcn-vue，后端使用 FastAPI，业务库和管理库分别使用 PostgreSQL。
+一个用于部门内部试点的只读 SQL 网关。外部 Agent 验证飞书身份，再提交 SQL 和可信会话；网关认证 Agent 并校验范围，不接收飞书事件；只有启用 OA 时，网关才主动调用飞书审批接口。管理后台使用 shadcn-vue，后端使用 FastAPI，业务库和管理库分别使用 PostgreSQL。
 
 - **群聊**按群授权，**私聊**按个人授权；两者互不兜底。
 - 首期仅允许 PostgreSQL 单条、受限 `SELECT`。所有真实引用须带 schema，且逐个匹配 `schema + 对象名`；直接查询不隐式读取继承子表或分区。
 - 所有者可从对象目录批量直接授权选中的表或视图（未登记项须先复核），也可使用审批流程；两者均不按单条 SQL 审批。撤销后后续请求立即失去权限。
 - 网关在管理库加密保留 SQL 原文 90 天，仅所有者可查看，每次读取均审计。不保存绑定参数、聊天正文和结果行。SQL 记录提供结构指纹、对象授权 ID 和执行结果概要。数据库及其他部署组件的日志也必须按下文验收。
 
-设计依据见 [网关设计](docs/gateway-design.md)，工程边界见 [AGENTS.md](AGENTS.md)。
+## 文档导航
+
+| 要做什么 | 从这里开始 |
+| --- | --- |
+| 本地运行、测试或部署网关 | [安装和验证](#安装和验证) · [Docker Compose 部署](#docker-compose-部署外部双库) · [部门试点配置](#部门试点配置) |
+| 接入可信 Agent | [Agent 调用契约](#agent-调用契约) · [执行参考](skills/sql-gateway-execution/references/execution-api.md) · [审批参考](skills/sql-gateway-execution/references/approvals-api.md) |
+| 开发管理后台或执行联调 | [管理控制台](frontend/README.md) · [SQL 运行验证](#sql-运行验证) · [飞书联调 Agent（仅测试）](ai-agent/README.md) |
+| 核对架构、权限与验收 | [网关设计](docs/gateway-design.md) · [仓库工程约束](AGENTS.md) |
+| 回看当时的设计决策和实施计划 | [历史文档](docs/superpowers/README.md) |
+
+运行实例的 HTTP 契约以其 `/openapi.json` 为准；[API 文档](#api-文档)说明如何浏览。
 
 ## 安装和验证
 
