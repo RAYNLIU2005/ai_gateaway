@@ -10,4 +10,3 @@
 | 配置唯一飞书租户 | [设计](specs/2026-11-27-configured-feishu-tenant-design.md) | [计划](plans/2026-11-27-configured-feishu-tenant.md) |
 | 对象目录同步 | — | [计划](plans/2026-11-27-object-catalog-sync.md) |
 | 飞书正则对象授权 | [设计](specs/2026-11-30-feishu-regex-object-grants-design.md) | [计划](plans/2026-11-30-feishu-regex-object-grants.md) |
-| 飞书联调 Agent | [设计](../../ai-agent/docs/superpowers/specs/2026-11-27-feishu-smoke-agent-design.md) | [计划](../../ai-agent/docs/superpowers/plans/2026-11-27-feishu-smoke-agent.md) |

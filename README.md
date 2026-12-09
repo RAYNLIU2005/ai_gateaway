@@ -13,7 +13,7 @@
 | --- | --- |
 | 本地运行、测试或部署网关 | [安装和验证](#安装和验证) · [Docker Compose 部署](#docker-compose-部署外部双库) · [部门试点配置](#部门试点配置) |
 | 接入可信 Agent | [Agent 调用契约](#agent-调用契约) · [执行参考](skills/sql-gateway-execution/references/execution-api.md) · [审批参考](skills/sql-gateway-execution/references/approvals-api.md) |
-| 开发管理后台或执行联调 | [管理控制台](frontend/README.md) · [SQL 运行验证](#sql-运行验证) · [飞书联调 Agent（仅测试）](ai-agent/README.md) |
+| 开发管理后台或执行联调 | [管理控制台](frontend/README.md) · [SQL 运行验证](#sql-运行验证) |
 | 核对架构、权限与验收 | [网关设计](docs/gateway-design.md) · [仓库工程约束](AGENTS.md) |
 | 回看当时的设计决策和实施计划 | [历史文档](docs/superpowers/README.md) |
 
