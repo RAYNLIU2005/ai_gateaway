@@ -99,6 +99,7 @@ export interface Subject {
   subject_type: SubjectType
   app_id: string
   subject_id: string
+  subject_name?: string | null
 }
 export interface Permission extends Subject, ObjectRef, UpdatedRecord {
   id: Identifier
@@ -288,7 +289,7 @@ export interface RegexApprovalInput extends GrantSubject, RegexGrantDraft {
   reason: string
 }
 
-export interface RegexApprovalSummary extends RegexGrantRequest, GrantSubject, RegexGrantDraft {
+export interface RegexApprovalSummary extends RegexGrantRequest, Subject, RegexGrantDraft {
   rule_id: string
   requested_by: Identifier | null
 }

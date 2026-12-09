@@ -25,6 +25,7 @@ import {
   oaStatusLabel,
   statusLabel,
   subjectLabels,
+  subjectName,
 } from '@/lib/display'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
@@ -45,7 +46,7 @@ const regexColumns: Column<RegexApprovalSummary>[] = [
   {
     key: 'subject',
     title: '主体',
-    value: (row) => `${subjectLabels[row.subject_type]} · ${row.subject_id}`,
+    value: (row) => `${subjectLabels[row.subject_type]} · ${subjectName(row)}`,
   },
   { key: 'schema', title: 'Schema', mono: true, value: (row) => row.schema },
   { key: 'pattern', title: '对象名正则', mono: true, value: (row) => row.pattern },
@@ -59,7 +60,8 @@ const regexFields = computed(() => {
         { label: '规则 ID', value: row.rule_id },
         { label: '来源', value: regexSource(row) },
         { label: '飞书状态', value: regexOAStatus(row) },
-        { label: '主体', value: `${subjectLabels[row.subject_type]} · ${row.subject_id}` },
+        { label: '主体', value: `${subjectLabels[row.subject_type]} · ${subjectName(row)}` },
+        { label: '主体 ID', value: row.subject_id },
         { label: '应用 ID', value: row.app_id },
         { label: 'Schema', value: row.schema },
         { label: '对象名正则', value: row.pattern },
@@ -108,7 +110,7 @@ const columns: Column<ApprovalSummary>[] = [
   },
   { key: 'oa_status', title: '飞书状态', value: (row) => oaStatusLabel(row.oa_status) },
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
-  { key: 'subject_id', title: '主体 ID', mono: true, value: (row) => row.subject_id },
+  { key: 'subject_name', title: '主体名称', value: subjectName },
   { key: 'requested_by', title: '后台操作者', value: (row) => row.requested_by },
   { key: 'decided_at', title: '审批时间', value: (row) => displayTime(row.decided_at) },
   { key: 'created_at', title: '申请时间', value: (row) => displayTime(row.created_at) },
@@ -129,6 +131,7 @@ const fields = computed(() => {
             ]
           : []),
         { label: '主体类型', value: subjectLabels[row.subject_type] },
+        { label: '主体名称', value: subjectName(row) },
         { label: '应用 ID', value: row.app_id },
         { label: '主体 ID', value: row.subject_id },
         { label: '拟授予对象', value: row.objects.map(objectLabel).join('\n') },

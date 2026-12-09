@@ -6,13 +6,13 @@ from typing import Annotated, Any, TypeVar, cast
 
 from fastapi import Depends, Path, Query, Request
 from sqlalchemy import Select, func, insert, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from ..auth import Admin, current_admin, mutating_admin
 from ..db import Services
 from ..errors import ApiError
 from ..schemas import IDENTIFIER_PATTERN
-from .models import Administrator, AuditEvent
+from .models import Administrator, AuditEvent, FeishuSubject
 
 User = Annotated[Admin, Depends(current_admin)]
 Editor = Annotated[Admin, Depends(mutating_admin)]
@@ -78,6 +78,17 @@ def found(row: T | None) -> T:
     if row is None:
         raise ApiError(404, "not_found", "Record not found")
     return row
+
+
+def registered_subject_name(
+    subject_type: InstrumentedAttribute[str], subject_id: InstrumentedAttribute[str]
+):
+    return (
+        select(FeishuSubject.name)
+        .where(FeishuSubject.subject_type == subject_type, FeishuSubject.subject_id == subject_id)
+        .scalar_subquery()
+        .label("subject_name")
+    )
 
 
 def list_page(request: Request, query: Select[Any], limit: int, offset: int) -> dict[str, Any]:

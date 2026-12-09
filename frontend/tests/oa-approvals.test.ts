@@ -1,12 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { adminApi, detail, list } from '@/lib/api'
-import { approvalSourceLabel, oaStatusLabel } from '@/lib/display'
+import { approvalSourceLabel, oaStatusLabel, subjectName } from '@/lib/display'
 
 const summary = {
   id: 'approval-fixture',
   subject_type: 'group',
   app_id: 'app-fixture',
   subject_id: 'chat-fixture',
+  subject_name: '试点群',
   status: 'pending',
   requested_by: null,
   oa_status: 'queued',
@@ -53,7 +54,12 @@ it('正则申请使用独立 OA 入口，列表不保留代提人和理由', asy
     pattern: '^sales_[0-9]{2}$',
     reason: 'fixture reason',
   }
-  const row = { id: 'fixture-rule-approval', ...payload, oa_applicant_open_id: 'fixture-person' }
+  const row = {
+    id: 'fixture-rule-approval',
+    ...payload,
+    subject_name: '试点群',
+    oa_applicant_open_id: 'fixture-person',
+  }
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(Response.json(row))
@@ -66,7 +72,14 @@ it('正则申请使用独立 OA 入口，列表不保留代提人和理由', asy
   expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body)).toEqual(payload)
   const page = await list('regex-approvals', { limit: 20, offset: 0 })
   expect(page.items[0]?.pattern).toBe(payload.pattern)
+  expect(page.items[0]?.subject_name).toBe('试点群')
   expect(page.items[0]).not.toHaveProperty('reason')
   expect(page.items[0]).not.toHaveProperty('oa_applicant_open_id')
   expect((await detail('regex-approvals', row.id)).reason).toBe(payload.reason)
+})
+
+it('有登记名称时显示名称，否则显示主体 ID', () => {
+  expect(subjectName(summary)).toBe('试点群')
+  expect(subjectName({ ...summary, subject_name: null })).toBe('chat-fixture')
+  expect(subjectName({ subject_id: 'chat-fixture' })).toBe('chat-fixture')
 })

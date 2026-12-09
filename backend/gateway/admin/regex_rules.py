@@ -25,6 +25,7 @@ from .common import (
     list_page,
     management_session,
     mutation,
+    registered_subject_name,
     require,
     services,
 )
@@ -277,6 +278,7 @@ def approval_rows():
         RegexGrantRequest.decided_at,
         RegexGrantRule.subject_type,
         RegexGrantRule.subject_id,
+        registered_subject_name(RegexGrantRule.subject_type, RegexGrantRule.subject_id),
         RegexGrantRule.schema,
     ).join(RegexGrantRule, RegexGrantRule.id == RegexGrantRequest.rule_id)
 

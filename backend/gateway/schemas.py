@@ -219,6 +219,7 @@ class ApprovalSummary(UpdatedRecord):
     subject_type: SubjectType
     app_id: str
     subject_id: str
+    subject_name: str | None = None
     status: Literal["pending", "approved", "rejected"]
     requested_by: str | None
     oa_status: OAStatus | None = None
@@ -249,6 +250,10 @@ class Grant(UpdatedRecord):
     automatic_excluded: bool
     created_at: datetime
     revoked_at: datetime | None
+
+
+class PermissionRecord(Grant):
+    subject_name: str | None
 
 
 class GrantedSubjectObject(Grant):
@@ -490,6 +495,7 @@ class RegexApprovalSummary(RegexGrantRequest):
     rule_id: str
     subject_type: SubjectType
     subject_id: str
+    subject_name: str | None
     schema_name: str = Field(alias="schema")
     app_id: str
     requested_by: str | None

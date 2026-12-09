@@ -10,7 +10,7 @@ import RecordSheet from '@/components/RecordSheet.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
 import type { Permission } from '@/lib/contracts'
-import { displayTime, grantSourceLabel, subjectLabels } from '@/lib/display'
+import { displayTime, grantSourceLabel, subjectLabels, subjectName } from '@/lib/display'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 import { objectLabel } from '@/lib/validation'
@@ -25,7 +25,7 @@ const revokeOpen = ref(false)
 const notice = ref('')
 const columns: Column<Permission>[] = [
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
-  { key: 'subject_id', title: '主体 ID', mono: true, value: (row) => row.subject_id },
+  { key: 'subject_name', title: '主体名称', value: subjectName },
   { key: 'object_name', title: '授权对象', mono: true, value: objectLabel },
   { key: 'status', title: '状态' },
   {
@@ -43,6 +43,7 @@ const fields = computed(() => {
     ? [
         { label: '授权 ID', value: row.id },
         { label: '主体类型', value: subjectLabels[row.subject_type] },
+        { label: '主体名称', value: subjectName(row) },
         { label: '应用 ID', value: row.app_id },
         { label: '主体 ID', value: row.subject_id },
         { label: 'Schema', value: row.schema },
@@ -154,7 +155,7 @@ function revoked() {
     title="撤销对象权限"
     :description="
       revoking
-        ? `撤销 ${revoking.subject_id} 对 ${objectLabel(revoking)} 的授权。后续执行会按新的权限检查；历史审批记录保留。`
+        ? `撤销 ${subjectName(revoking)} 对 ${objectLabel(revoking)} 的授权。后续执行会按新的权限检查；历史审批记录保留。`
         : '撤销后不再使用此授权。'
     "
     submit-label="确认撤销"

@@ -802,8 +802,11 @@ def test_department_pilot(env: Environment) -> None:
             "group", "oc_pilot_group", ["orders", "order_summary"], requested_by=owner["id"]
         )
         assert pending["status"] == "pending"
-        assert "reason" not in pilot.get("approvals")["items"][0]
-        assert pilot.get(f"approvals/{pending['id']}")["reason"] == "department pilot"
+        summary = pilot.get("approvals")["items"][0]
+        assert "reason" not in summary
+        assert summary["subject_name"] == "Pilot group renamed"
+        assert pending["reason"] == "department pilot"
+        assert pending["subject_name"] == "Pilot group renamed"
         pilot.execute(expected=403, code="object_not_granted")
         pilot.post(
             f"approvals/{pending['id']}/decisions",
@@ -846,6 +849,7 @@ def test_department_pilot(env: Environment) -> None:
         assert sorted(response.status_code for response in outcomes) == [201, 409]
         grants = pilot.get("permissions")["items"]
         assert len(grants) == 2 and all(row["updated_at"] for row in grants)
+        assert {row["subject_name"] for row in grants} == {"Pilot group renamed"}
         with psycopg.connect(env.settings.management_dsn) as conn:
             grant_id = grants[0]["id"]
             stamp = conn.execute(
@@ -1232,6 +1236,22 @@ def test_department_pilot(env: Environment) -> None:
             assert client.get("/api/admin/auth/me", headers=headers).status_code == 401
         pilot.delete(f"execution-tokens/{token['id']}")
         pilot.execute(expected=401, code="invalid_execution_token")
+
+        # The same ID can be registered for both subject types without mixing their names.
+        pilot.post(
+            "feishu-subjects",
+            {"subject_type": "person", "subject_id": "oc_pilot_group", "name": "Pilot person"},
+        )
+        historical = pilot.legacy_application(
+            "person", "oc_pilot_group", ["orders"], requested_by=owner["id"]
+        )
+        assert historical["subject_name"] == "Pilot person"
+        matching = [
+            row["subject_name"]
+            for row in pilot.get("approvals")["items"]
+            if row["id"] == historical["id"]
+        ]
+        assert matching == ["Pilot person"]
 
 
 @pytest.mark.integration
@@ -3120,7 +3140,9 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             row for row in pilot.get("regex-approvals")["items"] if row["id"] == approval["id"]
         )
         assert "reason" not in summary and "oa_applicant_open_id" not in summary
-        assert pilot.get(f"regex-approvals/{approval['id']}")["pattern"] == pattern
+        assert summary["subject_name"] == "Regex group"
+        detail = pilot.get(f"regex-approvals/{approval['id']}")
+        assert detail["pattern"] == pattern and detail["subject_name"] == "Regex group"
         assert rule["active_pattern"] is None
         newer = "ou_" + uuid4().hex
         pilot.execute(ALL_TABLE_METADATA, context={**context, "sender_open_id": newer}, token=token)

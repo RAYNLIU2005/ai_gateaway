@@ -21,6 +21,7 @@ from .common import (
     list_page,
     management_session,
     mutation,
+    registered_subject_name,
     require,
     services,
 )
@@ -82,10 +83,14 @@ def grant_rows():
     )
 
 
-@router.get("/permissions", response_model=s.Page[s.Grant])
+@router.get("/permissions", response_model=s.Page[s.PermissionRecord])
 def grants(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
     require(admin, *RECORD_READ_ROLES)
-    query = grant_rows().order_by(ObjectGrant.created_at.desc(), ObjectGrant.id.desc())
+    query = (
+        grant_rows()
+        .add_columns(registered_subject_name(ObjectGrant.subject_type, ObjectGrant.subject_id))
+        .order_by(ObjectGrant.created_at.desc(), ObjectGrant.id.desc())
+    )
     return list_page(request, query, limit, offset)
 
 

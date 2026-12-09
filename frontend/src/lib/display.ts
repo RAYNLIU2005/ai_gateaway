@@ -3,6 +3,7 @@ import type {
   OAStatus,
   Permission,
   RegexGrantRule,
+  Subject,
   SubjectType,
 } from './contracts'
 
@@ -22,6 +23,8 @@ export const displayTime = (value: string | null | undefined) => {
   return Number.isNaN(parsed.valueOf()) ? value : time.format(parsed)
 }
 export const subjectLabels: Record<SubjectType, string> = { group: '飞书群', person: '私聊用户' }
+export const subjectName = (row: Pick<Subject, 'subject_name' | 'subject_id'>) =>
+  row.subject_name || row.subject_id
 export const kindLabel = (kind: string) =>
   ({
     table: '表',
