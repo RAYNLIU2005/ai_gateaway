@@ -143,6 +143,7 @@ export interface ApprovalSummary extends Subject, UpdatedRecord {
   id: Identifier
   status: string
   requested_by: Identifier | null
+  requested_by_name?: string | null
   oa_status: OAStatus | null
   created_at: string
   decided_at: string | null
@@ -292,6 +293,7 @@ export interface RegexApprovalInput extends GrantSubject, RegexGrantDraft {
 export interface RegexApprovalSummary extends RegexGrantRequest, Subject, RegexGrantDraft {
   rule_id: string
   requested_by: Identifier | null
+  requested_by_name?: string | null
 }
 
 export interface RegexApprovalRecord extends RegexApprovalSummary {

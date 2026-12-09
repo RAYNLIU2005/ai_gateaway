@@ -20,6 +20,7 @@ import type {
   RegexApprovalSummary,
 } from '@/lib/contracts'
 import {
+  approvalOperatorName,
   approvalSourceLabel,
   displayTime,
   oaStatusLabel,
@@ -43,6 +44,7 @@ const regexColumns: Column<RegexApprovalSummary>[] = [
   { key: 'id', title: '审批 ID', mono: true, value: (row) => row.id },
   { key: 'status', title: '飞书状态', value: regexOAStatus },
   { key: 'source', title: '来源', value: regexSource },
+  { key: 'requested_by', title: '后台操作者', value: approvalOperatorName },
   {
     key: 'subject',
     title: '主体',
@@ -71,7 +73,7 @@ const regexFields = computed(() => {
         },
         { label: '申请范围', value: '当前及未来匹配的对象' },
         { label: '申请理由', value: row.reason },
-        { label: '后台操作者', value: row.requested_by },
+        { label: '后台操作者', value: approvalOperatorName(row) },
         { label: '飞书发起人', value: row.oa_applicant_open_id },
         { label: '飞书实例 ID', value: row.oa_instance_code },
         { label: '同步错误码', value: row.oa_error },
@@ -111,7 +113,7 @@ const columns: Column<ApprovalSummary>[] = [
   { key: 'oa_status', title: '飞书状态', value: (row) => oaStatusLabel(row.oa_status) },
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
   { key: 'subject_name', title: '主体名称', value: subjectName },
-  { key: 'requested_by', title: '后台操作者', value: (row) => row.requested_by },
+  { key: 'requested_by', title: '后台操作者', value: approvalOperatorName },
   { key: 'decided_at', title: '审批时间', value: (row) => displayTime(row.decided_at) },
   { key: 'created_at', title: '申请时间', value: (row) => displayTime(row.created_at) },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
@@ -136,7 +138,7 @@ const fields = computed(() => {
         { label: '主体 ID', value: row.subject_id },
         { label: '拟授予对象', value: row.objects.map(objectLabel).join('\n') },
         { label: '申请理由', value: row.reason },
-        { label: '后台操作者', value: row.requested_by },
+        { label: '后台操作者', value: approvalOperatorName(row) },
         ...(row.oa_status ? [{ label: '飞书发起人', value: row.oa_applicant_open_id }] : []),
         { label: '申请时间', value: displayTime(row.created_at) },
         { label: '审批人', value: row.oa_status ? '飞书 OA' : row.decided_by },

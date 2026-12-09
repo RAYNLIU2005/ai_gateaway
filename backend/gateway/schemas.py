@@ -222,6 +222,7 @@ class ApprovalSummary(UpdatedRecord):
     subject_name: str | None = None
     status: Literal["pending", "approved", "rejected"]
     requested_by: str | None
+    requested_by_name: str | None = None
     oa_status: OAStatus | None = None
     created_at: datetime
     decided_at: datetime | None
@@ -499,6 +500,7 @@ class RegexApprovalSummary(RegexGrantRequest):
     schema_name: str = Field(alias="schema")
     app_id: str
     requested_by: str | None
+    requested_by_name: str | None = None
 
 
 class RegexApprovalRecord(RegexApprovalSummary):

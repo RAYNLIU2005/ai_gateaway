@@ -71,6 +71,9 @@ export function approvalSourceLabel(row: Pick<ApprovalSummary, 'requested_by' | 
   if (!row.oa_status) return '历史本地审批'
   return row.requested_by ? '管理后台 / 飞书 OA' : 'Agent / 飞书 OA'
 }
+export const approvalOperatorName = (
+  row: Pick<ApprovalSummary, 'requested_by' | 'requested_by_name'>,
+) => row.requested_by_name || row.requested_by
 export const show = (value: unknown): string => {
   if (value == null || value === '') return '—'
   if (typeof value === 'object') return JSON.stringify(value, null, 2)

@@ -160,6 +160,7 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
     'schema',
     'app_id',
     'requested_by',
+    'requested_by_name',
   ],
   approvals: [
     'id',
@@ -169,6 +170,7 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
     'subject_name',
     'status',
     'requested_by',
+    'requested_by_name',
     'oa_status',
     'created_at',
     'decided_at',

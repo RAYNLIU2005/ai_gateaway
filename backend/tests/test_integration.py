@@ -805,8 +805,11 @@ def test_department_pilot(env: Environment) -> None:
         summary = pilot.get("approvals")["items"][0]
         assert "reason" not in summary
         assert summary["subject_name"] == "Pilot group renamed"
+        assert summary["requested_by"] == owner["id"]
+        assert summary["requested_by_name"] == env.owner_username
         assert pending["reason"] == "department pilot"
         assert pending["subject_name"] == "Pilot group renamed"
+        assert pending["requested_by_name"] == env.owner_username
         pilot.execute(expected=403, code="object_not_granted")
         pilot.post(
             f"approvals/{pending['id']}/decisions",
@@ -3141,8 +3144,11 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
         )
         assert "reason" not in summary and "oa_applicant_open_id" not in summary
         assert summary["subject_name"] == "Regex group"
+        assert summary["requested_by"] == owner["id"]
+        assert summary["requested_by_name"] == env.owner_username
         detail = pilot.get(f"regex-approvals/{approval['id']}")
         assert detail["pattern"] == pattern and detail["subject_name"] == "Regex group"
+        assert detail["requested_by_name"] == env.owner_username
         assert rule["active_pattern"] is None
         newer = "ou_" + uuid4().hex
         pilot.execute(ALL_TABLE_METADATA, context={**context, "sender_open_id": newer}, token=token)
@@ -3276,7 +3282,11 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
                 ).status_code
                 == 404
             )
-            assert pilot.get(f"regex-approvals/{agent_job['id']}")["oa_applicant_open_id"] == newer
+            agent_detail = pilot.get(f"regex-approvals/{agent_job['id']}")
+            assert agent_detail["oa_applicant_open_id"] == newer
+            assert (
+                agent_detail["requested_by"] is None and agent_detail["requested_by_name"] is None
+            )
             pilot.delete(item)
             pilot.execute(context=context, token=token, expected=403)
             expected_applicant = newer

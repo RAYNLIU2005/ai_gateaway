@@ -18,6 +18,7 @@ from .common import (
     list_page,
     management_session,
     mutation,
+    registered_admin_name,
     registered_subject_name,
     require,
     services,
@@ -38,6 +39,7 @@ def approvals(request: Request, admin: User, limit: Limit = 25, offset: Offset =
         registered_subject_name(Approval.subject_type, Approval.subject_id),
         Approval.status,
         Approval.requested_by,
+        registered_admin_name(Approval.requested_by),
         Approval.oa_status,
         Approval.created_at,
         Approval.updated_at,
@@ -51,7 +53,9 @@ def get_approval(entry_id: ID, request: Request, admin: User):
     require(admin, *RECORD_READ_ROLES)
     with management_session(request) as session:
         query = select(
-            Approval.__table__, registered_subject_name(Approval.subject_type, Approval.subject_id)
+            Approval.__table__,
+            registered_subject_name(Approval.subject_type, Approval.subject_id),
+            registered_admin_name(Approval.requested_by),
         ).where(Approval.id == entry_id)
         return found(session.execute(query).mappings().one_or_none())
 

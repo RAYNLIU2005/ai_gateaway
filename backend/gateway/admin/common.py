@@ -80,6 +80,15 @@ def found(row: T | None) -> T:
     return row
 
 
+def registered_admin_name(admin_id: InstrumentedAttribute[str | None]):
+    return (
+        select(Administrator.username)
+        .where(Administrator.id == admin_id)
+        .scalar_subquery()
+        .label("requested_by_name")
+    )
+
+
 def registered_subject_name(
     subject_type: InstrumentedAttribute[str], subject_id: InstrumentedAttribute[str]
 ):
