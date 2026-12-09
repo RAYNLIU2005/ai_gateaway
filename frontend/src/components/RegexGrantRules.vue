@@ -5,6 +5,7 @@ import ErrorNotice from '@/components/ErrorNotice.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import RecordSheet from '@/components/RecordSheet.vue'
 import RegexGrantPagination from '@/components/RegexGrantPagination.vue'
+import RegexGrantTable from '@/components/RegexGrantTable.vue'
 import { Button } from '@/components/ui/button'
 import { adminApi } from '@/lib/api'
 import type {
@@ -17,13 +18,7 @@ import type {
   RegexGrantRequest,
   RegexGrantRule,
 } from '@/lib/contracts'
-import {
-  displayTime,
-  kindLabel,
-  oaStatusLabel,
-  regexRuleStatus,
-  subjectLabels,
-} from '@/lib/display'
+import { displayTime, kindLabel, oaStatusLabel, subjectLabels } from '@/lib/display'
 import { may, session } from '@/lib/session'
 
 const props = defineProps<{ subject: FeishuSubject }>()
@@ -408,68 +403,38 @@ function acted() {
         <RegexGrantPagination :page="preview" :disabled="busy" @page="showPreview" />
       </div>
     </section>
-    <ul v-if="rules?.items.length" class="grid gap-2" aria-label="主体正则规则">
-      <li
-        v-for="rule in rules.items"
-        :key="rule.id"
-        class="grid min-w-0 gap-2 rounded-lg border p-3 text-sm"
-      >
-        <div class="flex flex-wrap justify-between gap-2">
-          <b class="break-all">{{ rule.schema }} · {{ rule.app_id }}</b>
-          <span class="rounded-md bg-muted px-2 py-0.5">{{ regexRuleStatus(rule) }}</span>
-        </div>
-        <p v-if="rule.active_pattern" class="break-all">
-          生效版本 {{ rule.active_generation }}：<code>{{ rule.active_pattern }}</code>
-        </p>
-        <p
-          v-if="
-            rule.requested_pattern &&
-            (!rule.active_pattern || rule.oa_status === 'pending' || rule.approved_pattern)
-          "
-          class="break-all"
+    <RegexGrantTable v-if="rules?.items.length" :rules="rules.items">
+      <template #actions="{ rule }">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          :disabled="busy"
+          @click="showDetails(rule)"
+          >排除与审批历史</Button
         >
-          申请表达式：<code>{{ rule.requested_pattern }}</code>
-        </p>
-        <p class="text-muted-foreground">
-          最近对账：{{ displayTime(rule.last_sync_at) }} · {{ oaStatusLabel(rule.oa_status) }}
-        </p>
-        <p v-if="rule.oa_error" class="text-destructive">审批同步异常：{{ rule.oa_error }}</p>
-        <p v-if="rule.last_sync_error" class="text-destructive">
-          授权对账失败，未写入部分权限。请检查管理库与审计状态，后台会重试。
-        </p>
-        <div class="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            :disabled="busy"
-            @click="showDetails(rule)"
-            >排除与审批历史</Button
-          >
-          <Button
-            v-if="owner && rule.schema_allowed && appOptions.includes(rule.app_id)"
-            type="button"
-            size="sm"
-            variant="outline"
-            :disabled="busy || rule.oa_status === 'pending' || !!rule.approved_pattern"
-            @click="start(rule)"
-            >修改 / 重新启用</Button
-          >
-          <Button
-            v-if="
-              owner &&
-              (rule.active_pattern || rule.approved_pattern || rule.oa_status === 'pending')
-            "
-            type="button"
-            size="sm"
-            variant="ghost"
-            :disabled="busy"
-            @click="startAction({ kind: 'disable', rule })"
-            >停用</Button
-          >
-        </div>
-      </li>
-    </ul>
+        <Button
+          v-if="owner && rule.schema_allowed && appOptions.includes(rule.app_id)"
+          type="button"
+          size="sm"
+          variant="outline"
+          :disabled="busy || rule.oa_status === 'pending' || !!rule.approved_pattern"
+          @click="start(rule)"
+          >修改 / 重新启用</Button
+        >
+        <Button
+          v-if="
+            owner && (rule.active_pattern || rule.approved_pattern || rule.oa_status === 'pending')
+          "
+          type="button"
+          size="sm"
+          variant="ghost"
+          :disabled="busy"
+          @click="startAction({ kind: 'disable', rule })"
+          >停用</Button
+        >
+      </template>
+    </RegexGrantTable>
     <p v-else-if="rules" class="text-sm text-muted-foreground">此主体尚未配置正则授权规则。</p>
     <p v-else-if="busy" role="status" class="text-sm text-muted-foreground">正在读取规则…</p>
     <RegexGrantPagination v-if="rules" :page="rules" :disabled="busy" @page="refresh" />
