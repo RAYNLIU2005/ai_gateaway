@@ -4,9 +4,9 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from typing import cast
+from collections.abc import AsyncIterator, Coroutine
+from contextlib import AsyncExitStack, asynccontextmanager
+from typing import Any, cast
 from uuid import uuid4
 
 import psycopg
@@ -42,6 +42,7 @@ from .db import (
 )
 from .errors import ApiError
 from .identity import Directory
+from .json_input import unique_json_object
 
 log = logging.getLogger("gateway")
 DATABASE_ERRORS = (psycopg.Error, DBAPIError, PoolTimeout, TooManyRequests)
@@ -72,15 +73,6 @@ async def denied_input(sv: Services, path: str, rid: str, error: ApiError) -> JS
             log.warning("authorized object denial audit unavailable request_id=%s", rid)
             error = ApiError(503, "audit_unavailable", "The authorized object list is unavailable")
     return error_response(rid, error)
-
-
-def json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    output: dict[str, object] = {}
-    for key, value in pairs:
-        if key in output:
-            raise ValueError("Duplicate JSON key")
-        output[key] = value
-    return output
 
 
 def reject_constant(_value: str) -> None:
@@ -175,7 +167,7 @@ class RequestBoundary:
             try:
                 json.loads(
                     body.decode("utf-8"),
-                    object_pairs_hook=json_object,
+                    object_pairs_hook=unique_json_object,
                     parse_constant=reject_constant,
                 )
             except (ValueError, RecursionError):
@@ -210,10 +202,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         # The driver does not control the public errors or application logs.
         logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
-        management = management_pool(config)
-        business = execution_pool(config)
-        orm = management_engine(management)
-        try:
+        async with AsyncExitStack() as resources:
+            management = management_pool(config)
+            resources.push_async_callback(run_in_threadpool, management.close)
+            business = execution_pool(config)
+            resources.push_async_callback(business.close)
+            orm = management_engine(management)
+            resources.push_async_callback(run_in_threadpool, orm.dispose)
             await run_in_threadpool(management.open, wait=True)
             await run_in_threadpool(
                 verify_management_tenant,
@@ -231,26 +226,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 orm,
             )
             stop_background = asyncio.Event()
-            catalog_task = asyncio.create_task(
-                catalog.run(
-                    config,
-                    management,
-                    stop_background,
-                    lambda: regex_grants.refresh(app.state.services),
-                )
-            )
-            retention_task = asyncio.create_task(sql_retention.run(management, stop_background))
-            oa_task = asyncio.create_task(oa_approvals.run(app.state.services, stop_background))
-            regex_oa_task = asyncio.create_task(regex_oa.run(app.state.services, stop_background))
+            workers: list[asyncio.Task[None]] = []
+
+            def start(coro: Coroutine[Any, Any, None]) -> None:
+                workers.append(asyncio.create_task(coro))
+
             try:
+                start(
+                    catalog.run(
+                        config,
+                        management,
+                        stop_background,
+                        lambda: regex_grants.refresh(app.state.services),
+                    )
+                )
+                start(sql_retention.run(management, stop_background))
+                start(oa_approvals.run(app.state.services, stop_background))
+                start(regex_oa.run(app.state.services, stop_background))
                 yield
             finally:
+                # One failed poller must not cancel a sibling's in-flight thread/DB work.
+                # Join even partially started sets, then report failures before closing pools.
                 stop_background.set()
-                await asyncio.gather(catalog_task, retention_task, oa_task, regex_oa_task)
-        finally:
-            await business.close()
-            await run_in_threadpool(orm.dispose)
-            await run_in_threadpool(management.close)
+                outcomes = await asyncio.gather(*workers, return_exceptions=True)
+                failures = [result for result in outcomes if isinstance(result, BaseException)]
+                if failures:
+                    raise BaseExceptionGroup("Gateway background worker failure", failures)
 
     app = FastAPI(
         title="AI Chat SQL Gateway",

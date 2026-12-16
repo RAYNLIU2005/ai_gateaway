@@ -246,3 +246,31 @@ def test_metadata_scans_in_ctes_and_nested_queries_use_the_same_scope():
     assert prepared.metadata_views == {"tables"}
     assert prepared.statement.count("AS MATERIALIZED") == 2
     assert prepared.statement.count("$1") == 2
+
+
+def test_inspection_views_share_server_parameter_and_preserve_direct_references():
+    prepared = prepare_sql(
+        "SELECT c.column_name FROM information_schema.warehouse_tables t "
+        "JOIN information_schema.warehouse_columns c USING (table_schema, table_name) "
+        "JOIN sales.orders o ON o.id = $1",
+        1,
+    )
+    assert prepared.references == {("sales", "orders")}
+    assert prepared.metadata_views == {"warehouse_tables", "warehouse_columns"}
+    assert prepared.statement.count("$2") == 2
+    assert prepared.statement.count("AS MATERIALIZED") == 2
+
+
+@pytest.mark.parametrize("expr", ["label", "lower(label)::pg_catalog.text"])
+def test_sample_requires_direct_text_cast(expr):
+    with pytest.raises(SqlPolicyError):
+        prepare_sql(f"SELECT pg_catalog.left({expr}, 513) FROM sales.orders", 0)
+
+
+@pytest.mark.parametrize("limit", ["512", "514", "$1"])
+def test_sample_requires_fixed_sentinel_width(limit):
+    with pytest.raises(SqlPolicyError):
+        prepare_sql(
+            f"SELECT pg_catalog.left(label::pg_catalog.text, {limit}) FROM sales.orders",
+            int(limit == "$1"),
+        )

@@ -951,6 +951,29 @@ def test_department_pilot(env: Environment) -> None:
                     WHERE schema='pilot' ORDER BY object_name
                     """).fetchall() == [("order_summary", 2), ("orders", 2)]
 
+        assert pilot.execute(
+            "SELECT table_name, kind FROM information_schema.warehouse_tables ORDER BY table_name"
+        ).json()["rows"] == [["order_summary", "view"], ["orders", "table"]]
+        inspection = (
+            "SELECT column_name, not_null FROM information_schema.warehouse_columns "
+            "WHERE table_name = $1 ORDER BY ordinal_position"
+        )
+        assert pilot.execute(inspection, parameters=["orders"]).json()["rows"] == [
+            ["id", True],
+            ["label", True],
+        ]
+        assert pilot.execute(inspection, parameters=["denied"]).json()["rows"] == []
+        assert pilot.execute(
+            "SELECT transaction_read_only FROM information_schema.warehouse_connection"
+        ).json()["rows"] == [[True]]
+        sample = (
+            "SELECT pg_catalog.left(label::pg_catalog.text, 513) FROM pilot.orders WHERE id = 1"
+        )
+        assert pilot.execute(sample).json()["rows"] == [["alpha"]]
+        pilot.execute(
+            sample.replace("pilot.orders", "pilot.denied"), expected=403, code="object_not_granted"
+        )
+
         original = "-- synthetic audit fixture\nSELECT id,label FROM pilot.orders WHERE id >= $1 ORDER BY id  "
         response = pilot.execute(original, parameters=[1])
         result = response.json()

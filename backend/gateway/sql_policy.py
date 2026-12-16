@@ -106,6 +106,17 @@ _CAST_TYPES = frozenset(
 )
 _SYSTEM_COLUMNS = frozenset({"tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"})
 _METADATA_FIELDS = {
+    "warehouse_connection": ("database", "username", "transaction_read_only", "tls"),
+    "warehouse_tables": ("table_schema", "table_name", "kind"),
+    "warehouse_columns": (
+        "table_schema",
+        "table_name",
+        "column_name",
+        "ordinal_position",
+        "data_type",
+        "not_null",
+        "comment",
+    ),
     "tables": ("table_schema", "table_name", "table_type"),
     "columns": (
         "table_schema",
@@ -160,6 +171,22 @@ def _check_column(node: ast.ColumnRef, *, projection: bool) -> None:
 
 def _check_function(node: ast.FuncCall) -> None:
     name = _name_parts(node.funcname)
+    if (
+        name == ("pg_catalog", "left")
+        and len(node.args or ()) == 2
+        and isinstance(node.args[1], ast.A_Const)
+        and isinstance(node.args[0], ast.TypeCast)
+        and isinstance(node.args[0].arg, ast.ColumnRef)
+        and _name_parts(node.args[0].typeName.names) == ("pg_catalog", "text")
+        and not node.args[0].typeName.typmods
+        and not node.args[0].typeName.arrayBounds
+        and isinstance(node.args[1].val, ast.Integer)
+        and node.args[1].val.ival == 513
+        and not node.agg_star
+        and not node.agg_distinct
+        and not node.agg_filter
+    ):
+        return
     if len(name) != 1 and not (len(name) == 2 and name[0] == "pg_catalog"):
         raise SqlPolicyError("Only allowlisted pg_catalog functions are permitted")
     function = name[-1]
@@ -337,6 +364,46 @@ class _ScopeMetadata(Visitor):
 
     @staticmethod
     def _scan(name: str, scope_parameter: int) -> ast.SelectStmt:
+        if name.startswith("warehouse_"):
+            # The extra bind slot is minted by prepare_sql, never selected by the caller.
+            scope = f"${scope_parameter}::pg_catalog.jsonb"
+            if name == "warehouse_connection":
+                # Diagnostics for this backend/transaction only; no other session or DSN is exposed.
+                body = f"""SELECT current_database()::text AS database, current_user::text AS username,
+                        current_setting('transaction_read_only')::boolean AS transaction_read_only,
+                        (SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid()) AS tls
+                        WHERE pg_catalog.jsonb_typeof({scope})='array'"""
+            else:
+                common = f""" FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                        JOIN pg_catalog.jsonb_to_recordset({scope}) AS g(table_schema text,table_name text)
+                          ON n.nspname::text COLLATE pg_catalog."C"=g.table_schema AND c.relname::text COLLATE pg_catalog."C"=g.table_name """
+                visible = """ WHERE c.relkind IN ('r','p','f','m','v') AND has_schema_privilege(n.oid,'USAGE')
+                                AND has_any_column_privilege(c.oid,'SELECT') """
+                if name == "warehouse_columns":
+                    body = (
+                        """SELECT n.nspname::text AS table_schema,c.relname::text AS table_name,a.attname::text AS column_name,
+                              a.attnum AS ordinal_position,format_type(a.atttypid,a.atttypmod) AS data_type,
+                              a.attnotnull AS not_null,left(col_description(c.oid,a.attnum),512) AS comment"""
+                        + common
+                        + " JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid "
+                        + visible
+                        + " AND a.attnum>0 AND NOT a.attisdropped AND has_column_privilege(c.oid,a.attnum,'SELECT')"
+                    )
+                elif name == "warehouse_tables":
+                    body = (
+                        """SELECT n.nspname::text AS table_schema,c.relname::text AS table_name,
+                              CASE c.relkind WHEN 'p' THEN 'partitioned table' WHEN 'm' THEN 'materialized view'
+                              WHEN 'v' THEN 'view' WHEN 'f' THEN 'foreign table' ELSE 'table' END AS kind"""
+                        + common
+                        + visible
+                    )
+                else:
+                    raise SqlPolicyError("Unknown inspection metadata operation")
+            stmt = parse_sql(
+                f"WITH visible_metadata AS MATERIALIZED ({body}) SELECT * FROM visible_metadata"
+            )[0].stmt
+            assert isinstance(stmt, ast.SelectStmt)
+            return stmt
         fields = ", ".join(f"source.{field}" for field in _METADATA_FIELDS[name])
         # A MATERIALIZED fence prevents user expressions from being pushed below the
         # grant filter. Names are compared bytewise, not with database collation.
