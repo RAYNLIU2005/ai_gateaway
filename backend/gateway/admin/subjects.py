@@ -18,6 +18,7 @@ from .common import (
     list_page,
     mutation,
     require,
+    services,
 )
 from .models import FeishuSubject
 
@@ -48,6 +49,28 @@ def subjects(
             )
         )
     return list_page(request, query, limit, offset)
+
+
+@router.get("/person/{subject_id}/shared-access", response_model=s.SharedPersonalAccess)
+def shared_access(subject_id: SubjectID, request: Request, _admin: User):
+    sv = services(request)
+    with sv.management.connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT i.union_id, i.app_id, i.open_id,
+                   CASE WHEN i.disabled_at IS NOT NULL THEN 'disabled'
+                        ELSE 'enabled' END AS status,
+                   i.verified_at
+            FROM feishu_user_mapping i
+            WHERE EXISTS (
+                SELECT 1 FROM feishu_user_mapping own
+                WHERE own.union_id = i.union_id AND own.open_id = %s
+            )
+            ORDER BY i.union_id, i.app_id, i.open_id
+            """,
+            (subject_id,),
+        ).fetchall()
+    return {"items": rows}
 
 
 @router.post("", status_code=201, response_model=s.FeishuSubject)

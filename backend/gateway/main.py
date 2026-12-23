@@ -41,6 +41,7 @@ from .db import (
     verify_management_tenant,
 )
 from .errors import ApiError
+from .feishu_user_sync import FeishuContactClient
 from .identity import Directory
 from .json_input import unique_json_object
 
@@ -224,6 +225,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 business,
                 asyncio.Semaphore(config.execution_concurrency),
                 orm,
+                {
+                    app_id: FeishuContactClient(app_id, secret)
+                    for app_id, secret in config.feishu_mapping_secrets.items()
+                },
             )
             stop_background = asyncio.Event()
             workers: list[asyncio.Task[None]] = []

@@ -26,10 +26,14 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout, TooManyRequests
 from starlette.concurrency import run_in_threadpool
 
+from .app_registry import check_app
 from .audit import record
 from .db import Services
 from .errors import ApiError
+from .feishu_user_sync import mapped_union_id, register_mapping
+from .personal_access import GrantSubject, grant_subject
 from .schemas import (
+    AppCapability,
     ApprovedObject,
     AuthorizedObjectsQuery,
     AuthorizedObjectsResult,
@@ -89,6 +93,7 @@ def write_admission(
     grants: list[str],
     metadata_views: frozenset[str],
     error: ApiError | None,
+    subject: GrantSubject | None,
 ) -> None:
     token_id = token["id"] if token else None
     conn.execute(
@@ -118,12 +123,14 @@ def write_admission(
             error is not None,
         ),
     )
-    details: dict[str, Any] = {"policy_version": POLICY_VERSION}
+    details: dict[str, Any] = {"policy_version": POLICY_VERSION, "tool": "query_sql"}
     if error:
         details["reason"] = error.code
     if ctx is not None:
         subject_type, subject_id = ctx.subject()
         details.update({"subject_type": subject_type, "subject_id": subject_id})
+    if subject is not None and subject.union_id is not None:
+        details["union_id"] = subject.union_id
     if grants:
         details["grant_ids"] = grants
     if metadata_views:
@@ -138,19 +145,35 @@ def write_admission(
     )
 
 
-def resolve_grants(conn: Conn, ctx: FeishuContext, refs: frozenset[tuple[str, str]]) -> list[str]:
-    subject_type, subject_id = ctx.subject()
+def resolve_grants(
+    conn: Conn, subject: GrantSubject, refs: frozenset[tuple[str, str]]
+) -> list[str]:
     ids: list[str] = []
     for schema, name in sorted(refs):
-        row = conn.execute(
-            """
-            SELECT g.id FROM object_grants g
-            JOIN approved_objects o ON o.schema=g.schema AND o.object_name=g.object_name
-            WHERE g.subject_type=%s AND g.app_id=%s AND g.subject_id=%s
-              AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
-            """,
-            (subject_type, ctx.app_id, subject_id, schema, name),
-        ).fetchone()
+        if subject.union_id is None:
+            row = conn.execute(
+                """
+                SELECT g.id FROM object_grants g
+                JOIN approved_objects o ON o.schema=g.schema AND o.object_name=g.object_name
+                WHERE g.subject_type=%s AND g.app_id=%s AND g.subject_id=%s
+                  AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
+                """,
+                (*subject.key(), schema, name),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT g.id FROM object_grants g
+                JOIN feishu_user_mapping m
+                  ON m.union_id=%s AND m.app_id=g.app_id AND m.open_id=g.subject_id
+                JOIN approved_objects o ON o.schema=g.schema AND o.object_name=g.object_name
+                WHERE g.subject_type='person' AND m.disabled_at IS NULL
+                  AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
+                ORDER BY g.app_id, g.subject_id, g.id
+                LIMIT 1
+                """,
+                (subject.union_id, schema, name),
+            ).fetchone()
         if row is None:
             raise ApiError(
                 403, "object_not_granted", "At least one referenced object is not authorized"
@@ -159,26 +182,39 @@ def resolve_grants(conn: Conn, ctx: FeishuContext, refs: frozenset[tuple[str, st
     return ids
 
 
-def effective_objects(conn: Conn, ctx: FeishuContext) -> list[dict[str, Any]]:
-    subject_type, subject_id = ctx.subject()
+def effective_objects(conn: Conn, subject: GrantSubject) -> list[dict[str, Any]]:
+    if subject.union_id is None:
+        return conn.execute(
+            """
+            SELECT o.schema, o.object_name, o.kind FROM object_grants AS g
+            JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
+            WHERE g.subject_type=%s AND g.app_id=%s AND g.subject_id=%s
+              AND g.revoked_at IS NULL
+              AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'
+              AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
+            ORDER BY o.schema, o.object_name
+            """,
+            subject.key(),
+        ).fetchall()
     return conn.execute(
         """
-        SELECT o.schema, o.object_name, o.kind FROM object_grants AS g
+        SELECT DISTINCT o.schema, o.object_name, o.kind FROM object_grants AS g
+        JOIN feishu_user_mapping m
+          ON m.union_id=%s AND m.app_id=g.app_id AND m.open_id=g.subject_id
         JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
-        WHERE g.subject_type=%s AND g.app_id=%s AND g.subject_id=%s
-          AND g.revoked_at IS NULL
+        WHERE g.subject_type='person' AND m.disabled_at IS NULL AND g.revoked_at IS NULL
           AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'
           AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
         ORDER BY o.schema, o.object_name
         """,
-        (subject_type, ctx.app_id, subject_id),
+        (subject.union_id,),
     ).fetchall()
 
 
-def metadata_scope(conn: Conn, ctx: FeishuContext) -> list[dict[str, str]]:
+def metadata_scope(conn: Conn, subject: GrantSubject) -> list[dict[str, str]]:
     return [
         {"table_schema": row["schema"], "table_name": row["object_name"]}
-        for row in effective_objects(conn, ctx)
+        for row in effective_objects(conn, subject)
     ]
 
 
@@ -204,6 +240,36 @@ def require_agent_scope(
     return token
 
 
+def sync_private_sender(
+    sv: Services, rid: str, authorization: list[str], ctx: FeishuContext, capability: AppCapability
+) -> ApiError | None:
+    contact = sv.feishu_contacts.get(ctx.app_id)
+    if contact is None or ctx.chat_type != "p2p":
+        return None
+    try:
+        with sv.management.connection() as conn:
+            require_agent_scope(lookup_agent_token(conn, authorization), app_id=ctx.app_id)
+            check_app(conn, sv.settings, ctx, capability)
+            if mapped_union_id(conn, ctx) is not None:
+                return None
+        # Release the connection before making outbound HTTP requests.
+        identity = contact.lookup(ctx.sender_open_id)
+        with sv.management.connection() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(740617092)")
+            token = require_agent_scope(lookup_agent_token(conn, authorization), app_id=ctx.app_id)
+            check_app(conn, sv.settings, ctx, capability)
+            register_mapping(
+                conn,
+                ctx,
+                identity,
+                request_id=rid,
+                token_id=token["id"],
+            )
+    except ApiError as exc:
+        return exc
+    return None
+
+
 def record_authorized_objects(
     conn: Conn,
     rid: str,
@@ -211,14 +277,33 @@ def record_authorized_objects(
     *,
     object_count: int = 0,
     error_code: str | None = None,
+    union_id: str | None = None,
+    ctx: FeishuContext | None = None,
+    source: str | None = None,
 ) -> None:
+    details: dict[str, Any] = (
+        {"reason": error_code} if error_code else {"object_count": object_count}
+    )
+    details["tool"] = "list_tables"
+    if ctx is not None:
+        kind, sid = ctx.subject()
+        details.update(
+            app_id=ctx.app_id,
+            subject_type=kind,
+            subject_id=sid,
+            chat_type=ctx.chat_type,
+            message_id=ctx.message_id,
+            source_id=source,
+        )
+    if union_id is not None:
+        details["union_id"] = union_id
     record(
         conn,
         request_id=rid,
         actor=f"agent:{token_id}" if token_id else "unknown",
         action="sql_authorized_objects.denied" if error_code else "sql_authorized_objects.listed",
         resource=rid,
-        details={"reason": error_code} if error_code else {"object_count": object_count},
+        details=details,
     )
 
 
@@ -231,14 +316,22 @@ def list_authorized_objects(
     sv: Services, rid: str, authorization: list[str], payload: AuthorizedObjectsQuery
 ) -> AuthorizedObjectsResult:
     ctx = payload.feishu_context
+    mapping_error = sync_private_sender(sv, rid, authorization, ctx, "list_tables")
     error: ApiError | None = None
     items: list[ApprovedObject] = []
+    subject: GrantSubject | None = None
     with sv.management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         token = lookup_agent_token(conn, authorization)
+        trusted_context = None
         try:
             require_agent_scope(token, app_id=ctx.app_id)
-            items = [ApprovedObject.model_validate(row) for row in effective_objects(conn, ctx)]
+            trusted_context = ctx
+            check_app(conn, sv.settings, ctx, "list_tables")
+            if mapping_error:
+                raise mapping_error
+            subject = grant_subject(conn, ctx)
+            items = [ApprovedObject.model_validate(row) for row in effective_objects(conn, subject)]
         except ApiError as exc:
             error = exc
         record_authorized_objects(
@@ -247,6 +340,9 @@ def list_authorized_objects(
             token["id"] if token else None,
             object_count=len(items),
             error_code=error.code if error else None,
+            union_id=subject.union_id if subject else None,
+            ctx=trusted_context,
+            source=sv.settings.source_id,
         )
     if error:
         raise error
@@ -257,6 +353,7 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
     token: dict[str, Any] | None = None
     tenant_key = sv.settings.feishu_tenant_key
     trusted_context: FeishuContext | None = None
+    subject: GrantSubject | None = None
     shape: str | None = None
     source: str | None = None
     grants: list[str] = []
@@ -264,6 +361,7 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
     scope: list[dict[str, str]] | None = None
     error: ApiError | None = None
     statement: str | None = None
+    mapping_error = sync_private_sender(sv, rid, authorization, payload.feishu_context, "query_sql")
     with sv.management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         token = lookup_agent_token(conn, authorization)
@@ -272,6 +370,9 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
             require_agent_scope(token, app_id=ctx.app_id)
             trusted_context = ctx
             source = sv.settings.source_id
+            check_app(conn, sv.settings, ctx, "query_sql")
+            if mapping_error:
+                raise mapping_error
             try:
                 prepared = prepare_sql(payload.sql, len(payload.parameters))
                 if len(prepared.references) > 64:
@@ -283,9 +384,12 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
                 raise ApiError(
                     422, "unsupported_sql", "SQL is outside the supported read-only subset"
                 ) from None
-            grants = resolve_grants(conn, ctx, prepared.references)
             if metadata_views:
-                scope = metadata_scope(conn, ctx)
+                check_app(conn, sv.settings, ctx, "metadata_read")
+            subject = grant_subject(conn, ctx)
+            grants = resolve_grants(conn, subject, prepared.references)
+            if metadata_views:
+                scope = metadata_scope(conn, subject)
         except ApiError as exc:
             error = exc
         write_admission(
@@ -299,6 +403,7 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
             grants,
             metadata_views,
             error,
+            subject,
         )
         if source is not None:
             ciphertext = sv.settings.sql_original_cipher.encrypt((rid + payload.sql).encode())

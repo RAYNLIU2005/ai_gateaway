@@ -18,7 +18,7 @@ import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
-import type { ExecutionToken } from '@/lib/contracts'
+import { appStatuses, type ExecutionToken } from '@/lib/contracts'
 import { displayTime } from '@/lib/display'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
@@ -27,6 +27,11 @@ import { limits, parseDays, requiredFields, scopeErrors, type FieldErrors } from
 const columns: Column<ExecutionToken>[] = [
   { key: 'name', title: '令牌名称', value: (row) => row.name },
   { key: 'status', title: '状态' },
+  {
+    key: 'app_status',
+    title: '应用查询状态',
+    value: (row) => (row.app_status ? appStatuses[row.app_status] : '未登记'),
+  },
   { key: 'app_id', title: '应用 ID', mono: true, value: (row) => row.app_id },
   { key: 'expires_at', title: '到期时间', value: (row) => displayTime(row.expires_at) },
   { key: 'created_at', title: '签发时间', value: (row) => displayTime(row.created_at) },
@@ -186,7 +191,7 @@ function revoked() {
     <ActionDialog
       v-model:open="issueOpen"
       title="签发执行令牌"
-      description="请先准备好安全的凭证管理工具。签发后，令牌明文只会显示一次。"
+      description="请先在飞书应用页登记。签发后，令牌明文只会显示一次。"
       submit-label="签发"
       :submit="issue"
       @saved="issued"

@@ -1,5 +1,6 @@
 import type {
   ApprovalSummary,
+  FeishuSubject,
   OAStatus,
   Permission,
   RegexGrantRule,
@@ -23,6 +24,14 @@ export const displayTime = (value: string | null | undefined) => {
   return Number.isNaN(parsed.valueOf()) ? value : time.format(parsed)
 }
 export const subjectLabels: Record<SubjectType, string> = { group: '飞书群', person: '私聊用户' }
+export const feishuSubjectNameLabel = (type: SubjectType) =>
+  type === 'person' ? '用户名' : '群聊名称'
+export function feishuSubjectDisplayName(row: FeishuSubject) {
+  const name = row.name.trim()
+  if (!name || name === row.subject_id || /^(?:ou|oc)_[\w-]+$/u.test(name))
+    return `未登记${feishuSubjectNameLabel(row.subject_type)}`
+  return name
+}
 export const subjectName = (row: Pick<Subject, 'subject_name' | 'subject_id'>) =>
   row.subject_name || row.subject_id
 export const kindLabel = (kind: string) =>

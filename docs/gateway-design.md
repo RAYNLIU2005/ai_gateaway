@@ -22,7 +22,7 @@
 | **实施建议** | 首期以一个业务数据源试点。所有者可从主体管理对目录中的表或视图直接授权；其他新增或扩大权限走审批。SQL 执行只检查已生效的授权，不做逐条 SQL 审批。 |
 | **待确认** | 试点对象清单与结果使用边界、Agent 请求字段映射、两库部署拓扑、OpenLDAP 配置、对象审批覆盖范围及审批人、审计留存。 |
 
-不做聊天页、模型代理或通用数据库客户端。前端不直连目标数据库，不接收数据库凭证。所有者可从 SQL 运行验证页以专用执行令牌实际调用原有执行接口，使用 Agent 已核验的飞书事件值；OpenLDAP 登录只用于后台，与执行接口的服务认证分开。网关不接收飞书事件。仅可选 OA 模块使用服务端注入的飞书应用凭证，向官方 API 提单和轮询实例，不读取通讯录或消息。
+不做聊天页、模型代理或通用数据库客户端。前端不直连目标数据库，不接收数据库凭证。所有者可从 SQL 运行验证页以专用执行令牌实际调用原有执行接口，使用 Agent 已核验的飞书事件值；OpenLDAP 登录只用于后台，与执行接口的服务认证分开。网关不接收飞书事件。可选 OA 模块使用服务端注入的飞书应用凭证提单及轮询。可选的身份同步使用对应应用的独立凭证，从官方通讯录接口读取私聊发送者身份。
 
 ## 2. 项目结构与数据流
 
@@ -129,7 +129,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `POST /api/admin/approvals/{id}/decisions` | 仅 `owner`／`approver` 可对他人的历史本地单作出决定；OA 申请返回 `409`，不能手工决定。 |
 | `GET /api/admin/execution-tokens` · `POST /api/admin/execution-tokens` | 查询与签发执行令牌；创建请求、签发响应和列表均不声明 `tenant_key`。签发响应只显示一次令牌明文；创建请求多传 `tenant_key` 时返回 `422 invalid_request`。 |
 | `DELETE /api/admin/execution-tokens/{id}` | 撤销令牌的执行权限，不删除审计记录；轮换用新签发加旧撤销。 |
-| `POST /api/sql-authorized-objects` | 可信 Agent 以执行令牌和已核验的飞书上下文读取当前主体在匹配应用／租户下已登记、未撤销授权的表和视图。只查管理库，不执行 SQL。 |
+| `POST /api/sql-authorized-objects` | 可信 Agent 以执行令牌和已核验的飞书上下文读取当前有效授权主体已登记、未撤销授权的表和视图。只查管理库，不执行 SQL。 |
 | `POST /api/agent/approvals` | 用匹配执行令牌、已核验飞书上下文、申请理由和登记对象创建待审 OA 申请（`202`），与审计一起先落管理库；不调用业务库。 |
 | `GET /api/agent/approvals/{id}` | 同一有效执行令牌检查自己的申请状态；不接受客户端提供决定，不返回飞书用户资料或申请表单。 |
 | `POST /api/sql-executions` | 提交 SQL、创建一条执行请求，并同步返回结果或拒绝原因；仅限已认证的 Agent。 |
@@ -176,6 +176,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 ### Agent 授权对象发现
 
 - `POST /api/sql-authorized-objects` 与 SQL 执行共享令牌、应用／租户范围和飞书主体判定。请求只接受 `feishu_context`；群聊按群，私聊按发起人，不接受其他主体筛选。待批、未登记或撤销授权不列出。
+- 私聊可由[跨应用个人权限绑定](shared-personal-access.md)解析到同一授权范围。SQL 执行及发现 API 不接受 `union_id`；网关为已配置应用的首次合格私聊请求直接查询飞书官方通讯录；空绑定的迁移不改变任何现有权限。
 - 响应 `{request_id, items: [{schema, object_name, kind}]}` 只提供对象标识和种类（`table` 或 `view`）。读取的是管理库中的授权快照，不探测业务库对象状态；SQL 执行仍逐个校验被引用的对象。不将清单当作跨请求可复用的授权证明。
 - 先提交管理库审计 `sql_authorized_objects.listed` 或 `sql_authorized_objects.denied` 再返回，成功记录对象数、拒绝记录原因，不在审计中记录对象清单，不产生 SQL 执行记录。管理或审计事务失败返回 `503 audit_unavailable` 且不披露对象清单。
 
@@ -240,7 +241,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 
 ### Agent 元数据发现
 
-执行接口默认接受 `information_schema.tables`（Schema、对象名、对象类型）和 `information_schema.columns`（Schema、对象名、列名、位置、类型和可空性）。两者不独立登记审批，也不直通系统目录。网关按当前应用、租户、群或个人取得管理库中同一准入事务内的有效对象授权，将已登记对象的精确 `schema + 对象名` 作为服务端绑定参数传给固定的只读元数据查询。SQL 表达式只能读取过滤后的字段及行；不暴露列默认表达式或其他系统目录。权限变化从下一次准入起生效；没有可见对象时返回空结果。
+执行接口默认接受 `information_schema.tables`（Schema、对象名、对象类型）和 `information_schema.columns`（Schema、对象名、列名、位置、类型和可空性）。两者不独立登记审批，也不直通系统目录。网关按当前租户和解析后的有效授权主体取得管理库中同一准入事务内的有效对象授权，将已登记对象的精确 `schema + 对象名` 作为服务端绑定参数传给固定的只读元数据查询。SQL 表达式只能读取过滤后的字段及行；不暴露列默认表达式或其他系统目录。权限变化从下一次准入起生效；没有可见对象时返回空结果。
 
 同一执行接口还支持三个 `information_schema` 虚拟视图：`warehouse_tables` 列出有效授权与数据库读取权限交集内的对象及类型；`warehouse_columns` 仅列出可读列的位置、类型、非空标志和最多 512 字符的列注释；`warehouse_connection` 返回本次业务连接的数据库名、执行角色、事务只读状态与 TLS 状态，不列举其他连接，也不代表获得对象权限。直接读取样本仍需对应对象授权。`pg_catalog.left(列::pg_catalog.text, 513)` 是固定的预览表达式，第 513 个字符供调用方判断是否超过 512 字符，不改变其他查询的行数或授权限制。
 

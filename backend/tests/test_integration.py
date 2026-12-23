@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import logging
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -15,6 +18,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.request import OpenerDirector, Request
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -56,7 +60,7 @@ class Environment:
 
 
 @pytest.fixture(scope="module")
-def env() -> Environment:
+def database_env() -> Environment:
     if not os.environ.get("GATEWAY_TEST_MANAGEMENT_DSN"):
         pytest.skip("use python3 scripts/test-services.py to provision real test services")
 
@@ -135,7 +139,13 @@ def env() -> Environment:
         tenant_key=settings.feishu_tenant_key,
         schema_name=settings.management_schema,
     )
-    owner_env = setup_env.copy()
+    return output
+
+
+@pytest.fixture(scope="module")
+def env(database_env: Environment) -> Environment:
+    output = database_env
+    owner_env = output.setup_env.copy()
     migration = conninfo_to_dict(output.migration_dsn)
     owner_env.update(
         GATEWAY_MANAGEMENT_DB_USER=str(migration["user"]),
@@ -3528,3 +3538,277 @@ def test_cli_migrates_as_management_app_without_requiring_business_connect_acl(
         create_app(replace(env.settings, management_dsn=app_dsn, management_schema="public"))
     ) as client:
         assert client.get("/readyz").json() == {"ok": True}
+
+
+@pytest.mark.integration
+def test_shared_personal_authorization(
+    database_env: Environment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = database_env
+    union_id = "on_fixture_" + uuid4().hex
+    primary_app, secondary_app = "cli_shared_fixture_primary", "cli_shared_fixture_secondary"
+    primary_id, secondary_id = "ou_shared_fixture_primary", "ou_shared_fixture_secondary"
+    secrets_by_app = {primary_app: "primary-fixture", secondary_app: "secondary-fixture"}
+    lookups: list[str] = []
+    users = {primary_id: primary_app, secondary_id: secondary_app}
+
+    class ContactResponse(io.BytesIO):
+        code = 200
+
+    def feishu_request(_opener: Any, req: Request, *, timeout: int) -> ContactResponse:
+        assert timeout == 8
+        assert req.full_url.startswith("https://open.feishu.cn/open-apis/")
+        if req.full_url.endswith("/auth/v3/tenant_access_token/internal"):
+            assert req.get_method() == "POST" and isinstance(req.data, bytes)
+            body = json.loads(req.data)
+            assert body["app_secret"] == secrets_by_app[body["app_id"]]
+            return ContactResponse(
+                json.dumps(
+                    {"code": 0, "tenant_access_token": body["app_id"], "expire": 3600}
+                ).encode()
+            )
+        assert req.get_method() == "GET"
+        path, query = req.full_url.split("?")
+        assert "/contact/v3/users/" in path and query == "user_id_type=open_id"
+        open_id = path.rsplit("/", 1)[1]
+        lookups.append(open_id)
+        if open_id == "ou_no_contact_fixture":
+            return ContactResponse(b'{"code":41050}')
+        assert req.headers["Authorization"] == f"Bearer {users.get(open_id, primary_app)}"
+        return ContactResponse(
+            json.dumps(
+                {
+                    "code": 0,
+                    "data": {
+                        "user": {
+                            "open_id": open_id,
+                            "union_id": union_id,
+                            "name": "飞书测试人员",
+                            "is_cross_tenant": False,
+                        }
+                    },
+                }
+            ).encode()
+        )
+
+    monkeypatch.setattr(OpenerDirector, "open", feishu_request)
+    admin_token = secrets.token_urlsafe(32)
+    schema = env.settings.management_schema
+    assert schema == "gateway"
+    with TestClient(
+        create_app(
+            replace(
+                env.settings,
+                feishu_mapping_apps=(primary_app, secondary_app),
+                feishu_mapping_secrets=secrets_by_app,
+            )
+        ),
+        base_url="http://127.0.0.1:8000",
+        client=("127.0.0.19", 50000),
+    ) as client:
+        pilot = Pilot(client, env)
+        tokens = {}
+        seed_owner = uuid4().hex
+        with psycopg.connect(env.migration_dsn) as db:
+            db.execute(
+                "INSERT INTO gateway.administrators (id,directory_id,entry_uuid,username,role) "
+                "VALUES (%s,'fixture',%s,'shared_fixture','owner')",
+                (seed_owner, seed_owner),
+            )
+            db.execute(
+                "INSERT INTO gateway.admin_sessions "
+                "(token_hash,administrator_id,csrf_token,expires_at) "
+                "VALUES (%s,%s,%s,now()+interval '1 hour')",
+                (
+                    hashlib.sha256(admin_token.encode()).hexdigest(),
+                    seed_owner,
+                    hashlib.sha256(
+                        hashlib.sha256(f"admin-csrf:{admin_token}".encode()).hexdigest().encode()
+                    ).hexdigest(),
+                ),
+            )
+            for app_id, sid, obj, kind in (
+                (primary_app, primary_id, "orders", "table"),
+                (secondary_app, secondary_id, "order_summary", "view"),
+            ):
+                token = "qgw_" + secrets.token_urlsafe(32)
+                tokens[app_id] = token
+                db.execute(
+                    "INSERT INTO gateway.execution_tokens "
+                    "(id,token_hash,name,app_id,created_by,expires_at) "
+                    "VALUES (%s,%s,%s,%s,%s,now()+interval '1 hour')",
+                    (
+                        uuid4().hex,
+                        hashlib.sha256(token.encode()).hexdigest(),
+                        app_id,
+                        app_id,
+                        seed_owner,
+                    ),
+                )
+                db.execute(
+                    "INSERT INTO gateway.feishu_subjects (subject_type,subject_id,name) "
+                    "VALUES ('person',%s,%s)",
+                    (sid, sid),
+                )
+                db.execute(
+                    "INSERT INTO gateway.approved_objects (schema,object_name,kind) "
+                    "VALUES ('pilot',%s,%s) ON CONFLICT DO NOTHING",
+                    (obj, kind),
+                )
+                db.execute(
+                    "INSERT INTO gateway.object_grants (id,subject_type,app_id,subject_id,schema,object_name) "
+                    "VALUES (%s,'person',%s,%s,'pilot',%s)",
+                    (uuid4().hex, app_id, sid, obj),
+                )
+
+        def context(app_id: str, sid: str) -> dict[str, str]:
+            return {
+                "app_id": app_id,
+                "sender_open_id": sid,
+                "chat_id": "oc_shared_fixture",
+                "chat_type": "p2p",
+                "message_id": "om_shared_fixture",
+            }
+
+        canonical = context(primary_app, primary_id)
+        alias = context(secondary_app, secondary_id)
+
+        def discover(ctx: dict[str, str]) -> list[Any]:
+            response = client.post(
+                "/api/sql-authorized-objects",
+                json={"feishu_context": ctx},
+                headers={"Authorization": f"Bearer {tokens[ctx['app_id']]}"},
+            )
+            assert response.status_code == 200, response.text
+            return [item["object_name"] for item in response.json()["items"]]
+
+        path = f"/api/admin/feishu-subjects/person/{secondary_id}/shared-access"
+        assert client.get(path).status_code == 401
+        client.cookies.set("admin_session", admin_token)
+
+        def shared_items() -> list[dict[str, Any]]:
+            reply = client.get(path)
+            assert reply.status_code == 200, reply.text
+            return reply.json()["items"]
+
+        def denied_discovery(ctx: dict[str, str], app: str, status: int, code: str) -> None:
+            response = client.post(
+                "/api/sql-authorized-objects",
+                json={"feishu_context": ctx},
+                headers={"Authorization": f"Bearer {tokens[app]}"},
+            )
+            assert response.status_code == status, response.text
+            assert response.json()["error"]["code"] == code
+
+        denied_discovery(alias, primary_app, 403, "source_scope_mismatch")
+        assert discover({**alias, "chat_type": "group"}) == []
+        assert not lookups
+        assert shared_items() == []
+        denied_discovery(
+            {**alias, "sender_open_id": "ou_no_contact_fixture"},
+            secondary_app,
+            403,
+            "feishu_identity_unverified",
+        )
+        assert shared_items() == []
+        with psycopg.connect(env.migration_dsn, autocommit=True) as db:
+            assert db.execute(
+                "SELECT to_regclass('gateway.shared_personal_principals')"
+            ).fetchone() == (None,)
+            assert db.execute(
+                "SELECT to_regclass('gateway.shared_personal_identities')"
+            ).fetchone() == (None,)
+            assert db.execute(
+                "SELECT to_regclass('gateway.feishu_user_mapping') IS NOT NULL"
+            ).fetchone() == (True,)
+            try:
+                assert discover(alias) == ["order_summary"]
+                assert discover(canonical) == ["order_summary", "orders"]
+                assert lookups == ["ou_no_contact_fixture", secondary_id, primary_id]
+                denied_discovery(
+                    {**canonical, "sender_open_id": "ou_other_primary_fixture"},
+                    primary_app,
+                    409,
+                    "mapping_identity_conflict",
+                )
+                with psycopg.connect(env.migration_dsn) as conn:
+                    assert (
+                        conn.execute(
+                            "SELECT name FROM gateway.feishu_subjects WHERE subject_id='ou_other_primary_fixture'"
+                        ).fetchone()
+                        is None
+                    )
+                items = shared_items()
+                assert [(item["app_id"], item["status"]) for item in items] == [
+                    (primary_app, "enabled"),
+                    (secondary_app, "enabled"),
+                ]
+                assert {item["union_id"] for item in items} == {union_id}
+                assert all("data_source_id" not in item and "user_id" not in item for item in items)
+                assert discover(canonical) == discover(alias) == ["order_summary", "orders"]
+                assert discover({**alias, "chat_type": "group"}) == []
+                receipt = pilot.execute(context=alias, token=tokens[secondary_app])
+                metadata = pilot.execute(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema='pilot'",
+                    context=alias,
+                    token=tokens[secondary_app],
+                )
+                assert metadata.json()["rows"] == [["order_summary"], ["orders"]]
+                with psycopg.connect(env.settings.management_dsn) as runtime:
+                    with pytest.raises(InsufficientPrivilege), runtime.transaction():
+                        runtime.execute("UPDATE gateway.feishu_user_mapping SET disabled_at=now()")
+                event = db.execute(
+                    "SELECT details->>'union_id' FROM gateway.audit_events "
+                    "WHERE request_id=%s AND action='sql.admitted'",
+                    (receipt.headers["x-request-id"],),
+                ).fetchone()
+                assert event == (union_id,)
+                pilot.execute(
+                    "SELECT 1 FROM pilot.order_summary",
+                    context=alias,
+                    token=tokens[secondary_app],
+                )
+                pilot.execute(
+                    context=alias,
+                    token=tokens[primary_app],
+                    expected=403,
+                    code="source_scope_mismatch",
+                )
+                db.execute(
+                    "UPDATE gateway.object_grants SET revoked_at=now() "
+                    "WHERE app_id=%s AND subject_id=%s",
+                    (primary_app, primary_id),
+                )
+                assert discover(canonical) == ["order_summary"]
+                assert discover(alias) == ["order_summary"]
+                db.execute(
+                    "UPDATE gateway.feishu_user_mapping SET disabled_at=now() "
+                    "WHERE app_id=%s AND open_id=%s",
+                    (secondary_app, secondary_id),
+                )
+                assert [item["status"] for item in shared_items()] == ["enabled", "disabled"]
+                denied_discovery(alias, secondary_app, 403, "personal_scope_unavailable")
+                db.execute(
+                    "UPDATE gateway.feishu_user_mapping SET disabled_at=NULL WHERE app_id=%s AND open_id=%s",
+                    (secondary_app, secondary_id),
+                )
+                db.execute(
+                    "UPDATE gateway.feishu_user_mapping SET disabled_at=now() WHERE app_id=%s AND open_id=%s",
+                    (primary_app, primary_id),
+                )
+                assert [item["status"] for item in shared_items()] == [
+                    "disabled",
+                    "enabled",
+                ]
+                pilot.execute(
+                    context=canonical,
+                    token=tokens[primary_app],
+                    expected=403,
+                    code="personal_scope_unavailable",
+                )
+                assert discover(alias) == ["order_summary"]
+            finally:
+                db.execute(
+                    "DELETE FROM gateway.feishu_user_mapping WHERE union_id=%s",
+                    (union_id,),
+                )

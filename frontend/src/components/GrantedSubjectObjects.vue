@@ -106,7 +106,7 @@ const revokeDescription = computed(() => {
     v-model:open="open"
     wide
     title="已授权对象"
-    :description="`${subjectLabels[subject.subject_type]} · ${subject.name}。按应用列出未撤销且仍在登记清单中的授权。`"
+    :description="`${subjectLabels[subject.subject_type]} · ${subject.name}。按应用列出未撤销且仍在登记清单中的授权。${subject.subject_type === 'person' ? '共享身份的实际授权来源请查看「跨应用权限」。' : ''}`"
   >
     <p
       v-if="notice"

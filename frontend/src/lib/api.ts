@@ -15,6 +15,9 @@ import type {
   CreateAdministrator,
   CreateFeishuSubject,
   UpdateAdministrator,
+  GatewayApp,
+  GatewayAppCreate,
+  GatewayAppUpdate,
   IssueToken,
   IssuedToken,
   FeishuSubject,
@@ -247,7 +250,11 @@ export function detail<K extends DetailCollection>(
   id: Identifier,
   signal?: AbortSignal,
 ) {
-  return request<Details[K]>(`/${collection}/${part(id)}`, { signal })
+  const path =
+    collection === 'shared-personal-access'
+      ? `/feishu-subjects/person/${part(id)}/shared-access`
+      : `/${collection}/${part(id)}`
+  return request<Details[K]>(path, { signal })
 }
 
 export function mutate<T = void>(
@@ -286,6 +293,10 @@ export const adminApi = {
     csrf: string,
     signal?: AbortSignal,
   ) => mutate('PATCH', `/administrators/${part(id)}`, csrf, body, signal),
+  registerApp: (body: GatewayAppCreate, csrf: string, signal?: AbortSignal) =>
+    mutate<GatewayApp>('POST', '/gateway-apps', csrf, body, signal),
+  updateApp: (appId: string, body: GatewayAppUpdate, csrf: string, signal?: AbortSignal) =>
+    mutate<GatewayApp>('PATCH', `/gateway-apps/${part(appId)}`, csrf, body, signal),
   issueToken: (body: IssueToken, csrf: string, signal?: AbortSignal) =>
     mutate<IssuedToken>('POST', '/execution-tokens', csrf, body, signal),
   revokeToken: (id: Identifier, csrf: string, signal?: AbortSignal) =>

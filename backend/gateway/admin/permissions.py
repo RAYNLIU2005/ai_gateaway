@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from typing import cast
+
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import column, func, select, table, text, tuple_, update
+from sqlalchemy import column, func, or_, select, table, text, tuple_, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
@@ -31,6 +33,7 @@ from .models import (
     AuditEvent,
     ExecutionToken,
     FeishuSubject,
+    GatewayApp,
     ObjectGrant,
     RegexGrantExclusion,
     RegexGrantSource,
@@ -115,22 +118,40 @@ def get_permission_change(event_id: EventID, request: Request, admin: User):
         )
 
 
-def active_apps():
-    return select(ExecutionToken.app_id).where(
-        ExecutionToken.revoked_at.is_(None),
-        ExecutionToken.expires_at > func.statement_timestamp(),
+def active_apps(request: Request):
+    settings = services(request).settings
+    query = (
+        select(ExecutionToken.app_id)
+        .outerjoin(GatewayApp, GatewayApp.app_id == ExecutionToken.app_id)
+        .where(
+            ExecutionToken.revoked_at.is_(None),
+            ExecutionToken.expires_at > func.statement_timestamp(),
+        )
+    )
+    ready = (
+        (GatewayApp.status == "enabled")
+        & (GatewayApp.tenant_key == settings.feishu_tenant_key)
+        & (GatewayApp.source_id == settings.source_id)
+        & (GatewayApp.__table__.c.enabled_capabilities.any("query_sql"))
+    )
+    return query.where(
+        ready if settings.app_registry_required else or_(ready, GatewayApp.app_id.is_(None))
     )
 
 
-@router.get("/object-grants/scopes", response_model=list[s.GrantScope])
+@router.get(
+    "/object-grants/scopes", response_model=list[s.GrantScope], response_model_exclude_none=True
+)
 def grant_scopes(request: Request, admin: User):
     require(admin, "owner")
     with management_session(request) as session:
-        return (
-            session.execute(active_apps().distinct().order_by(ExecutionToken.app_id))
-            .mappings()
-            .all()
+        query = active_apps(request).add_columns(
+            GatewayApp.display_name,
+            GatewayApp.source_id,
+            GatewayApp.status,
+            GatewayApp.enabled_capabilities,
         )
+        return session.execute(query.distinct().order_by(ExecutionToken.app_id)).mappings().all()
 
 
 direct_grant_catalog = table(
@@ -240,6 +261,7 @@ def subject_grant_catalog(
     "/feishu-subjects/{subject_type}/{subject_id}/object-grants",
     status_code=201,
     response_model=s.DirectGrantResult,
+    response_model_exclude_none=True,
 )
 def create_direct_grants(
     subject_type: s.SubjectType,
@@ -252,11 +274,14 @@ def create_direct_grants(
     tenant_key = services(request).settings.feishu_tenant_key
     with mutation(request, admin) as session:
         found(session.get(FeishuSubject, (subject_type, subject_id)))
-        scope_exists = active_apps().where(ExecutionToken.app_id == payload.app_id).exists()
+        scope_exists = active_apps(request).where(ExecutionToken.app_id == payload.app_id).exists()
         if not session.scalar(select(scope_exists)):
             raise ApiError(
-                409, "grant_scope_unavailable", "This scope has no active execution token"
+                409,
+                "grant_scope_unavailable",
+                "The application has no active token or SQL capability",
             )
+        app = session.get(GatewayApp, payload.app_id)
         register_reviewed_objects(session, payload, request, admin)
         changes = grant_objects(
             session,
@@ -282,8 +307,25 @@ def create_direct_grants(
                     tenant_key=tenant_key,
                     grant_ids=ids,
                 )
+        audit_event_id = None
+        if app is not None:
+            audit_event_id = event(
+                session,
+                request,
+                admin,
+                "grant.batch_saved",
+                subject_id,
+                app_id=payload.app_id,
+                subject_type=subject_type,
+                created=len(changes.created),
+                existing=len(payload.objects) - len(changes.created),
+            )
     return s.DirectGrantResult(
-        created=len(changes.created), existing=len(payload.objects) - len(changes.created)
+        created=len(changes.created),
+        existing=len(payload.objects) - len(changes.created),
+        app_status=cast(s.AppStatus, app.status) if app else None,
+        request_id=request.state.request_id if app else None,
+        audit_event_id=str(audit_event_id) if audit_event_id is not None else None,
     )
 
 

@@ -16,6 +16,7 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.pool import NullPool
 
 from .config import Settings, validate_management_schema
+from .feishu_user_sync import FeishuContactClient
 
 if TYPE_CHECKING:
     from .identity import Directory
@@ -60,6 +61,7 @@ class Services:
     execution: ExecutionPool
     execution_slots: asyncio.Semaphore
     management_engine: Engine
+    feishu_contacts: dict[str, FeishuContactClient]
 
 
 def management_options(settings: Settings) -> str:
@@ -142,7 +144,9 @@ MANAGEMENT_RELATIONS = (
     "admin_sessions",
     "login_rate_limits",
     "execution_tokens",
+    "gateway_apps",
     "feishu_subjects",
+    "feishu_user_mapping",
     "approved_objects",
     "approvals",
     "object_grants",
@@ -264,10 +268,11 @@ def migrate(
         conn.execute(sql.SQL("GRANT SELECT ON {} TO {}").format(relations, role))
         conn.execute(
             sql.SQL("""
-                GRANT INSERT, UPDATE ON administrators, execution_tokens, feishu_subjects,
+                GRANT INSERT, UPDATE ON administrators, execution_tokens, gateway_apps, feishu_subjects,
                   approvals, object_grants TO {}
             """).format(role)
         )
+        conn.execute(sql.SQL("GRANT INSERT ON feishu_user_mapping TO {}").format(role))
         conn.execute(
             sql.SQL("GRANT INSERT, UPDATE ON regex_grant_rules, regex_grant_requests TO {}").format(
                 role

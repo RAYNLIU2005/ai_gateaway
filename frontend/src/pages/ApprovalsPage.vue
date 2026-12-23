@@ -38,7 +38,13 @@ const records = usePage('approvals', { enabled: computed(() => mode.value === 'o
 const regexRecords = usePage('regex-approvals', { enabled: computed(() => mode.value === 'regex') })
 const regexRecord = useRecordDetail('regex-approvals')
 const regexOAStatus = (row: RegexApprovalSummary) =>
-  oaStatusLabel(row.status === 'pending' && !row.oa_instance_code ? 'queued' : row.status)
+  oaStatusLabel(
+    row.status === 'pending' && !row.oa_instance_code
+      ? 'queued'
+      : row.status === 'pending'
+        ? 'pending'
+        : 'approved',
+  )
 const regexSource = (row: RegexApprovalSummary) => (row.requested_by ? '管理后台' : 'Agent')
 const regexColumns: Column<RegexApprovalSummary>[] = [
   { key: 'id', title: '审批 ID', mono: true, value: (row) => row.id },

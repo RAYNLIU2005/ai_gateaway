@@ -61,17 +61,19 @@ def event(
     *,
     related_request_id: str | None = None,
     **details: Any,
-) -> None:
+) -> int:
     session.flush()
-    session.execute(
-        insert(AuditEvent).values(
+    return session.execute(
+        insert(AuditEvent)
+        .values(
             request_id=related_request_id or request.state.request_id,
             actor=f"administrator:{admin.id}",
             action=action,
             resource=resource,
             details=details,
         )
-    )
+        .returning(AuditEvent.id)
+    ).scalar_one()
 
 
 def found(row: T | None) -> T:

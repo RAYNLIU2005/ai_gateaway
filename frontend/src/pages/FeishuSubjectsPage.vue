@@ -3,6 +3,8 @@ import { computed, reactive, ref, shallowRef } from 'vue'
 import { Plus, Search } from '@lucide/vue'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
+import DetailState from '@/components/DetailState.vue'
+import RecordSheet from '@/components/RecordSheet.vue'
 import GrantedSubjectObjects from '@/components/GrantedSubjectObjects.vue'
 import RegexGrantRules from '@/components/RegexGrantRules.vue'
 import DirectObjectGrantForm from '@/components/DirectObjectGrantForm.vue'
@@ -10,24 +12,48 @@ import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import { Button } from '@/components/ui/button'
 import { adminApi } from '@/lib/api'
+import { appStatuses } from '@/lib/contracts'
 import type {
   CreateFeishuSubject,
   DirectGrantResult,
   FeishuSubject,
+  SharedPersonalBinding,
   SubjectType,
 } from '@/lib/contracts'
-import { displayTime, subjectLabels } from '@/lib/display'
+import {
+  displayTime,
+  feishuSubjectDisplayName,
+  feishuSubjectNameLabel,
+  subjectLabels,
+} from '@/lib/display'
 import { may, session } from '@/lib/session'
+import { useRecordDetail } from '@/lib/use-record-detail'
 import { usePage } from '@/lib/use-page'
 import { limits, requiredFields, scopeErrors, type FieldErrors } from '@/lib/validation'
 
 const columns: Column<FeishuSubject>[] = [
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
   { key: 'subject_id', title: '飞书主体 ID', mono: true, value: (row) => row.subject_id },
-  { key: 'name', title: '名称', value: (row) => row.name },
+  { key: 'name', title: '用户名 / 群聊名称', value: feishuSubjectDisplayName },
   { key: 'created_at', title: '创建时间', value: (row) => displayTime(row.created_at) },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
+const shared = useRecordDetail('shared-personal-access')
+const {
+  item: sharedAccess,
+  isOpen: sharedOpen,
+  loading: sharedLoading,
+  fault: sharedFault,
+} = shared
+const sharedName = ref('')
+const sharedStatus: Record<SharedPersonalBinding['status'], string> = {
+  enabled: '已启用',
+  disabled: '已停用',
+}
+function viewShared(row: FeishuSubject) {
+  sharedName.value = feishuSubjectDisplayName(row)
+  shared.open(row.subject_id)
+}
 const filter = ref<SubjectType | ''>('')
 const keyword = ref('')
 const appliedKeyword = ref('')
@@ -79,15 +105,24 @@ function startDirectGrant(row: FeishuSubject) {
   notice.value = ''
   grantOpen.value = true
 }
-function directlyGranted({ created, existing }: DirectGrantResult) {
+function directlyGranted({
+  created,
+  existing,
+  app_status,
+  request_id,
+  audit_event_id,
+}: DirectGrantResult) {
   notice.value = `已新增 ${created} 项对象授权，${existing} 项已生效，无需重复授权。`
+  if (app_status) notice.value += `应用${appStatuses[app_status]}。`
+  if (request_id) notice.value += ` 请求 ID ${request_id}`
+  if (audit_event_id) notice.value += ` · 审计事件 ${audit_event_id}`
 }
 
 async function save(signal: AbortSignal) {
   const { subject_type, subject_id, name } = form
   const row = editing.value
   errors.value = {
-    ...requiredFields({ name: [name, '名称', limits.name] }),
+    ...requiredFields({ name: [name, feishuSubjectNameLabel(subject_type), limits.name] }),
     ...(!row ? scopeErrors({ subject_id: [subject_id, '飞书主体 ID'] }) : {}),
   }
   if (Object.keys(errors.value).length) return false
@@ -154,7 +189,7 @@ function saved() {
       name="subject-keyword"
       label="关键词"
       type="search"
-      placeholder="主体名称或飞书主体 ID"
+      placeholder="用户名、群聊名称或飞书主体 ID"
       autocomplete="off"
       :maxlength="128"
     />
@@ -180,23 +215,31 @@ function saved() {
       <Button
         size="sm"
         variant="outline"
-        :aria-label="`查看 ${item.name} 的已授权对象`"
+        :aria-label="`查看 ${feishuSubjectDisplayName(item)} 的已授权对象`"
         @click="viewGrants(item)"
       >
         已授权对象
       </Button>
       <Button
+        v-if="item.subject_type === 'person'"
+        size="sm"
+        variant="outline"
+        :aria-label="`查看 ${feishuSubjectDisplayName(item)} 的跨应用权限`"
+        @click="viewShared(item)"
+        >跨应用权限</Button
+      >
+      <Button
         v-if="canDirectGrant"
         size="sm"
         variant="outline"
-        :aria-label="`为 ${item.name} 授权对象`"
+        :aria-label="`为 ${feishuSubjectDisplayName(item)} 授权对象`"
         @click="startDirectGrant(item)"
         >对象授权</Button
       >
       <Button
         size="sm"
         variant="outline"
-        :aria-label="`查看 ${item.name} 的正则授权`"
+        :aria-label="`查看 ${feishuSubjectDisplayName(item)} 的正则授权`"
         @click="viewRegexRules(item)"
         >正则授权</Button
       >
@@ -204,12 +247,57 @@ function saved() {
         v-if="writable"
         size="sm"
         variant="ghost"
-        :aria-label="`编辑主体 ${item.name}`"
+        :aria-label="`编辑主体 ${feishuSubjectDisplayName(item)}`"
         @click="start(item)"
         >改名</Button
       >
     </template>
   </DataTable>
+  <RecordSheet
+    :open="sharedOpen"
+    wide
+    title="跨应用个人权限"
+    :description="`${sharedName} · 只读查看通过 Union ID 关联的应用内身份。`"
+    @update:open="(value) => !value && shared.close()"
+  >
+    <DetailState :loading="sharedLoading" :error="sharedFault" @retry="shared.reload()" />
+    <p v-if="sharedAccess && !sharedAccess.items.length" class="rounded-lg border p-4 text-sm">
+      此个人主体尚未配置跨应用身份映射，仍按原应用单独判定。
+    </p>
+    <ul v-else-if="sharedAccess" class="grid gap-3" aria-label="跨应用身份绑定">
+      <li
+        v-for="binding in sharedAccess.items"
+        :key="`${binding.app_id}:${binding.open_id}`"
+        class="grid gap-2 rounded-lg border p-4 text-sm"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <strong>应用身份</strong>
+          <span>{{ sharedStatus[binding.status] }}</span>
+        </div>
+        <dl class="grid gap-1 break-all">
+          <div>
+            <dt class="inline text-muted-foreground">应用：</dt>
+            <dd class="inline font-mono">{{ binding.app_id }}</dd>
+          </div>
+          <div>
+            <dt class="inline text-muted-foreground">应用内身份：</dt>
+            <dd class="inline font-mono">{{ binding.open_id }}</dd>
+          </div>
+          <div>
+            <dt class="inline text-muted-foreground">飞书 Union ID：</dt>
+            <dd class="inline font-mono">{{ binding.union_id }}</dd>
+          </div>
+          <div>
+            <dt class="inline text-muted-foreground">核验：</dt>
+            <dd class="inline">飞书 Union ID · {{ displayTime(binding.verified_at) }}</dd>
+          </div>
+        </dl>
+      </li>
+    </ul>
+    <p class="text-sm text-muted-foreground">
+      会话最后发言时间尚未接入网关，不以 SQL 请求时间代替。
+    </p>
+  </RecordSheet>
   <GrantedSubjectObjects
     v-if="viewedSubject"
     v-model:open="viewedGrantsOpen"
@@ -225,7 +313,7 @@ function saved() {
   <ActionDialog
     v-if="writable"
     v-model:open="open"
-    :title="editing ? '修改主体名称' : '登记飞书主体'"
+    :title="editing ? `修改${feishuSubjectNameLabel(editing.subject_type)}` : '登记飞书主体'"
     :description="
       editing
         ? `${subjectLabels[editing.subject_type]} · ${editing.subject_id}`
@@ -255,7 +343,7 @@ function saved() {
     <FieldControl
       v-model="form.name"
       name="subject-name"
-      label="名称"
+      :label="feishuSubjectNameLabel(form.subject_type)"
       :error="errors.name"
       required
     />

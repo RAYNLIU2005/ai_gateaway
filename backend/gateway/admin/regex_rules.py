@@ -61,7 +61,9 @@ def check_scope(request: Request, session: Session, app_id: str, schema: str) ->
         raise ApiError(
             422, "regex_schema_not_allowed", "Schema is not allowed for automatic grants"
         )
-    if not session.scalar(select(active_apps().where(ExecutionToken.app_id == app_id).exists())):
+    if not session.scalar(
+        select(active_apps(request).where(ExecutionToken.app_id == app_id).exists())
+    ):
         raise ApiError(409, "grant_scope_unavailable", "This scope has no active execution token")
 
 
@@ -327,7 +329,9 @@ def options(request: Request, admin: User) -> s.RegexGrantOptions:
     require(admin, "owner", "operator")
     settings = services(request).settings
     with management_session(request) as session:
-        apps = list(session.scalars(active_apps().distinct().order_by(ExecutionToken.app_id)))
+        apps = list(
+            session.scalars(active_apps(request).distinct().order_by(ExecutionToken.app_id))
+        )
     app_id = (
         settings.feishu_oa.app_id
         if settings.feishu_oa is not None

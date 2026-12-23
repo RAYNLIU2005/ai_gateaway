@@ -79,6 +79,35 @@ class Administrator(UpdatedRecord):
     last_login_at: datetime | None
 
 
+AppCapability = Literal["list_tables", "query_sql", "metadata_read"]
+AppStatus = Literal["pending", "enabled", "disabled", "revoked"]
+
+
+class GatewayAppCreate(Input):
+    app_id: Annotated[str, StringConstraints(pattern=r"^cli_[A-Za-z0-9_-]{1,124}$")]
+    display_name: Name
+
+
+class GatewayAppUpdate(Input):
+    display_name: Name
+    status: AppStatus
+    enabled_capabilities: Annotated[list[AppCapability], Field(max_length=3)]
+
+
+class GatewayAppRecord(Output):
+    app_id: str
+    display_name: str
+    source_id: str
+    status: AppStatus
+    enabled_capabilities: list[AppCapability]
+    active_tokens: int = 0
+    subject_count: int = 0
+    object_grant_count: int = 0
+    last_call_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class TokenCreate(Input):
     name: Name
     app_id: Identifier
@@ -86,6 +115,7 @@ class TokenCreate(Input):
 
 
 class Token(UpdatedRecord):
+    app_status: AppStatus | None = None
     id: str
     name: str
     app_id: str
@@ -113,6 +143,18 @@ class FeishuSubject(UpdatedRecord):
     subject_id: str
     name: str
     created_at: datetime | None
+
+
+class SharedPersonalBinding(Output):
+    union_id: str
+    app_id: str
+    open_id: str
+    status: Literal["enabled", "disabled"]
+    verified_at: datetime
+
+
+class SharedPersonalAccess(Output):
+    items: list[SharedPersonalBinding]
 
 
 class ObjectRef(Input):
@@ -181,6 +223,10 @@ class ScopedCatalogPage(Page[ScopedCatalogObject]):
 
 class GrantScope(Output):
     app_id: Identifier
+    display_name: str | None = None
+    source_id: str | None = None
+    status: AppStatus | None = None
+    enabled_capabilities: list[AppCapability] | None = None
 
 
 class DirectGrantCreate(Input):
@@ -192,6 +238,9 @@ class DirectGrantCreate(Input):
 class DirectGrantResult(Output):
     created: int
     existing: int
+    app_status: AppStatus | None = None
+    request_id: str | None = None
+    audit_event_id: str | None = None
 
 
 class BatchGrantRevoke(Input):

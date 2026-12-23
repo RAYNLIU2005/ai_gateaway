@@ -44,7 +44,34 @@ export interface Administrator extends Identity, UpdatedRecord {
 }
 export type CreateAdministrator = Pick<Administrator, 'username' | 'role'>
 export type UpdateAdministrator = Partial<Pick<Administrator, 'role' | 'enabled'>>
+export const appStatuses = {
+  pending: '未启用查询能力',
+  enabled: '已启用',
+  disabled: '已停用',
+  revoked: '已撤销',
+} as const
+export const appCapabilities = {
+  list_tables: '列出授权对象',
+  query_sql: '只读 SQL',
+  metadata_read: '读取对象元数据',
+} as const
+export type AppStatus = keyof typeof appStatuses
+export type AppCapability = keyof typeof appCapabilities
+export interface GatewayApp {
+  app_id: string
+  display_name: string
+  source_id: string
+  status: AppStatus
+  enabled_capabilities: AppCapability[]
+  active_tokens: number
+  subject_count: number
+  object_grant_count: number
+  last_call_at: string | null
+}
+export type GatewayAppCreate = Pick<GatewayApp, 'app_id' | 'display_name'>
+export type GatewayAppUpdate = Pick<GatewayApp, 'display_name' | 'status' | 'enabled_capabilities'>
 export interface ExecutionToken extends UpdatedRecord {
+  app_status?: AppStatus | null
   id: Identifier
   name: string
   app_id: string
@@ -65,6 +92,16 @@ export interface CreateFeishuSubject {
 }
 export interface FeishuSubject extends CreateFeishuSubject, UpdatedRecord {
   created_at: string | null
+}
+export interface SharedPersonalBinding {
+  union_id: string
+  app_id: string
+  open_id: string
+  status: 'enabled' | 'disabled'
+  verified_at: string
+}
+export interface SharedPersonalAccess {
+  items: SharedPersonalBinding[]
 }
 export type UpdateFeishuSubject = Pick<CreateFeishuSubject, 'name'>
 export interface ObjectRef {
@@ -116,6 +153,10 @@ export interface CatalogGrant extends Permission {
 }
 export interface GrantScope {
   app_id: string
+  display_name?: string
+  source_id?: string
+  status?: AppStatus
+  enabled_capabilities?: AppCapability[]
 }
 export type GrantSubject = Pick<FeishuSubject, 'subject_type' | 'subject_id'>
 export type CatalogGrantStatus = 'all' | 'granted' | 'ungranted'
@@ -132,6 +173,9 @@ export interface DirectGrantInput extends GrantScope {
 export interface DirectGrantResult {
   created: number
   existing: number
+  app_status?: AppStatus
+  request_id?: string
+  audit_event_id?: string
 }
 export interface Application extends Pick<Subject, 'subject_type' | 'subject_id' | 'app_id'> {
   objects: ObjectRef[]
@@ -193,6 +237,7 @@ export interface AuditEvent extends AuditEventSummary {
 export interface Collections {
   administrators: Administrator
   'execution-tokens': ExecutionToken
+  'gateway-apps': GatewayApp
   'feishu-subjects': FeishuSubject
   objects: RegistryObject
   'object-catalog': CatalogObject
@@ -210,6 +255,7 @@ export type Collection = keyof Collections
 export type CollectionPage<K extends Collection> = Page<Collections[K]> &
   (K extends 'object-catalog' | 'subject-object-catalog' ? { sync: CatalogSync } : unknown)
 export interface Details {
+  'shared-personal-access': SharedPersonalAccess
   approvals: Approval
   'regex-approvals': RegexApprovalRecord
   'sql-requests': SqlRequest
@@ -290,7 +336,8 @@ export interface RegexApprovalInput extends GrantSubject, RegexGrantDraft {
   reason: string
 }
 
-export interface RegexApprovalSummary extends RegexGrantRequest, Subject, RegexGrantDraft {
+export interface RegexApprovalSummary
+  extends Omit<RegexGrantRequest, 'status'>, Subject, RegexGrantDraft {
   rule_id: string
   requested_by: Identifier | null
   requested_by_name?: string | null

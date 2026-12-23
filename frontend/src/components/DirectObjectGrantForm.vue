@@ -23,6 +23,7 @@ import {
   updateGrantSelection,
   updateGrantPageSelection,
 } from '@/lib/direct-object-grants'
+import { appCapabilities, appStatuses } from '@/lib/contracts'
 import { kindLabel, subjectLabels } from '@/lib/display'
 import { session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
@@ -210,20 +211,26 @@ function saved() {
     <p v-if="loading" role="status" class="text-sm text-muted-foreground">正在读取可用授权范围…</p>
     <ErrorNotice v-else-if="scopeError" :error="scopeError" />
     <p v-else-if="!scopes.length" role="status" class="text-sm text-muted-foreground">
-      没有可用的应用。请先为目标应用签发执行令牌。
+      没有可用的应用。请启用应用的只读 SQL 能力并签发有效令牌。
     </p>
     <FieldControl v-else-if="scopes.length > 1" name="direct-grant-scope" label="授权应用" required>
       <template #default="{ id }">
         <select :id="id" v-model="scopeKey" class="field-select">
           <option disabled value="">请选择应用</option>
           <option v-for="item in scopes" :key="grantScopeKey(item)" :value="grantScopeKey(item)">
-            {{ item.app_id }}
+            {{ item.display_name ? `${item.display_name}（${item.app_id}）` : item.app_id }}
           </option>
         </select>
       </template>
     </FieldControl>
-    <p v-else-if="scope" class="rounded-md border px-3 py-2 text-sm break-all">
-      授权应用：{{ scope.app_id }}（已自动选择）
+    <p v-if="scope" class="rounded-md border px-3 py-2 text-sm break-all">
+      {{ scope.display_name || scope.app_id
+      }}<template v-if="scope.display_name">（{{ scope.app_id }}）</template>
+      <template v-if="scope.status"> · {{ appStatuses[scope.status] }}</template>
+      <template v-if="scope.source_id"> · 数据源 {{ scope.source_id }}</template>
+      <template v-if="scope.enabled_capabilities?.length">
+        · {{ scope.enabled_capabilities.map((key) => appCapabilities[key]).join('、') }}</template
+      >
     </p>
     <div v-if="!loading">
       <Button size="sm" variant="outline" type="button" @click="reload++">刷新授权范围</Button>

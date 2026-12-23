@@ -52,6 +52,11 @@ export const router = createRouter({
           component: () => import('@/pages/AdministratorsPage.vue'),
         },
         {
+          path: 'gateway-apps',
+          name: 'gateway-apps',
+          component: () => import('@/pages/GatewayAppsPage.vue'),
+        },
+        {
           path: 'execution-tokens',
           name: 'execution-tokens',
           component: () => import('@/pages/TokensPage.vue'),
