@@ -1,4 +1,4 @@
-.PHONY: install hooks check check-backend check-frontend integration serve-backend serve-frontend
+.PHONY: install hooks check check-backend check-frontend coverage coverage-backend coverage-frontend integration serve-backend serve-frontend
 
 install:
 	cd backend && uv sync --locked
@@ -18,6 +18,17 @@ check-backend:
 
 check-frontend:
 	cd frontend && npm run check
+
+coverage: coverage-backend coverage-frontend
+
+coverage-backend:
+	cd backend && uv run --locked coverage erase
+	cd backend && uv run --locked coverage run -m pytest -q -m 'not integration'
+	python3 scripts/test-services.py sh -c 'cd backend && uv run --locked coverage run --append -m pytest -q -m integration'
+	cd backend && uv run --locked coverage report
+
+coverage-frontend:
+	cd frontend && npm run coverage
 
 integration:
 	python3 scripts/test-services.py sh -c 'cd backend && uv run --locked pytest -q -m integration'
