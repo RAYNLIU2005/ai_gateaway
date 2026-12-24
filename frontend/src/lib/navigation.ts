@@ -40,8 +40,7 @@ export const navigation = [
         icon: Settings2,
         ability: 'manageCatalogSettings',
       },
-      { name: 'gateway-apps', label: '飞书应用', icon: Boxes },
-      { name: 'execution-tokens', label: '执行令牌', icon: KeyRound },
+      { name: 'gateway-apps', label: '飞书应用连接', icon: KeyRound },
     ],
   },
 ] as const

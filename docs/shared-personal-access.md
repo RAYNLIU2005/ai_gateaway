@@ -28,6 +28,10 @@
 ## 网关自动身份同步
 
 - 可信 Agent 继续请求 `POST /api/sql-authorized-objects` 或 `POST /api/sql-executions`，请求契约保持不变。网关检查应用执行令牌后，仅为白名单应用的首次私聊通过 Python 调用飞书鉴权接口，再用该应用自己的 `tenant_access_token` 调用 `GET /open-apis/contact/v3/users/{open_id}?user_id_type=open_id`。
-- 网关校验响应状态、应用内 `open_id`、跨租户标记、`union_id` 和用户 `name`。新个人主体使用 `union_id` 作为主体 ID，`open_id` 只写入 `feishu_user_mapping`。有可用 `name` 时用它登记新主体，已有名称保持原值。登记成功才进入既有授权判定。查询失败或身份冲突会拒绝本次请求。已登记的身份直接按现有映射判定，停用的身份不会重新激活。群聊沿用原应用授权。
+- 网关校验响应状态、应用内 `open_id`、跨租户标记和 `union_id`。新个人主体使用 `union_id` 作为主体 ID，`open_id` 只写入 `feishu_user_mapping`。新主体优先使用可用的 `name`，缺失或格式无效时以 `union_id` 的前 100 个字符作为显示名称。已有名称保持原值。登记成功才进入既有授权判定。查询失败或身份冲突会拒绝本次请求。已登记的身份直接按现有映射判定，停用的身份不会重新激活。群聊沿用原应用授权。
 - 群聊首次出现时调用 `GET /open-apis/im/v1/chats/{chat_id}` 获取群名称，并以 `chat_id` 作为群主体 ID。飞书没有返回有效名称时不登记该主体。
 - 设置逗号分隔的 `GATEWAY_FEISHU_MAPPING_APPS`。为每个列出的应用注入 `GATEWAY_FEISHU_MAPPING_APP_SECRET_<app_id>`，其中后缀为完整应用 ID。凭证由部署环境提供。名单中的应用应处于同一飞书租户、同一应用提供方，且具有读取对应用户身份所需的通讯录权限。
+
+## 刷新显示名称
+
+所有者和操作员可在主体目录使用「从飞书刷新名称」。`POST /api/admin/feishu-subjects/{subject_type}/{subject_id}/refresh-name` 要求管理会话和 CSRF。个人通过已启用的应用内身份映射查询，并校验返回的 Union ID；群聊使用首次自动登记时记录的应用查询当前群名。只使用本租户、本数据源的已启用应用。没有可用关联、飞书缺少名称或主体在查询期间发生修改时，保留原名称。名称变化和 `feishu_subject.updated` 审计在同一事务保存，权限仍按原主体 ID 判定。

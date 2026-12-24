@@ -43,6 +43,20 @@ describe('管理 API 契约', () => {
     })
   })
 
+  it('按应用筛选执行令牌，并保留精确令牌定位', async () => {
+    const fetch = vi.fn().mockResolvedValue(reply({ items: [], total: 0, limit: 20, offset: 0 }))
+    vi.stubGlobal('fetch', fetch)
+    await list('execution-tokens', {
+      limit: 20,
+      offset: 0,
+      record_id: 'token-1',
+      token_app_id: 'cli_fixture',
+    })
+    expect(fetch.mock.calls[0]?.[0]).toBe(
+      '/api/admin/gateway-apps/cli_fixture/tokens?limit=20&offset=0&record_id=token-1',
+    )
+  })
+
   it('按类型和关键词在服务端筛选主体，并使用联合键改名', async () => {
     const fetch = vi
       .fn()

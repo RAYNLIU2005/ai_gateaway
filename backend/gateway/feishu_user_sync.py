@@ -28,7 +28,7 @@ class FeishuContactClient(FeishuHTTPClient):
     def __init__(self, app_id: str, app_secret: str) -> None:
         super().__init__(app_id, app_secret, "contact")
 
-    def lookup(self, open_id: str) -> ContactIdentity:
+    def lookup(self, open_id: str, *, require_name: bool = False) -> ContactIdentity:
         if re.fullmatch(r"ou_[A-Za-z0-9_-]{1,125}", open_id) is None:
             raise ApiError(422, "invalid_mapping_context", "A Feishu sender Open ID is required")
         try:
@@ -61,9 +61,9 @@ class FeishuContactClient(FeishuHTTPClient):
             or len(name) > 100
             or not all(char.isprintable() for char in name)
         ):
-            raise ApiError(
-                403, "feishu_identity_unverified", "Feishu did not return a valid user name"
-            )
+            if require_name:
+                raise ApiError(422, "feishu_name_unavailable", "Feishu did not return a user name")
+            name = union_id[:100]
         return ContactIdentity(union_id, name)
 
     def lookup_group(self, chat_id: str) -> GroupIdentity:

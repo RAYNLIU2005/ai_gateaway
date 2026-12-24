@@ -17,8 +17,9 @@ import type {
   UpdateAdministrator,
   GatewayApp,
   GatewayAppCreate,
+  GatewayAppCreated,
   GatewayAppUpdate,
-  IssueToken,
+  TokenOptions,
   IssuedToken,
   FeishuSubject,
   DirectGrantInput,
@@ -216,6 +217,8 @@ export function list<K extends Collection>(
     if (include_inactive) params.set('include_inactive', 'true')
   }
   let path: string = collection
+  if (collection === 'execution-tokens' && query.token_app_id)
+    path = `gateway-apps/${part(query.token_app_id)}/tokens`
   if (collection === 'subject-object-grants' || collection === 'subject-object-catalog') {
     if (!query.grant_subject) throw new Error('A subject is required')
     const { subject_type, subject_id } = query.grant_subject
@@ -304,15 +307,30 @@ export const adminApi = {
     signal?: AbortSignal,
   ) => mutate('PATCH', `/administrators/${part(id)}`, csrf, body, signal),
   registerApp: (body: GatewayAppCreate, csrf: string, signal?: AbortSignal) =>
-    mutate<GatewayApp>('POST', '/gateway-apps', csrf, body, signal),
+    mutate<GatewayAppCreated>('POST', '/gateway-apps', csrf, body, signal),
   updateApp: (appId: string, body: GatewayAppUpdate, csrf: string, signal?: AbortSignal) =>
     mutate<GatewayApp>('PATCH', `/gateway-apps/${part(appId)}`, csrf, body, signal),
-  issueToken: (body: IssueToken, csrf: string, signal?: AbortSignal) =>
-    mutate<IssuedToken>('POST', '/execution-tokens', csrf, body, signal),
-  revokeToken: (id: Identifier, csrf: string, signal?: AbortSignal) =>
+  issueToken: (appId: string, body: TokenOptions, csrf: string, signal?: AbortSignal) =>
+    mutate<IssuedToken>('POST', `/gateway-apps/${part(appId)}/tokens`, csrf, body, signal),
+  revokeAppToken: (appId: string, id: Identifier, csrf: string, signal?: AbortSignal) =>
+    mutate('DELETE', `/gateway-apps/${part(appId)}/tokens/${part(id)}`, csrf, undefined, signal),
+  revokeLegacyToken: (id: Identifier, csrf: string, signal?: AbortSignal) =>
     mutate('DELETE', `/execution-tokens/${part(id)}`, csrf, undefined, signal),
   createFeishuSubject: (body: CreateFeishuSubject, csrf: string, signal?: AbortSignal) =>
     mutate<FeishuSubject>('POST', '/feishu-subjects', csrf, body, signal),
+  refreshFeishuSubjectName: (
+    type: SubjectType,
+    id: Identifier,
+    csrf: string,
+    signal?: AbortSignal,
+  ) =>
+    mutate<FeishuSubject>(
+      'POST',
+      `/feishu-subjects/${type}/${part(id)}/refresh-name`,
+      csrf,
+      {},
+      signal,
+    ),
   updateFeishuSubject: (
     type: SubjectType,
     id: string,

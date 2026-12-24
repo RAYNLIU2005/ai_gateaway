@@ -30,7 +30,8 @@ from .app_registry import check_app
 from .audit import record
 from .db import Services
 from .errors import ApiError
-from .feishu_user_sync import mapped_union_id, register_group, register_mapping
+from .feishu_app_secret import open_app_secret
+from .feishu_user_sync import FeishuContactClient, mapped_union_id, register_group, register_mapping
 from .personal_access import GrantSubject, grant_subject
 from .schemas import (
     AppCapability,
@@ -250,11 +251,18 @@ def sync_feishu_subject(
     capability: AppCapability | None,
 ) -> ApiError | None:
     contact = sv.feishu_contacts.get(ctx.app_id)
-    if contact is None:
-        return None
     try:
         with sv.management.connection() as conn:
-            require_agent_scope(lookup_agent_token(conn, authorization), app_id=ctx.app_id)
+            token = lookup_agent_token(conn, authorization)
+            if token is None or token["app_id"] != ctx.app_id:
+                return None  # The admission path records the denial.
+            credential = conn.execute(
+                "SELECT app_secret_ciphertext FROM gateway_apps WHERE app_id=%s",
+                (ctx.app_id,),
+            ).fetchone()
+            ciphertext = credential["app_secret_ciphertext"] if credential else None
+            if ciphertext is None and contact is None:
+                return None
             if capability is not None:
                 check_app(conn, sv.settings, ctx, capability)
             if ctx.chat_type == "p2p":
@@ -273,6 +281,10 @@ def sync_feishu_subject(
             ).fetchone():
                 return None
         # Release the connection before making outbound HTTP requests.
+        if ciphertext is not None:
+            secret = open_app_secret(sv.settings, ctx.app_id, ciphertext)
+            contact = FeishuContactClient(ctx.app_id, secret)
+        assert contact is not None
         identity = contact.lookup(ctx.sender_open_id) if ctx.chat_type == "p2p" else None
         group_identity = contact.lookup_group(ctx.chat_id) if ctx.chat_type == "group" else None
         with sv.management.connection() as conn:
@@ -280,6 +292,14 @@ def sync_feishu_subject(
             token = require_agent_scope(lookup_agent_token(conn, authorization), app_id=ctx.app_id)
             if capability is not None:
                 check_app(conn, sv.settings, ctx, capability)
+            current = conn.execute(
+                "SELECT app_secret_ciphertext FROM gateway_apps WHERE app_id=%s",
+                (ctx.app_id,),
+            ).fetchone()
+            if (current["app_secret_ciphertext"] if current else None) != ciphertext:
+                raise ApiError(
+                    503, "feishu_credentials_changed", "Retry after the credential update"
+                )
             if ctx.chat_type == "p2p":
                 assert identity is not None
                 register_mapping(conn, ctx, identity, request_id=rid, token_id=token["id"])

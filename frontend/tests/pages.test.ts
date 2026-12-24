@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => {
@@ -21,7 +22,8 @@ const mocks = vi.hoisted(() => {
       registerApp: vi.fn(),
       updateApp: vi.fn(),
       issueToken: vi.fn(),
-      revokeToken: vi.fn(),
+      revokeAppToken: vi.fn(),
+      revokeLegacyToken: vi.fn(),
       createAdministrator: vi.fn(),
       updateAdministrator: vi.fn(),
       createFeishuSubject: vi.fn(),
@@ -82,10 +84,10 @@ vi.mock('@/lib/use-page', () => ({
 }))
 vi.mock('@/lib/use-record-detail', () => ({
   useRecordDetail: vi.fn(() => ({
-    item: { value: null },
-    isOpen: { value: false },
-    loading: { value: false },
-    fault: { value: null },
+    item: ref(null),
+    isOpen: ref(false),
+    loading: ref(false),
+    fault: ref(null),
     open: vi.fn(),
     close: vi.fn(),
     reload: vi.fn(),
@@ -119,7 +121,6 @@ vi.mock('@/lib/sql-execution', () => ({
 import DashboardPage from '@/pages/DashboardPage.vue'
 import CatalogSettingsPage from '@/pages/CatalogSettingsPage.vue'
 import GatewayAppsPage from '@/pages/GatewayAppsPage.vue'
-import TokensPage from '@/pages/TokensPage.vue'
 import AdministratorsPage from '@/pages/AdministratorsPage.vue'
 import FeishuSubjectsPage from '@/pages/FeishuSubjectsPage.vue'
 import ObjectsPage from '@/pages/ObjectsPage.vue'
@@ -132,6 +133,8 @@ import AuditPage from '@/pages/AuditPage.vue'
 import SqlRequestsPage from '@/pages/SqlRequestsPage.vue'
 import AppSidebar from '@/components/AppSidebar.vue'
 import { executeSqlTest } from '@/lib/sql-execution'
+import { usePage } from '@/lib/use-page'
+import { useRecordDetail } from '@/lib/use-record-detail'
 
 const simpleStubs = {
   PageTitle: {
@@ -247,17 +250,81 @@ describe('administration pages', () => {
     expect(vm.error).toContain('能力')
   })
 
+  it('loads app details independently of the list and does not fetch unscoped tokens by default', () => {
+    const normal = mountPage(GatewayAppsPage)
+    const tokenOptions = vi.mocked(usePage).mock.calls.at(-1)?.[1]
+    expect((tokenOptions?.enabled as () => boolean)()).toBe(false)
+    normal.unmount()
+
+    mocks.route.query = { app_id: 'cli_not_on_first_page' }
+    const selected = mountPage(GatewayAppsPage)
+    const appDetail = vi.mocked(useRecordDetail).mock.results.at(-1)?.value
+    expect(appDetail.open).toHaveBeenCalledWith('cli_not_on_first_page')
+    expect(selected.find('#app-tokens').exists()).toBe(true)
+    selected.unmount()
+
+    mocks.route.query = { legacy_tokens: '1', record_id: 'a'.repeat(32) }
+    const legacy = mountPage(GatewayAppsPage)
+    const legacyOptions = vi.mocked(usePage).mock.calls.at(-1)?.[1]
+    expect((legacyOptions?.enabled as () => boolean)()).toBe(true)
+    expect(legacyOptions?.recordId).toHaveProperty('value', 'a'.repeat(32))
+    expect(legacyOptions?.tokenAppId).toHaveProperty('value', undefined)
+    expect(legacy.find('#app-tokens').exists()).toBe(true)
+    legacy.unmount()
+  })
+
+  it('registers Feishu credentials and displays the automatically issued token once', async () => {
+    const wrapper = mountPage(GatewayAppsPage)
+    const vm = wrapper.vm as any
+    const signal = new AbortController().signal
+    vm.start()
+    Object.assign(vm.form, { app_id: 'cli_fixture', display_name: 'Fixture' })
+    expect(await vm.save(signal)).toBe(false)
+    expect(mocks.api.registerApp).not.toHaveBeenCalled()
+    vm.appSecret = 'fixture-app-secret'
+    vm.form.enabled_capabilities = ['list_tables']
+    mocks.api.registerApp.mockResolvedValue({
+      app_id: 'cli_fixture',
+      initial_token: { token: 'fixture-once' },
+    })
+    await vm.save(signal)
+    vm.appOpen = false
+    vm.saved()
+    expect(vm.appSecret).toBe('')
+    expect(mocks.api.registerApp).toHaveBeenCalledWith(
+      {
+        app_id: 'cli_fixture',
+        display_name: 'Fixture',
+        app_secret: 'fixture-app-secret',
+        enabled_capabilities: ['list_tables'],
+      },
+      'csrf',
+      signal,
+    )
+    expect(vm.createdAppId).toBe('cli_fixture')
+    expect(vm.raw).toBe('fixture-once')
+    vm.forget()
+    expect(vm.raw).toBe('')
+    wrapper.unmount()
+  })
+
   it('validates token issue, reveals, copies and revokes tokens', async () => {
     Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
-    const wrapper = mountPage(TokensPage)
+    const wrapper = mountPage(GatewayAppsPage)
     const vm = wrapper.vm as any
-    vm.startIssue()
-    await vm.issue(new AbortController().signal)
-    expect(vm.errors.name).toBeTruthy()
-    Object.assign(vm.form, { name: 'Token', app_id: 'cli_fixture', expires_in_days: '30' })
+    vm.startToken({ app_id: 'cli_fixture', display_name: 'Fixture App', status: 'pending' })
+    await vm.issueToken(new AbortController().signal)
+    expect(vm.tokenErrors.name).toBeTruthy()
+    Object.assign(vm.tokenForm, { name: 'Token', expires_in_days: '30' })
     mocks.api.issueToken.mockResolvedValue({ token: 'qgw_secret' })
-    await vm.issue(new AbortController().signal)
-    vm.issued()
+    await vm.issueToken(new AbortController().signal)
+    expect(mocks.api.issueToken).toHaveBeenCalledWith(
+      'cli_fixture',
+      { name: 'Token', expires_in_days: 30 },
+      'csrf',
+      expect.any(AbortSignal),
+    )
+    vm.tokenIssued()
     await vm.copy()
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('qgw_secret')
     const row = {
@@ -266,12 +333,21 @@ describe('administration pages', () => {
       app_id: 'cli_fixture',
       expires_at: '2999-01-01',
       revoked_at: null,
+      app_status: 'pending',
     }
     vm.startRevoke(row)
-    mocks.api.revokeToken.mockResolvedValue(undefined)
-    await vm.revoke(new AbortController().signal)
-    vm.revoked()
-    expect(vm.notice).toContain('撤销')
+    mocks.api.revokeAppToken.mockResolvedValue(undefined)
+    await vm.revokeToken(new AbortController().signal)
+    vm.tokenRevoked()
+    expect(mocks.api.revokeAppToken).toHaveBeenCalledWith(
+      'cli_fixture',
+      'token',
+      'csrf',
+      expect.any(AbortSignal),
+    )
+    vm.forget()
+    expect(vm.raw).toBe('')
+    expect(vm.tokenNotice).toContain('撤销')
   })
 
   it('validates administrator and Feishu subject forms', async () => {

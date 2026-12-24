@@ -52,6 +52,7 @@ class ExecutionToken(UpdatedRow, Base):
 
 class GatewayApp(Base):
     __tablename__ = "gateway_apps"
+    app_secret_ciphertext: Mapped[bytes | None] = mapped_column(deferred=True)
     app_id: Mapped[str] = mapped_column(primary_key=True)
     tenant_key: Mapped[str]
     display_name: Mapped[str]

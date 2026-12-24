@@ -3827,7 +3827,7 @@ def test_shared_personal_authorization(
                     context=alias,
                     token=tokens[secondary_app],
                 )
-                assert metadata.json()["rows"] == [["order_summary"], ["orders"]]
+                assert sorted(metadata.json()["rows"]) == [["order_summary"], ["orders"]]
                 with psycopg.connect(env.settings.management_dsn) as runtime:
                     with pytest.raises(InsufficientPrivilege), runtime.transaction():
                         runtime.execute("UPDATE gateway.feishu_user_mapping SET disabled_at=now()")
@@ -3933,6 +3933,27 @@ def test_gateway_app_registry(env: Environment) -> None:
         assert record["active_tokens"] == 0
         assert record["last_call_at"] is None
 
+        token = pilot.post(
+            "execution-tokens",
+            {"name": "Coverage token", "app_id": app_id, "expires_in_days": 1},
+        ).json()
+        assert token["app_id"] == app_id
+        assert token["token"].startswith("qgw_")
+        assert "token" not in pilot.get(f"execution-tokens?app_id={app_id}")["items"][0]
+        assert pilot.get(f"execution-tokens?app_id={app_id}")["total"] == 1
+        assert pilot.get(f"execution-tokens?record_id={token['id']}&app_id=cli_other")["total"] == 0
+        assert pilot.get(f"gateway-apps/{app_id}")["app_id"] == app_id
+        assert pilot.get(f"gateway-apps/{app_id}/tokens")["items"][0]["id"] == token["id"]
+
+        with pilot.as_role("owner") as headers:
+            response = client.delete(
+                f"/api/admin/gateway-apps/cli_other/tokens/{token['id']}", headers=headers
+            )
+        assert response.status_code == 404, response.text
+        assert (
+            pilot.get(f"execution-tokens?record_id={token['id']}")["items"][0]["revoked_at"] is None
+        )
+
         response = update(
             {"display_name": "Revoked app", "status": "revoked", "enabled_capabilities": []}
         )
@@ -3952,3 +3973,247 @@ def test_gateway_app_registry(env: Environment) -> None:
                 },
             )
         assert response.status_code == 404, response.text
+
+
+@pytest.mark.integration
+def test_gateway_connection_lifecycle(
+    database_env: Environment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gateway.admin import tokens
+    from gateway.errors import ApiError
+    from gateway.feishu_user_sync import ContactIdentity, FeishuContactClient, GroupIdentity
+
+    env = database_env
+    with psycopg.connect(env.migration_dsn) as db:
+        assert db.execute(
+            "SELECT to_regclass('gateway.feishu_participant_names') IS NULL"
+        ).fetchone() == (True,)
+    app_id, other_id = (f"cli_conn_{uuid4().hex[:12]}" for _ in range(2))
+    path, other_path = (f"gateway-apps/{item}" for item in (app_id, other_id))
+    options = {"name": "Fixture", "expires_in_days": 1}
+
+    def seed_session(role: str) -> tuple[str, str]:
+        # Exercise real session/CSRF and role checks, independently of directory transport.
+        admin_id = uuid4().hex
+        cookie = secrets.token_urlsafe(32)
+        csrf = hashlib.sha256(f"admin-csrf:{cookie}".encode()).hexdigest()
+        with psycopg.connect(env.migration_dsn) as db:
+            db.execute(
+                "INSERT INTO gateway.administrators (id,directory_id,entry_uuid,username,role) "
+                "VALUES (%s,'connection_fixture',%s,%s,%s)",
+                (admin_id, admin_id, admin_id, role),
+            )
+            db.execute(
+                "INSERT INTO gateway.admin_sessions "
+                "(token_hash,administrator_id,csrf_token,expires_at) "
+                "VALUES (%s,%s,%s,now()+interval '1 hour')",
+                (
+                    hashlib.sha256(cookie.encode()).hexdigest(),
+                    admin_id,
+                    hashlib.sha256(csrf.encode()).hexdigest(),
+                ),
+            )
+        return cookie, csrf
+
+    settings = replace(
+        env.settings,
+        app_registry_required=True,
+        feishu_app_secret_key=Fernet.generate_key().decode(),
+    )
+    secret = secrets.token_urlsafe(32)
+
+    def verify(contact: FeishuContactClient) -> str:
+        if contact.app_secret != secret:
+            raise FeishuError("feishu_10003")
+        return "fixture"
+
+    monkeypatch.setattr(FeishuContactClient, "tenant_token", verify)
+    with TestClient(create_app(settings)) as client:
+        pilot = Pilot(client, env)
+        pilot.owner_cookie, pilot.owner_csrf = seed_session("owner")
+        pilot.approver_cookie, pilot.approver_csrf = seed_session("approver")
+        assert client.get(f"/api/admin/{path}").status_code == 401
+        payload = {"app_id": app_id, "display_name": "Connection", "app_secret": secret}
+        pilot.post("gateway-apps", payload, who="approver", status=403)
+        with pilot.as_role("owner") as headers:
+            no_csrf = {key: value for key, value in headers.items() if key != "X-CSRF-Token"}
+            assert (
+                client.post("/api/admin/gateway-apps", headers=no_csrf, json=payload).status_code
+                == 403
+            )
+
+        def fail_token_audit(*args: Any, **kwargs: Any) -> int:
+            raise ApiError(503, "fixture_audit_unavailable", "Fixture audit unavailable")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(tokens, "event", fail_token_audit)
+            pilot.post("gateway-apps", payload, status=503)
+        with pilot.as_role("owner") as headers:
+            assert client.get(f"/api/admin/{path}", headers=headers).status_code == 404
+        assert pilot.get(f"execution-tokens?app_id={app_id}")["total"] == 0
+        with psycopg.connect(env.migration_dsn) as db:
+            assert db.execute(
+                "SELECT count(*) FROM gateway.audit_events WHERE resource=%s", (app_id,)
+            ).fetchone() == (0,)
+
+        pilot.post("gateway-apps", {**payload, "app_secret": "invalid"}, status=422)
+        assert pilot.get(f"execution-tokens?app_id={app_id}")["total"] == 0
+        created = pilot.post("gateway-apps", payload)
+        assert secret not in created.text
+        assert created.json()["app_secret_configured"] is True
+        assert pilot.get(path)["app_secret_configured"] is True
+        with psycopg.connect(env.migration_dsn) as db:
+            stored = db.execute(
+                "SELECT app_secret_ciphertext FROM gateway.gateway_apps WHERE app_id=%s", (app_id,)
+            ).fetchone()
+            assert stored and secret.encode() not in stored[0]
+            assert stored[0].decode() not in json.dumps(pilot.get("gateway-apps"))
+        assert created.headers["cache-control"] == "no-store"
+        current = created.json()
+        first = current["initial_token"]
+        assert current["status"] == "pending" and current["active_tokens"] == 1
+        assert first["app_id"] == app_id and first["app_status"] == "pending"
+        assert "initial_token" not in pilot.get(path)
+        assert pilot.get(path)["active_tokens"] == 1
+        pilot.post("gateway-apps", payload, status=409)
+        assert pilot.get(f"{path}/tokens")["total"] == 1
+        without = pilot.post(
+            "gateway-apps", {"app_id": other_id, "display_name": "Other connection"}
+        ).json()
+        assert without["initial_token"] is None and without["active_tokens"] == 0
+        pilot.post(f"{path}/tokens", {**options, "app_id": other_id}, status=422)
+        second = pilot.post(f"{path}/tokens", {**options, "name": "Second"}).json()
+        other = pilot.post(f"{other_path}/tokens", options).json()
+        assert second["app_id"] == app_id and other["app_id"] == other_id
+        context = {"app_id": app_id, "message_id": "om_connection_fixture"}
+        denied = pilot.execute(
+            context=context, token=first["token"], expected=403, code="app_not_enabled"
+        )
+        assert denied.headers.get("x-request-id")
+        page = pilot.get(f"{path}/tokens?limit=1")
+        assert page["total"] == 2 and len(page["items"]) == 1
+        by_id = {item["id"]: item for item in pilot.get(f"{path}/tokens")["items"]}
+        assert set(by_id) == {first["id"], second["id"]}
+        assert by_id[first["id"]]["last_call_at"] == pilot.get(path)["last_call_at"]
+        assert by_id[first["id"]]["last_call_at"] and by_id[second["id"]]["last_call_at"] is None
+        assert all(
+            not {"token", "token_hash", "tenant_key"}.intersection(item) for item in by_id.values()
+        )
+        assert pilot.get(f"{path}/tokens?record_id={other['id']}")["total"] == 0
+        with pilot.as_role("owner") as headers:
+            assert (
+                client.delete(
+                    f"/api/admin/{path}/tokens/{other['id']}", headers=headers
+                ).status_code
+                == 404
+            )
+            assert (
+                client.patch(
+                    f"/api/admin/{path}",
+                    headers=headers,
+                    json={
+                        "display_name": "Disabled",
+                        "status": "disabled",
+                        "enabled_capabilities": [],
+                    },
+                ).status_code
+                == 200
+            )
+        pilot.post(f"{path}/tokens", options, status=409)
+
+        def lookup(
+            contact: FeishuContactClient, open_id: str, *, require_name: bool = False
+        ) -> ContactIdentity:
+            assert contact.app_id == app_id and contact.app_secret == secret
+            return ContactIdentity(
+                "on_" + app_id, "Refreshed person" if require_name else "Fixture"
+            )
+
+        monkeypatch.setattr(FeishuContactClient, "lookup", lookup)
+        monkeypatch.setattr(
+            FeishuContactClient, "lookup_group", lambda *_: GroupIdentity("Fixture group")
+        )
+        update = {
+            "display_name": "Enabled",
+            "status": "enabled",
+            "enabled_capabilities": ["query_sql", "list_tables"],
+        }
+        with pilot.as_role("owner") as headers:
+            assert (
+                client.patch(
+                    f"/api/admin/{path}", headers=headers, json={**update, "app_secret": "invalid"}
+                ).status_code
+                == 422
+            )
+            assert (
+                client.patch(f"/api/admin/{path}", headers=headers, json=update).status_code == 200
+            )
+        private = {**context, "chat_type": "p2p", "sender_open_id": "ou_" + app_id}
+        pilot.execute(
+            context=private, token=first["token"], expected=403, code="object_not_granted"
+        )
+        with psycopg.connect(env.migration_dsn) as db:
+            assert db.execute(
+                "SELECT union_id FROM gateway.feishu_user_mapping WHERE app_id=%s", (app_id,)
+            ).fetchone() == ("on_" + app_id,)
+            db.execute(
+                "INSERT INTO gateway.approved_objects (schema,object_name,kind) VALUES ('pilot','orders','table') ON CONFLICT DO NOTHING"
+            )
+            db.execute(
+                "INSERT INTO gateway.object_grants (id,subject_type,subject_id,schema,object_name) VALUES (%s,'person',%s,'pilot','orders')",
+                (uuid4().hex, "on_" + app_id),
+            )
+        pilot.execute(context=private, token=first["token"])
+        pilot.execute(
+            context=context, token=first["token"], expected=403, code="object_not_granted"
+        )
+        person_refresh = f"feishu-subjects/person/on_{app_id}/refresh-name"
+        group_refresh = "feishu-subjects/group/oc_pilot_group/refresh-name"
+        pilot.post(person_refresh, {}, who="approver", status=403)
+        with pilot.as_role("owner") as headers:
+            without_csrf = {key: value for key, value in headers.items() if key != "X-CSRF-Token"}
+            assert (
+                client.post(
+                    f"/api/admin/{person_refresh}", headers=without_csrf, json={}
+                ).status_code
+                == 403
+            )
+        assert pilot.post(person_refresh, {}, status=200).json()["name"] == "Refreshed person"
+        monkeypatch.setattr(
+            FeishuContactClient, "lookup_group", lambda *_: GroupIdentity("Refreshed group")
+        )
+        assert pilot.post(group_refresh, {}, status=200).json()["name"] == "Refreshed group"
+
+        def missing_name(*args: Any, **kwargs: Any) -> ContactIdentity:
+            raise ApiError(422, "feishu_name_unavailable", "Feishu did not return a user name")
+
+        monkeypatch.setattr(FeishuContactClient, "lookup", missing_name)
+        assert (
+            pilot.post(person_refresh, {}, status=422).json()["error"]["code"]
+            == "feishu_name_unavailable"
+        )
+        person = pilot.get(f"feishu-subjects?record_id=on_{app_id}")["items"][0]
+        assert person["name"] == "Refreshed person"
+        pilot.execute(context=private, token=first["token"])
+        with psycopg.connect(env.migration_dsn) as db:
+            assert db.execute(
+                "SELECT details->>'source', details->'after'->>'name' FROM gateway.audit_events "
+                "WHERE action='feishu_subject.updated' AND details->>'app_id'=%s ORDER BY id",
+                (app_id,),
+            ).fetchall() == [("feishu", "Refreshed person"), ("feishu", "Refreshed group")]
+        pilot.delete(f"{path}/tokens/{first['id']}")
+        pilot.delete(f"{path}/tokens/{first['id']}")
+        assert pilot.get(path)["active_tokens"] == 1
+        assert pilot.get(f"execution-tokens?record_id={first['id']}")["items"][0]["revoked_at"]
+        assert pilot.get(f"{other_path}/tokens")["items"][0]["revoked_at"] is None
+        with psycopg.connect(env.migration_dsn) as db:
+            events = db.execute(
+                "SELECT action, details->>'app_id' FROM gateway.audit_events "
+                "WHERE resource IN (%s,%s) AND action LIKE 'token.%%' ORDER BY id",
+                (first["id"], second["id"]),
+            ).fetchall()
+        assert events == [
+            ("token.issued", app_id),
+            ("token.issued", app_id),
+            ("token.revoked", app_id),
+        ]

@@ -82,7 +82,19 @@ class Settings:
     feishu_mapping_apps: tuple[str, ...] = ()
     feishu_mapping_secrets: dict[str, str] = field(default_factory=dict, repr=False)
 
+    feishu_app_secret_key: str | None = field(default=None, repr=False)
+    feishu_app_secret_cipher: Fernet | None = field(
+        init=False, default=None, repr=False, compare=False
+    )
+
     def __post_init__(self) -> None:
+        if self.feishu_app_secret_key is not None:
+            try:
+                object.__setattr__(
+                    self, "feishu_app_secret_cipher", Fernet(self.feishu_app_secret_key)
+                )
+            except (ValueError, TypeError):
+                raise ValueError("Invalid GATEWAY_FEISHU_APP_SECRET_KEY") from None
         validate_management_schema(self.management_schema)
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", self.feishu_tenant_key):
             raise ValueError("Invalid GATEWAY_FEISHU_TENANT_KEY")
@@ -249,6 +261,7 @@ class Settings:
             ),
             feishu_tenant_key=require("GATEWAY_FEISHU_TENANT_KEY"),
             feishu_mapping_apps=mapping_apps,
+            feishu_app_secret_key=os.getenv("GATEWAY_FEISHU_APP_SECRET_KEY") or None,
             feishu_mapping_secrets={
                 app: require(f"GATEWAY_FEISHU_MAPPING_APP_SECRET_{app}") for app in mapping_apps
             },

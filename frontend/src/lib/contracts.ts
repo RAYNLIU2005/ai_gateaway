@@ -27,6 +27,7 @@ export interface PageQuery {
   offset: number
   request_id?: string
   record_id?: string
+  token_app_id?: string
   catalog_search?: string
   catalog_schema?: string
   catalog_kind?: CatalogObject['kind']
@@ -65,12 +66,23 @@ export interface GatewayApp {
   source_id: string
   status: AppStatus
   enabled_capabilities: AppCapability[]
+  app_secret_configured?: boolean
   active_tokens: number
   last_call_at: string | null
 }
-export type GatewayAppCreate = Pick<GatewayApp, 'app_id' | 'display_name'>
-export type GatewayAppUpdate = Pick<GatewayApp, 'display_name' | 'status' | 'enabled_capabilities'>
+export type GatewayAppCreate = Pick<GatewayApp, 'app_id' | 'display_name'> & {
+  app_secret: string
+  enabled_capabilities: AppCapability[]
+}
+export interface GatewayAppCreated extends GatewayApp {
+  initial_token?: IssuedToken | null
+}
+export type GatewayAppUpdate = Pick<
+  GatewayApp,
+  'display_name' | 'status' | 'enabled_capabilities'
+> & { app_secret?: string }
 export interface ExecutionToken extends UpdatedRecord {
+  last_call_at?: string | null
   app_status?: AppStatus | null
   id: Identifier
   name: string
@@ -79,7 +91,8 @@ export interface ExecutionToken extends UpdatedRecord {
   revoked_at: string | null
   created_at: string
 }
-export interface IssueToken extends Pick<ExecutionToken, 'name' | 'app_id'> {
+export interface TokenOptions {
+  name: string
   expires_in_days: number
 }
 export interface IssuedToken extends ExecutionToken {
@@ -250,6 +263,7 @@ export type Collection = keyof Collections
 export type CollectionPage<K extends Collection> = Page<Collections[K]> &
   (K extends 'object-catalog' | 'subject-object-catalog' ? { sync: CatalogSync } : unknown)
 export interface Details {
+  'gateway-apps': GatewayApp
   'shared-personal-access': SharedPersonalAccess
   approvals: Approval
   'regex-approvals': RegexApprovalRecord

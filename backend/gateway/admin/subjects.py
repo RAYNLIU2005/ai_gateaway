@@ -2,11 +2,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Request
 from psycopg.errors import UniqueViolation
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
+from ..feishu_app_secret import open_app_secret
+from ..feishu_user_sync import FeishuContactClient
 from .common import (
     Editor,
     Limit,
@@ -16,6 +19,7 @@ from .common import (
     event,
     found,
     list_page,
+    management_session,
     mutation,
     require,
     services,
@@ -123,4 +127,87 @@ def patch_subject(
             before={"name": before},
             after={"name": row.name},
         )
+    return row
+
+
+def name_source(
+    session: Session, request: Request, subject_type: s.SubjectType, subject_id: str
+) -> tuple[str, str, bytes | None]:
+    sv = services(request)
+    if subject_type == "person":
+        source = """SELECT app_id, open_id AS lookup_id, verified_at AS observed_at
+                    FROM feishu_user_mapping WHERE union_id=:subject AND disabled_at IS NULL"""
+    else:
+        source = """SELECT details->>'app_id' AS app_id, resource AS lookup_id,
+                           created_at AS observed_at
+                    FROM audit_events
+                    WHERE action='feishu_subject.created' AND resource=:subject
+                      AND details->>'subject_type'='group'"""
+    rows = session.execute(
+        text(f"""
+            SELECT app.app_id, source.lookup_id, app.app_secret_ciphertext
+            FROM ({source}) AS source JOIN gateway_apps app ON app.app_id=source.app_id
+            WHERE app.status='enabled' AND app.source_id=:source_id AND app.tenant_key=:tenant
+            ORDER BY source.observed_at DESC, app.app_id
+        """),
+        {
+            "subject": subject_id,
+            "source_id": sv.settings.source_id,
+            "tenant": sv.settings.feishu_tenant_key,
+        },
+    )
+    for row in rows:
+        if row.app_secret_ciphertext is not None or row.app_id in sv.feishu_contacts:
+            return row.app_id, row.lookup_id, row.app_secret_ciphertext
+    raise ApiError(
+        409, "feishu_name_source_unavailable", "No connected Feishu app for this subject"
+    )
+
+
+@router.post("/{subject_type}/{subject_id}/refresh-name", response_model=s.FeishuSubject)
+def refresh_name(
+    subject_type: s.SubjectType, subject_id: SubjectID, request: Request, admin: Editor
+):
+    require(admin, "owner", "operator")
+    key = (subject_type, subject_id)
+    with management_session(request) as session:
+        subject = found(session.get(FeishuSubject, key))
+        previous = subject.name, subject.updated_at
+        source = name_source(session, request, subject_type, subject_id)
+    app_id, lookup_id, ciphertext = source
+    sv = services(request)
+    contact = (
+        FeishuContactClient(app_id, open_app_secret(sv.settings, app_id, ciphertext))
+        if ciphertext is not None
+        else sv.feishu_contacts[app_id]
+    )
+    if subject_type == "person":
+        identity = contact.lookup(lookup_id, require_name=True)
+        if identity.union_id != subject_id:
+            raise ApiError(409, "mapping_identity_conflict", "Existing Feishu identity conflicts")
+        name = identity.name
+    else:
+        name = contact.lookup_group(lookup_id).name
+    with mutation(request, admin) as session:
+        row = found(session.get(FeishuSubject, key))
+        if (row.name, row.updated_at) != previous or name_source(
+            session, request, subject_type, subject_id
+        ) != source:
+            raise ApiError(
+                409, "feishu_name_refresh_conflict", "Subject or app changed during refresh"
+            )
+        if row.name != name:
+            row.name = name
+            event(
+                session,
+                request,
+                admin,
+                "feishu_subject.updated",
+                subject_id,
+                subject_type=subject_type,
+                app_id=app_id,
+                source="feishu",
+                before={"name": previous[0]},
+                after={"name": name},
+            )
     return row

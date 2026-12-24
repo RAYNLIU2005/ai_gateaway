@@ -81,6 +81,8 @@ const regexOpen = ref(false)
 const writable = computed(() => may('manageFeishuSubjects'))
 const open = ref(false)
 const editing = shallowRef<FeishuSubject | null>(null)
+const refreshTarget = shallowRef<FeishuSubject | null>(null)
+const refreshOpen = ref(false)
 const initial = (): CreateFeishuSubject => ({ subject_type: 'group', subject_id: '', name: '' })
 const form = reactive(initial())
 const errors = ref<FieldErrors>({})
@@ -147,6 +149,22 @@ async function save(signal: AbortSignal) {
     'manageFeishuSubjects',
   )
 }
+function startRefresh(row: FeishuSubject) {
+  refreshTarget.value = row
+  notice.value = ''
+  refreshOpen.value = true
+}
+async function refreshName(signal: AbortSignal) {
+  const row = refreshTarget.value
+  if (!row) return false
+  const result = await session.change(
+    (csrf) => adminApi.refreshFeishuSubjectName(row.subject_type, row.subject_id, csrf, signal),
+    signal,
+    'manageFeishuSubjects',
+  )
+  if (!signal.aborted) notice.value = `飞书名称已核对：${feishuSubjectDisplayName(result)}`
+}
+
 function saved() {
   notice.value = editing.value ? '名称已更新。' : '飞书主体已登记。'
   void records.reload()
@@ -249,6 +267,9 @@ function saved() {
         @click="viewRegexRules(item)"
         >正则授权</Button
       >
+      <Button v-if="writable" size="sm" variant="outline" @click="startRefresh(item)">
+        从飞书刷新名称
+      </Button>
       <Button
         v-if="writable"
         size="sm"
@@ -315,6 +336,15 @@ function saved() {
     v-model:open="grantOpen"
     :subject="grantTarget"
     @saved="directlyGranted"
+  />
+  <ActionDialog
+    v-if="writable && refreshTarget"
+    v-model:open="refreshOpen"
+    title="从飞书刷新名称"
+    :description="`${feishuSubjectDisplayName(refreshTarget)} · 读取飞书当前名称并更新主体档案。`"
+    submit-label="刷新名称"
+    :submit="refreshName"
+    @saved="records.reload()"
   />
   <ActionDialog
     v-if="writable"

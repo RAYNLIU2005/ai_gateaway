@@ -37,6 +37,7 @@ export function usePage<K extends Collection>(
     limit?: MaybeRefOrGetter<number>
     filter?: MaybeRefOrGetter<string>
     recordId?: MaybeRefOrGetter<string | undefined>
+    tokenAppId?: MaybeRefOrGetter<string | undefined>
     catalogSearch?: MaybeRefOrGetter<string>
     catalogSchema?: MaybeRefOrGetter<string>
     catalogKind?: MaybeRefOrGetter<CatalogObject['kind'] | undefined>
@@ -53,6 +54,7 @@ export function usePage<K extends Collection>(
   const loading = ref(false)
   const source = computed(() => toValue(collection))
   const requestId = computed(() => toValue(options.filter)?.trim() ?? '')
+  const tokenAppId = computed(() => toValue(options.tokenAppId))
   const recordId = computed(() => toValue(options.recordId)?.trim())
   const catalogSchema = computed(() => toValue(options.catalogSchema)?.trim())
   const catalogKind = computed(() => toValue(options.catalogKind))
@@ -86,6 +88,7 @@ export function usePage<K extends Collection>(
               offset,
               request_id: requestId.value || undefined,
               record_id: recordId.value || undefined,
+              token_app_id: tokenAppId.value,
               catalog_search: catalogSearch.value,
               catalog_schema: catalogSchema.value,
               catalog_kind: catalogKind.value,
@@ -119,6 +122,7 @@ export function usePage<K extends Collection>(
       limit,
       requestId,
       recordId,
+      tokenAppId,
       catalogSearch,
       catalogSchema,
       catalogKind,

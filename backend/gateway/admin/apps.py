@@ -2,31 +2,35 @@
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
+from ..feishu_app_secret import seal_app_secret
 from .common import (
+    ID,
     Editor,
     Limit,
     Offset,
+    RecordFilter,
     User,
     event,
     found,
     list_page,
+    management_session,
     mutation,
     require,
     services,
 )
 from .models import ExecutionToken, GatewayApp, SqlRequest
+from .tokens import insert_token, revoke_app_token, token_page
 
 router = APIRouter(prefix="/gateway-apps")
 
 
-@router.get("", response_model=s.Page[s.GatewayAppRecord])
-def apps(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
+def app_records():
     active_tokens = (
         select(func.count())
         .where(
@@ -43,16 +47,55 @@ def apps(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
         .correlate(GatewayApp)
         .scalar_subquery()
     )
-    return list_page(
-        request,
-        select(
-            GatewayApp.__table__,
-            active_tokens.label("active_tokens"),
-            last_call.label("last_call_at"),
-        ).order_by(GatewayApp.display_name, GatewayApp.app_id),
-        limit,
-        offset,
+    return select(
+        *(column for column in GatewayApp.__table__.c if column.key != "app_secret_ciphertext"),
+        GatewayApp.app_secret_ciphertext.is_not(None).label("app_secret_configured"),
+        active_tokens.label("active_tokens"),
+        last_call.label("last_call_at"),
     )
+
+
+@router.get("", response_model=s.Page[s.GatewayAppRecord])
+def apps(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
+    query = app_records().order_by(GatewayApp.display_name, GatewayApp.app_id)
+    return list_page(request, query, limit, offset)
+
+
+@router.get("/{app_id}", response_model=s.GatewayAppRecord)
+def app_details(app_id: s.Identifier, request: Request, _admin: User):
+    with management_session(request) as session:
+        return found(
+            session.execute(app_records().where(GatewayApp.app_id == app_id))
+            .mappings()
+            .one_or_none()
+        )
+
+
+@router.get("/{app_id}/tokens", response_model=s.Page[s.ConnectionToken])
+def app_tokens(
+    app_id: s.Identifier,
+    request: Request,
+    _admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    record_id: RecordFilter = None,
+):
+    return token_page(request, limit, offset, record_id, app_id, include_usage=True)
+
+
+@router.post("/{app_id}/tokens", status_code=201, response_model=s.IssuedToken)
+def issue_app_token(app_id: s.Identifier, payload: s.TokenOptions, request: Request, admin: Editor):
+    require(admin, "owner")
+    with mutation(request, admin) as session:
+        app = found(session.get(GatewayApp, app_id))
+        return insert_token(session, request, admin, app_id, payload, app)
+
+
+@router.delete("/{app_id}/tokens/{entry_id}", status_code=204)
+def revoke_connection_token(
+    app_id: s.Identifier, entry_id: ID, request: Request, admin: Editor
+) -> Response:
+    return revoke_app_token(entry_id, request, admin, app_id)
 
 
 def record_app(
@@ -68,27 +111,45 @@ def record_app(
         capabilities=row.enabled_capabilities,
     )
     session.refresh(row)
-    return s.GatewayAppRecord.model_validate(row, from_attributes=True)
+    return s.GatewayAppRecord.model_validate(row).model_copy(
+        update={"app_secret_configured": row.app_secret_ciphertext is not None}
+    )
 
 
-@router.post("", status_code=201, response_model=s.GatewayAppRecord)
-def create_app(payload: s.GatewayAppCreate, request: Request, admin: Editor):
+@router.post("", status_code=201, response_model=s.GatewayConnectionCreated)
+def create_app(payload: s.GatewayConnectionCreate, request: Request, admin: Editor):
     require(admin, "owner")
     settings = services(request).settings
+    ciphertext = (
+        seal_app_secret(settings, payload.app_id, payload.app_secret)
+        if payload.app_secret
+        else None
+    )
     with mutation(request, admin) as session:
         if session.get(GatewayApp, payload.app_id) is not None:
             raise ApiError(409, "app_exists", "Feishu application is already registered")
         row = GatewayApp(
-            **payload.model_dump(),
+            app_id=payload.app_id,
+            display_name=payload.display_name,
             tenant_key=settings.feishu_tenant_key,
             source_id=settings.source_id,
-            status="pending",
-            enabled_capabilities=[],
+            status="enabled" if payload.enabled_capabilities else "pending",
+            enabled_capabilities=sorted(set(payload.enabled_capabilities)),
+            app_secret_ciphertext=ciphertext,
             created_by=admin.id,
             updated_by=admin.id,
         )
         session.add(row)
-        return record_app(session, request, admin, row, "app.registered")
+        record = record_app(session, request, admin, row, "app.registered")
+        initial = payload.initial_token
+        if initial is None and ciphertext is not None:
+            initial = s.TokenOptions(name="初始执行令牌", expires_in_days=30)
+        token = insert_token(session, request, admin, row.app_id, initial, row) if initial else None
+        return s.GatewayConnectionCreated(
+            **record.model_dump(exclude={"active_tokens"}),
+            active_tokens=int(token is not None),
+            initial_token=token,
+        )
 
 
 @router.patch("/{app_id}", response_model=s.GatewayAppRecord)
@@ -96,10 +157,18 @@ def update_app(app_id: s.Identifier, payload: s.GatewayAppUpdate, request: Reque
     require(admin, "owner")
     if payload.status == "enabled" and not payload.enabled_capabilities:
         raise ApiError(422, "app_capability_required", "Select at least one query capability")
+    ciphertext = (
+        seal_app_secret(services(request).settings, app_id, payload.app_secret)
+        if payload.app_secret
+        else None
+    )
     with mutation(request, admin) as session:
-        row = found(session.get(GatewayApp, app_id))
+        row = found(session.get(GatewayApp, app_id, with_for_update=True))
         if row.status == "revoked":
             raise ApiError(409, "app_revoked", "Revoked applications cannot be modified")
+        if ciphertext is not None:
+            row.app_secret_ciphertext = ciphertext
+            event(session, request, admin, "app.secret_updated", app_id)
         row.display_name = payload.display_name
         row.status = payload.status
         row.enabled_capabilities = sorted(payload.enabled_capabilities)

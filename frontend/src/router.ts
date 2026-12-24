@@ -59,13 +59,18 @@ export const router = createRouter({
         {
           path: 'execution-tokens',
           name: 'execution-tokens',
-          component: () => import('@/pages/TokensPage.vue'),
+          redirect: (to) => ({
+            name: 'gateway-apps',
+            query: { ...to.query, legacy_tokens: '1' },
+            hash: '#app-tokens',
+          }),
         },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: { name: 'dashboard' } },
   ],
-  scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
+  scrollBehavior: (to, _from, saved) =>
+    saved ?? (to.hash === '#app-tokens' ? { el: to.hash, top: 80 } : { top: 0 }),
 })
 
 let redirectingToLogin = false
