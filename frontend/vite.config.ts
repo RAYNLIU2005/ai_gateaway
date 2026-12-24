@@ -12,5 +12,13 @@ export default defineConfig(({ mode }) => {
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
     server: { proxy },
     preview: { proxy },
+    test: {
+      coverage: {
+        provider: 'v8',
+        include: ['src/**/*.{ts,vue}'],
+        exclude: ['src/main.ts', 'src/components/ui/**'],
+        thresholds: { lines: 70, statements: 70, functions: 50, branches: 50 },
+      },
+    },
   }
 })

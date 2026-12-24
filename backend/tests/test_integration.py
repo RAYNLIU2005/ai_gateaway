@@ -1762,7 +1762,16 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
             ).fetchone()
             assert audit_row is not None
             assert audit_row[:2] == (f"agent:{token['id']}", "sql_authorized_objects.listed")
-            assert audit_row[2]["object_count"] == 1
+            assert audit_row[2] == {
+                "tool": "list_tables",
+                "app_id": "discovery_fixture",
+                "subject_type": "group",
+                "subject_id": subject_id,
+                "chat_type": "group",
+                "message_id": "om_discovery_fixture",
+                "source_id": env.settings.source_id,
+                "object_count": 1,
+            }
             assert (
                 conn.execute(
                     "SELECT 1 FROM gateway.sql_requests WHERE request_id=%s", (request_id,)
@@ -3876,3 +3885,70 @@ def test_shared_personal_authorization(
                     "DELETE FROM gateway.feishu_user_mapping WHERE union_id=%s",
                     (union_id,),
                 )
+
+
+@pytest.mark.integration
+def test_gateway_app_registry(env: Environment) -> None:
+    app_id = f"cli_apps_{uuid4().hex[:12]}"
+    with TestClient(
+        create_app(env.settings),
+        base_url="http://127.0.0.1:8000",
+        client=("127.0.0.32", 50000),
+    ) as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+
+        created = pilot.post(
+            "gateway-apps", {"app_id": app_id, "display_name": "Coverage app"}
+        ).json()
+        assert created["status"] == "pending"
+        assert created["enabled_capabilities"] == []
+
+        def update(payload: dict[str, object], status: int = 200):
+            with pilot.as_role("owner") as headers:
+                response = client.patch(
+                    f"/api/admin/gateway-apps/{app_id}", headers=headers, json=payload
+                )
+            assert response.status_code == status, response.text
+            return response
+
+        pilot.post("gateway-apps", {"app_id": app_id, "display_name": "Duplicate"}, status=409)
+        update(
+            {"display_name": "Enabled app", "status": "enabled", "enabled_capabilities": []},
+            status=422,
+        )
+        response = update(
+            {
+                "display_name": "Enabled app",
+                "status": "enabled",
+                "enabled_capabilities": ["query_sql", "list_tables"],
+            }
+        )
+        assert response.json()["enabled_capabilities"] == ["list_tables", "query_sql"]
+
+        listed = pilot.get("gateway-apps")
+        record = next(row for row in listed["items"] if row["app_id"] == app_id)
+        assert record["display_name"] == "Enabled app"
+        assert record["active_tokens"] == 0
+        assert record["last_call_at"] is None
+
+        response = update(
+            {"display_name": "Revoked app", "status": "revoked", "enabled_capabilities": []}
+        )
+        assert response.status_code == 200, response.text
+        update(
+            {"display_name": "Cannot change", "status": "disabled", "enabled_capabilities": []},
+            status=409,
+        )
+        with pilot.as_role("owner") as headers:
+            response = client.patch(
+                "/api/admin/gateway-apps/cli_missing",
+                headers=headers,
+                json={
+                    "display_name": "Missing",
+                    "status": "disabled",
+                    "enabled_capabilities": [],
+                },
+            )
+        assert response.status_code == 404, response.text

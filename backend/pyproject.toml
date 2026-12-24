@@ -15,7 +15,13 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["httpx>=0.28,<1", "mypy>=1.15,<2", "pytest>=8,<10", "ruff>=0.11,<1"]
+dev = [
+    "coverage>=7,<8",
+    "httpx>=0.28,<1",
+    "mypy>=1.15,<2",
+    "pytest>=8,<10",
+    "ruff>=0.11,<1",
+]
 
 [tool.ruff]
 target-version = "py311"
@@ -35,3 +41,11 @@ warn_unused_ignores = true
 pythonpath = ["."]
 addopts = "-ra"
 markers = ["integration: requires isolated PostgreSQL test databases and optional test LDAP"]
+
+[tool.coverage.run]
+branch = true
+source = ["gateway"]
+
+[tool.coverage.report]
+fail_under = 70
+show_missing = true
