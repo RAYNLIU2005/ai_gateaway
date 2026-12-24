@@ -10,6 +10,7 @@ import {
 } from 'vue'
 import { list } from './api'
 import type {
+  CatalogObject,
   Collection,
   CollectionPage,
   Collections,
@@ -38,6 +39,7 @@ export function usePage<K extends Collection>(
     recordId?: MaybeRefOrGetter<string | undefined>
     catalogSearch?: MaybeRefOrGetter<string>
     catalogSchema?: MaybeRefOrGetter<string>
+    catalogKind?: MaybeRefOrGetter<CatalogObject['kind'] | undefined>
     grantSubject?: MaybeRefOrGetter<GrantSubject | undefined>
     grantCatalog?: MaybeRefOrGetter<GrantCatalogFilter | undefined>
     subjectType?: MaybeRefOrGetter<SubjectType | undefined>
@@ -53,6 +55,7 @@ export function usePage<K extends Collection>(
   const requestId = computed(() => toValue(options.filter)?.trim() ?? '')
   const recordId = computed(() => toValue(options.recordId)?.trim())
   const catalogSchema = computed(() => toValue(options.catalogSchema)?.trim())
+  const catalogKind = computed(() => toValue(options.catalogKind))
   const grantSubject = computed(() => toValue(options.grantSubject))
   const grantCatalog = computed(() => toValue(options.grantCatalog))
   const catalogSearch = computed(() => toValue(options.catalogSearch)?.trim())
@@ -85,6 +88,7 @@ export function usePage<K extends Collection>(
               record_id: recordId.value || undefined,
               catalog_search: catalogSearch.value,
               catalog_schema: catalogSchema.value,
+              catalog_kind: catalogKind.value,
               grant_subject: grantSubject.value,
               grant_catalog: grantCatalog.value,
               subject_type: subjectType.value,
@@ -117,6 +121,7 @@ export function usePage<K extends Collection>(
       recordId,
       catalogSearch,
       catalogSchema,
+      catalogKind,
       grantSubject,
       grantCatalog,
       objectGrants,

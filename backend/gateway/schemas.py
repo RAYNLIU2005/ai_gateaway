@@ -168,10 +168,13 @@ class ApprovedObject(Output):
     kind: Literal["table", "view"]
 
 
+CatalogKind = Literal["table", "partitioned_table", "view", "materialized_view", "foreign_table"]
+
+
 class CatalogObject(Output):
     schema_name: str = Field(alias="schema")
     object_name: str
-    kind: Literal["table", "partitioned_table", "view", "materialized_view", "foreign_table"]
+    kind: CatalogKind
     registered: bool
     discovered: bool
     usage_count: int = Field(ge=0)

@@ -1839,6 +1839,18 @@ def test_direct_grant_reviewed_catalog_objects(env: Environment) -> None:
         assert pilot.get("object-catalog?schema=pilot")["total"] >= 4
         assert pilot.get("object-catalog?schema=pilot&search=review_")["total"] == 4
         assert pilot.get("object-catalog?schema=missing&search=review_")["total"] == 0
+        tables = pilot.get("object-catalog?schema=pilot&search=review_&kind=table&limit=1&offset=1")
+        assert tables["total"] == 2
+        assert [row["object_name"] for row in tables["items"]] == ["review_spare"]
+        views = pilot.get("object-catalog?schema=pilot&search=review_&kind=view")
+        assert views["total"] == 1
+        assert views["items"][0]["object_name"] == "review_view"
+        assert pilot.get("object-catalog?search=review_&kind=materialized_view")["total"] == 0
+        with pilot.as_role("owner") as headers:
+            assert (
+                client.get("/api/admin/object-catalog?kind=unknown", headers=headers).status_code
+                == 422
+            )
         assert [
             row["object_name"]
             for row in pilot.get("object-catalog?search=pilot.review_&limit=1&offset=3")["items"]

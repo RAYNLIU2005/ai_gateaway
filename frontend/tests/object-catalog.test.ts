@@ -7,7 +7,7 @@ const result = { items: [], total: 0, limit: 20, offset: 0 }
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('sends both catalog filters to the server and preserves synchronization state', async () => {
+it('sends schema, keyword and kind filters to the server and preserves synchronization state', async () => {
   const fetch = vi.fn<(input: string) => Promise<Response>>(async () =>
     Response.json({ ...result, sync }),
   )
@@ -16,6 +16,7 @@ it('sends both catalog filters to the server and preserves synchronization state
     limit: 20,
     offset: 0,
     catalog_schema: 'dwd',
+    catalog_kind: 'materialized_view',
     catalog_search: 'A/B & C',
   })
   const url = new URL(fetch.mock.calls[0]![0], 'http://fixture.invalid')
@@ -24,6 +25,7 @@ it('sends both catalog filters to the server and preserves synchronization state
     limit: '20',
     offset: '0',
     schema: 'dwd',
+    kind: 'materialized_view',
     search: 'A/B & C',
   })
   expect(page.sync).toEqual(sync)

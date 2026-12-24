@@ -15,18 +15,36 @@ import { usePage } from '@/lib/use-page'
 
 const schema = ref('')
 const keyword = ref('')
-const filters = shallowRef({ schema: '', keyword: '' })
-const hasFilters = computed(() => !!(filters.value.schema || filters.value.keyword))
+const kinds = [
+  'table',
+  'partitioned_table',
+  'view',
+  'materialized_view',
+  'foreign_table',
+] satisfies CatalogObject['kind'][]
+const kind = ref<CatalogObject['kind'] | ''>('')
+const filters = shallowRef<{ schema: string; keyword: string; kind?: CatalogObject['kind'] }>({
+  schema: '',
+  keyword: '',
+})
+const hasFilters = computed(
+  () => !!(filters.value.schema || filters.value.keyword || filters.value.kind),
+)
 const records = usePage('object-catalog', {
   catalogSchema: () => filters.value.schema,
   catalogSearch: () => filters.value.keyword,
+  catalogKind: () => filters.value.kind,
 })
 
 function search() {
-  filters.value = { schema: schema.value.trim(), keyword: keyword.value.trim() }
+  filters.value = {
+    schema: schema.value.trim(),
+    keyword: keyword.value.trim(),
+    kind: kind.value || undefined,
+  }
 }
 function clear() {
-  schema.value = keyword.value = ''
+  schema.value = keyword.value = kind.value = ''
   search()
 }
 const sync = computed(() => records.page.value?.sync)
@@ -60,7 +78,7 @@ const columns: Column<CatalogObject>[] = [
     description="后台定时同步业务库的表和视图。发现对象不会自动登记或授权，只有已登记对象可用于申请授权。"
   />
   <form
-    class="data-panel grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] lg:items-end"
+    class="data-panel grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)_auto] lg:items-end"
     role="search"
     aria-label="对象目录检索"
     @submit.prevent="search"
@@ -83,12 +101,19 @@ const columns: Column<CatalogObject>[] = [
       autocomplete="off"
       :maxlength="127"
     />
-    <div class="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1">
+    <label class="flex flex-col gap-2 text-sm font-medium">
+      类型
+      <select v-model="kind" name="catalog-kind" class="h-9 rounded-md border bg-background px-3">
+        <option value="">全部类型</option>
+        <option v-for="item in kinds" :key="item" :value="item">{{ kindLabel(item) }}</option>
+      </select>
+    </label>
+    <div class="flex flex-wrap items-center gap-2">
       <Button type="submit" variant="outline"><Search aria-hidden="true" />搜索</Button>
       <Button
         type="button"
         variant="ghost"
-        :disabled="!schema && !keyword && !hasFilters"
+        :disabled="!schema && !keyword && !kind && !hasFilters"
         @click="clear"
         >清除筛选</Button
       >
@@ -109,7 +134,7 @@ const columns: Column<CatalogObject>[] = [
   <DataTable
     label="表和视图"
     :empty="
-      hasFilters ? '没有符合筛选条件的对象，请调整关键词或清除筛选。' : '还没有发现或登记任何对象。'
+      hasFilters ? '没有符合筛选条件的对象，请调整或清除筛选。' : '还没有发现或登记任何对象。'
     "
     :source="records"
     :columns="columns"

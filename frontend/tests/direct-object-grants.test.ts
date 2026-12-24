@@ -18,7 +18,7 @@ const item = (
 ) => ({
   schema: 'pilot',
   object_name,
-  kind: 'table',
+  kind: 'table' as const,
   direct_grant_state,
   usage_count: 0,
   registered: direct_grant_state === 'registered',

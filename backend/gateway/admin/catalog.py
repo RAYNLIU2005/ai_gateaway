@@ -56,9 +56,10 @@ def objects(
     offset: Offset = 0,
     search: CatalogSearch = "",
     schema_name: CatalogSchema = "",
+    kind: s.CatalogKind | None = None,
 ):
     require(admin, *RECORD_READ_ROLES)
-    return read_catalog(request, limit, offset, search, schema_name)
+    return read_catalog(request, limit, offset, search, schema_name, kind=kind)
 
 
 def read_catalog(
@@ -69,6 +70,8 @@ def read_catalog(
     schema_name: str,
     grant_scope: tuple[s.SubjectType, str, str] | None = None,
     grant_status: s.CatalogGrantStatus = "all",
+    *,
+    kind: s.CatalogKind | None = None,
 ):
     source = sql.SQL("direct_grant_catalog")
     scope_params: tuple[str, ...] = ()
@@ -91,6 +94,9 @@ def read_catalog(
     elif grant_status == "ungranted":
         where += sql.SQL(" AND NOT granted")
     params = (*scope_params, schema_filter, schema_filter, term, term)
+    if kind is not None:
+        where += sql.SQL(" AND kind = %s")
+        params = (*params, kind)
     with services(request).management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         sync = found(

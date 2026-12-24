@@ -29,6 +29,7 @@ export interface PageQuery {
   record_id?: string
   catalog_search?: string
   catalog_schema?: string
+  catalog_kind?: CatalogObject['kind']
   grant_subject?: GrantSubject
   grant_catalog?: GrantCatalogFilter
   subject_type?: SubjectType
@@ -113,6 +114,7 @@ export interface RegistryObject extends ObjectRef {
   kind: string
 }
 export interface CatalogObject extends RegistryObject {
+  kind: 'table' | 'partitioned_table' | 'view' | 'materialized_view' | 'foreign_table'
   registered: boolean
   discovered: boolean
   usage_count: number

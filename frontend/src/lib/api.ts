@@ -204,6 +204,7 @@ export function list<K extends Collection>(
     if (query.catalog_search) params.set('search', query.catalog_search)
     if (query.catalog_schema) params.set('schema', query.catalog_schema)
   }
+  if (collection === 'object-catalog' && query.catalog_kind) params.set('kind', query.catalog_kind)
   if (collection === 'feishu-subjects') {
     if (query.subject_type) params.set('subject_type', query.subject_type)
     if (query.subject_search) params.set('search', query.subject_search)
