@@ -1,0 +1,438 @@
+// @vitest-environment jsdom
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => {
+  const source = () => ({
+    page: { value: { items: [], total: 0, limit: 20, offset: 0 } },
+    loading: { value: false },
+    fault: { value: null },
+    reload: vi.fn(),
+    previous: vi.fn(),
+    next: vi.fn(),
+  })
+  return {
+    api: {
+      dashboard: vi.fn(),
+      catalogSettings: vi.fn(),
+      updateCatalogSettings: vi.fn(),
+      registerApp: vi.fn(),
+      updateApp: vi.fn(),
+      issueToken: vi.fn(),
+      revokeToken: vi.fn(),
+      createAdministrator: vi.fn(),
+      updateAdministrator: vi.fn(),
+      createFeishuSubject: vi.fn(),
+      updateFeishuSubject: vi.fn(),
+      decide: vi.fn(),
+      revokeGrant: vi.fn(),
+    },
+    source,
+    route: { name: 'dashboard', query: {} as Record<string, unknown> },
+    router: { replace: vi.fn() },
+    identity: { value: { id: 'owner-1', username: 'owner', role: 'owner' } },
+    session: {
+      read: vi.fn((operation: () => Promise<unknown>) => operation()),
+      change: vi.fn((operation: (csrf: string) => Promise<unknown>) => operation('csrf')),
+      login: vi.fn(),
+      logout: vi.fn(),
+    },
+    records: [] as ReturnType<typeof source>[],
+  }
+})
+
+vi.mock('vue-router', () => ({
+  useRoute: () => mocks.route,
+  useRouter: () => mocks.router,
+  onBeforeRouteLeave: vi.fn(),
+  RouterLink: { template: '<a><slot /></a>' },
+  RouterView: { template: '<div><slot /></div>' },
+}))
+vi.mock('@/components/ui/sidebar', () => {
+  const Box = { template: '<div><slot /></div>' }
+  return {
+    Sidebar: Box,
+    SidebarContent: Box,
+    SidebarFooter: Box,
+    SidebarGroup: Box,
+    SidebarGroupLabel: Box,
+    SidebarHeader: Box,
+    SidebarMenu: Box,
+    SidebarMenuButton: Box,
+    SidebarMenuItem: Box,
+    SidebarInset: Box,
+    SidebarProvider: Box,
+    SidebarTrigger: Box,
+    useSidebar: () => ({ setOpenMobile: vi.fn() }),
+  }
+})
+vi.mock('@/lib/session', () => ({
+  session: { ...mocks.session, identity: mocks.identity },
+  may: vi.fn(() => true),
+}))
+vi.mock('@/lib/api', () => ({ adminApi: mocks.api }))
+vi.mock('@/lib/use-page', () => ({
+  usePage: vi.fn(() => {
+    const value = mocks.source()
+    mocks.records.push(value)
+    return value
+  }),
+}))
+vi.mock('@/lib/use-record-detail', () => ({
+  useRecordDetail: vi.fn(() => ({
+    item: { value: null },
+    isOpen: { value: false },
+    loading: { value: false },
+    fault: { value: null },
+    open: vi.fn(),
+    close: vi.fn(),
+    reload: vi.fn(),
+  })),
+}))
+vi.mock('@/lib/use-request-filter', () => ({ useRequestFilter: () => ({ value: '' }) }))
+vi.mock('@/lib/use-sql-original', () => ({
+  useSqlOriginal: () => ({
+    text: { value: null },
+    error: { value: null },
+    loading: { value: false },
+    reveal: vi.fn(),
+    hide: vi.fn(),
+  }),
+}))
+vi.mock('@/lib/sql-execution', () => ({
+  executeSqlTest: vi.fn(),
+  executionTokenError: (value: string) =>
+    value && !value.startsWith('qgw_') ? 'Invalid token' : null,
+  SqlExecutionError: class SqlExecutionError extends Error {
+    constructor(
+      readonly code: string,
+      message: string,
+      readonly requestId?: string,
+    ) {
+      super(message)
+    }
+  },
+}))
+
+import DashboardPage from '@/pages/DashboardPage.vue'
+import CatalogSettingsPage from '@/pages/CatalogSettingsPage.vue'
+import GatewayAppsPage from '@/pages/GatewayAppsPage.vue'
+import TokensPage from '@/pages/TokensPage.vue'
+import AdministratorsPage from '@/pages/AdministratorsPage.vue'
+import FeishuSubjectsPage from '@/pages/FeishuSubjectsPage.vue'
+import ObjectsPage from '@/pages/ObjectsPage.vue'
+import PermissionsPage from '@/pages/PermissionsPage.vue'
+import ApprovalsPage from '@/pages/ApprovalsPage.vue'
+import SqlTestPage from '@/pages/SqlTestPage.vue'
+import LoginPage from '@/pages/LoginPage.vue'
+import AdminShell from '@/pages/AdminShell.vue'
+import AuditPage from '@/pages/AuditPage.vue'
+import SqlRequestsPage from '@/pages/SqlRequestsPage.vue'
+import AppSidebar from '@/components/AppSidebar.vue'
+import { executeSqlTest } from '@/lib/sql-execution'
+
+const simpleStubs = {
+  PageTitle: {
+    props: ['title'],
+    template: '<section>{{ title }}<slot name="actions" /></section>',
+  },
+  ErrorNotice: { template: '<div />' },
+  DataTable: { template: '<div />' },
+  DetailState: { template: '<div />' },
+  RecordSheet: { template: '<div />' },
+  ActionDialog: { template: '<div />' },
+  ApprovalForm: { template: '<div />' },
+  DirectObjectGrantForm: { template: '<div />' },
+  GrantedSubjectObjects: { template: '<div />' },
+  ObjectGrants: { template: '<div />' },
+  RegexGrantRules: { template: '<div />' },
+  FieldControl: { template: '<div />' },
+}
+
+function mountPage(component: unknown) {
+  return mount(component as never, { global: { stubs: simpleStubs } })
+}
+
+afterEach(() => {
+  vi.clearAllMocks()
+  mocks.route.name = 'dashboard'
+  mocks.route.query = {}
+  mocks.records.length = 0
+  for (const mock of Object.values(mocks.api)) mock.mockReset()
+})
+
+describe('dashboard and configuration pages', () => {
+  it('renders dashboard data, empty objects and refreshes the selected range', async () => {
+    mocks.api.dashboard.mockResolvedValue({
+      counts: {
+        total: 1,
+        succeeded: 1,
+        failed: 0,
+        denied: 0,
+        timed_out: 0,
+        cancelled: 0,
+        executing: 0,
+      },
+      pending_approvals: 0,
+      granularity: 'day',
+      trend: [{ start: '2026-12-24', total: 1 }],
+      objects: [],
+    })
+    const wrapper = mountPage(DashboardPage)
+    await flushPromises()
+    expect(wrapper.text()).toContain('首页')
+    expect(wrapper.text()).toContain('没有可归属')
+    const vm = wrapper.vm as unknown as { refresh: number; range: string }
+    vm.refresh++
+    vm.range = 'today'
+    await flushPromises()
+    expect(mocks.api.dashboard).toHaveBeenCalled()
+  })
+
+  it('loads and saves catalog rules, including validation and API failures', async () => {
+    const settings = { excluded_schemas: ['public'], excluded_prefixes: ['dev_'], updated_at: null }
+    mocks.api.catalogSettings.mockResolvedValue(settings)
+    mocks.api.updateCatalogSettings.mockResolvedValue(settings)
+    const wrapper = mountPage(CatalogSettingsPage)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.loaded).toBe(true)
+    vm.draft.schemas = 'a'.repeat(64)
+    await vm.save()
+    expect(vm.errors.schemas).toBeTruthy()
+    vm.draft.schemas = 'public\nanalytics'
+    vm.draft.prefixes = 'dev_'
+    await vm.save()
+    expect(mocks.api.updateCatalogSettings).toHaveBeenCalledWith(
+      { excluded_schemas: ['public', 'analytics'], excluded_prefixes: ['dev_'] },
+      'csrf',
+      expect.any(AbortSignal),
+    )
+    mocks.api.updateCatalogSettings.mockRejectedValueOnce(new Error('save failed'))
+    await vm.save()
+    expect(vm.fault).toBeTruthy()
+  })
+})
+
+describe('administration pages', () => {
+  it('validates and saves gateway applications', async () => {
+    const wrapper = mountPage(GatewayAppsPage)
+    const vm = wrapper.vm as any
+    vm.start()
+    await vm.save(new AbortController().signal)
+    expect(vm.error).toContain('填写')
+    vm.form.display_name = 'Fixture App'
+    vm.form.app_id = 'bad'
+    await vm.save(new AbortController().signal)
+    expect(vm.error).toContain('有效')
+    vm.form.app_id = 'cli_fixture'
+    mocks.api.registerApp.mockResolvedValue({ app_id: 'cli_fixture' })
+    await vm.save(new AbortController().signal)
+    vm.saved()
+    expect(mocks.records[0]?.reload).toHaveBeenCalled()
+    vm.start({
+      app_id: 'cli_fixture',
+      display_name: 'Fixture',
+      status: 'pending',
+      enabled_capabilities: [],
+      active_tokens: 0,
+      subject_count: 0,
+      object_grant_count: 0,
+      last_call_at: null,
+      source_id: 'department',
+    })
+    vm.form.status = 'enabled'
+    vm.form.enabled_capabilities = []
+    await vm.save(new AbortController().signal)
+    expect(vm.error).toContain('能力')
+  })
+
+  it('validates token issue, reveals, copies and revokes tokens', async () => {
+    Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
+    const wrapper = mountPage(TokensPage)
+    const vm = wrapper.vm as any
+    vm.startIssue()
+    await vm.issue(new AbortController().signal)
+    expect(vm.errors.name).toBeTruthy()
+    Object.assign(vm.form, { name: 'Token', app_id: 'cli_fixture', expires_in_days: '30' })
+    mocks.api.issueToken.mockResolvedValue({ token: 'qgw_secret' })
+    await vm.issue(new AbortController().signal)
+    vm.issued()
+    await vm.copy()
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('qgw_secret')
+    const row = {
+      id: 'token',
+      name: 'Token',
+      app_id: 'cli_fixture',
+      expires_at: '2999-01-01',
+      revoked_at: null,
+    }
+    vm.startRevoke(row)
+    mocks.api.revokeToken.mockResolvedValue(undefined)
+    await vm.revoke(new AbortController().signal)
+    vm.revoked()
+    expect(vm.notice).toContain('撤销')
+  })
+
+  it('validates administrator and Feishu subject forms', async () => {
+    const admins = mountPage(AdministratorsPage)
+    const adminVm = admins.vm as any
+    adminVm.start(null)
+    await adminVm.save(new AbortController().signal)
+    expect(adminVm.errors.username).toBeTruthy()
+    adminVm.form.username = 'fixture'
+    mocks.api.createAdministrator.mockResolvedValue({})
+    await adminVm.save(new AbortController().signal)
+    adminVm.saved()
+
+    const subjects = mountPage(FeishuSubjectsPage)
+    const subjectVm = subjects.vm as any
+    subjectVm.start(null)
+    await subjectVm.save(new AbortController().signal)
+    expect(subjectVm.errors.name).toBeTruthy()
+    Object.assign(subjectVm.form, {
+      subject_type: 'person',
+      subject_id: 'ou_fixture',
+      name: 'Fixture',
+    })
+    mocks.api.createFeishuSubject.mockResolvedValue({})
+    await subjectVm.save(new AbortController().signal)
+    subjectVm.saved()
+    subjectVm.search()
+    subjectVm.clearKeyword()
+    subjectVm.directlyGranted({
+      created: 1,
+      existing: 2,
+      app_status: 'enabled',
+      request_id: 'req',
+      audit_event_id: 1,
+    })
+    expect(subjectVm.notice).toContain('已新增')
+  })
+})
+
+describe('authorization and SQL pages', () => {
+  it('filters objects and opens grant details', async () => {
+    const wrapper = mountPage(ObjectsPage)
+    const vm = wrapper.vm as any
+    vm.schema = ' pilot '
+    vm.keyword = ' orders '
+    vm.kind = 'table'
+    vm.search()
+    expect(vm.filters).toEqual({ schema: 'pilot', keyword: 'orders', kind: 'table' })
+    vm.clear()
+    expect(vm.hasFilters).toBe(false)
+
+    const permissions = mountPage(PermissionsPage)
+    const permissionVm = permissions.vm as any
+    const row = {
+      id: 'grant',
+      subject_type: 'person',
+      subject_id: 'ou_fixture',
+      app_id: 'cli_fixture',
+      subject_name: 'Fixture',
+      schema: 'pilot',
+      object_name: 'orders',
+      approval_id: null,
+      manual_source: true,
+      regex_rule_ids: [],
+      automatic_excluded: false,
+      created_at: '',
+      revoked_at: null,
+      updated_at: null,
+    }
+    permissionVm.view(row)
+    permissionVm.startRevoke(row)
+    mocks.api.revokeGrant.mockResolvedValue(undefined)
+    await permissionVm.revoke(new AbortController().signal)
+    permissionVm.revoked()
+    expect(permissionVm.notice).toContain('撤销')
+  })
+
+  it('prepares SQL drafts, validates tokens, runs queries and looks up records', async () => {
+    const wrapper = mountPage(SqlTestPage)
+    const vm = wrapper.vm as any
+    vm.sql = 'SELECT 1'
+    vm.parameters = ''
+    vm.prepare('sql')
+    expect(vm.draft.mode).toBe('sql')
+    vm.token = 'bad'
+    await vm.run()
+    expect(vm.tokenError).toBe('Invalid token')
+    vm.token = 'qgw_fixture'
+    Object.assign(vm.context, {
+      chat_type: 'group',
+      chat_id: 'oc_fixture',
+      sender_open_id: 'ou_fixture',
+      app_id: 'cli_fixture',
+      message_id: 'om_fixture',
+    })
+    vi.mocked(executeSqlTest).mockResolvedValueOnce({
+      request_id: 'a'.repeat(32),
+      columns: ['id'],
+      rows: [[1]],
+      row_count: 1,
+      truncated: false,
+    })
+    await vm.run()
+    expect(vm.result.request_id).toHaveLength(32)
+    vm.requestId = 'bad'
+    vm.lookUp()
+    expect(vm.requestError).toBeTruthy()
+    vm.requestId = 'A'.repeat(32)
+    vm.lookUp()
+  })
+})
+
+describe('record and approval pages', () => {
+  it('opens approval forms and decides local approvals', async () => {
+    const wrapper = mountPage(ApprovalsPage)
+    const vm = wrapper.vm as any
+    vm.startApply()
+    vm.applied('objects')
+    vm.startDecision({ id: 'approval-1', requested_by: 'other', oa_status: null })
+    vm.form.reason = 'reviewed'
+    mocks.api.decide.mockResolvedValue(undefined)
+    await vm.decide(new AbortController().signal)
+    vm.decided()
+    expect(mocks.api.decide).toHaveBeenCalled()
+    expect(vm.notice).toContain('审批已批准')
+  })
+
+  it('mounts audit and SQL request record pages with their filters', () => {
+    mocks.route.name = 'audit-events'
+    mocks.route.query = { category: 'permissions' }
+    expect(mountPage(AuditPage).text()).toContain('权限变更')
+    mocks.route.name = 'sql-requests'
+    expect(mountPage(SqlRequestsPage).text()).toContain('SQL 执行记录')
+  })
+})
+
+describe('shell and login pages', () => {
+  it('logs out from the shell and renders sidebar navigation', async () => {
+    const shell = mountPage(AdminShell)
+    const shellVm = shell.vm as any
+    await shellVm.logout()
+    expect(mocks.session.logout).toHaveBeenCalled()
+    expect(mocks.router.replace).toHaveBeenCalledWith({ name: 'login' })
+    const sidebar = mountPage(AppSidebar)
+    expect(sidebar.text()).toContain('数据访问网关')
+    expect(sidebar.text()).toContain('SQL 执行记录')
+  })
+
+  it('validates login before calling the session', async () => {
+    const wrapper = mountPage(LoginPage)
+    await wrapper.find('form').trigger('submit')
+    expect(mocks.session.login).not.toHaveBeenCalled()
+    const vm = wrapper.vm as any
+    vm.fields.username = ' fixture '
+    vm.fields.password = 'password'
+    await vm.login()
+    expect(mocks.session.login).toHaveBeenCalledWith(
+      expect.objectContaining({ username: 'fixture' }),
+      expect.any(AbortSignal),
+    )
+  })
+})
