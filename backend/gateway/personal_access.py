@@ -36,4 +36,4 @@ def grant_subject(conn: Connection[dict[str, Any]], ctx: FeishuContext) -> Grant
         return GrantSubject(kind, ctx.app_id, subject_id)
     if not row["enabled"]:
         raise ApiError(403, "personal_scope_unavailable", "Shared personal scope is unavailable")
-    return GrantSubject("person", ctx.app_id, subject_id, row["union_id"])
+    return GrantSubject("person", ctx.app_id, row["union_id"], row["union_id"])

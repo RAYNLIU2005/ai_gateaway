@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Agent 提交对象授权申请 | `POST /api/agent/approvals` | 执行令牌、可信飞书上下文；`202` 返回本地申请 ID 和状态。 |
 | Agent 查询申请 | `GET /api/agent/approvals/{entry_id}` | 同一有效执行令牌，`entry_id` 为上一步响应的 `id`；`200` 返回进度。 |
-| 管理后台提交个人申请 | `POST /api/admin/approvals` | `owner` 或 `operator` 的管理会话及 CSRF；后台从选中的已登记个人主体取 `open_id`，`201` 表示已登记。群申请走可信 Agent；Agent 不调用此接口。 |
+| 管理后台提交个人申请 | `POST /api/admin/approvals` | `owner` 或 `operator` 的管理会话及 CSRF；后台使用选中的已登记个人 `union_id`，服务端按 OA 应用从 `feishu_user_mapping` 反查 `open_id`，`201` 表示已入队。群申请走可信 Agent；Agent 不调用此接口。 |
 
 ## Agent 提交请求
 
@@ -28,7 +28,7 @@
 }
 ```
 
-上下文五个字段必填。应用与网关配置的租户必须匹配执行令牌及 OA 范围；不传 `tenant_key`，Agent 仍须核验事件租户。`sender_open_id` 是当前应用下已核验的实际消息发送者。群聊 `group` 的授权主体是 `chat_id`，私聊 `p2p` 的授权主体是 `sender_open_id`，不是私聊 `chat_id`。不传独立的发起人、主体、模板、审批人、状态或 SQL。
+上下文五个字段必填。应用与网关配置的租户必须匹配执行令牌及 OA 范围；不传 `tenant_key`，Agent 仍须核验事件租户。`sender_open_id` 是当前应用下已核验的实际消息发送者。群聊 `group` 的授权主体是 `chat_id`，私聊 `p2p` 的授权主体最终使用飞书返回的 `union_id`，不是 `sender_open_id` 或私聊 `chat_id`；`open_id` 仅作为应用内映射和飞书 API 的调用参数。不要传独立的发起人、主体、模板、审批人、状态或 SQL。
 
 提交结果不明确时，使用同一有效令牌、同一原始 `message_id`、相同上下文、对象和理由重试，网关返回原记录；同一应用、租户和消息绑定了不同令牌或不同内容时返回 `409 oa_message_conflict`。不要更换身份或伪造新消息 ID 来避开冲突。
 

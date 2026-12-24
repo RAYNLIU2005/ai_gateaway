@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from .. import schemas as s
 from ..errors import ApiError
@@ -65,8 +65,9 @@ def get_approval(entry_id: ID, request: Request, admin: User):
     status_code=201,
     response_model=s.Approval,
     description=(
-        "Queue Feishu OA for a registered personal subject using its open_id. "
-        "Does not grant permissions. Group approvals must be submitted by a trusted Agent."
+        "Queue Feishu OA for a registered personal subject using its union_id and the "
+        "configured app mapping. Does not grant permissions. Group approvals must be "
+        "submitted by a trusted Agent."
     ),
     responses={
         403: {"model": s.ErrorResponse, "description": "Admin role or OA scope is not allowed"},
@@ -83,6 +84,28 @@ def request_approval(payload: s.ApprovalCreate, request: Request, admin: Editor)
         raise ApiError(422, "oa_group_requires_agent", "Group OA must be requested by an Agent")
     with mutation(request, admin) as session:
         subject = found(session.get(FeishuSubject, (payload.subject_type, payload.subject_id)))
+        if subject.subject_type == "person":
+            mapping = (
+                session.execute(
+                    text(
+                        "SELECT open_id FROM feishu_user_mapping "
+                        "WHERE union_id=:subject_id AND app_id=:app_id AND disabled_at IS NULL"
+                    ),
+                    {"subject_id": subject.subject_id, "app_id": payload.app_id},
+                )
+                .mappings()
+                .first()
+            )
+            if mapping is None:
+                if approval_service.OPEN_ID.fullmatch(subject.subject_id) is None:
+                    raise ApiError(
+                        422, "invalid_oa_applicant", "The personal subject has no app mapping"
+                    )
+                applicant = subject.subject_id
+            else:
+                applicant = mapping["open_id"]
+        else:
+            applicant = subject.subject_id
         row = approval_service.queue_oa(
             session,
             config,
@@ -90,7 +113,7 @@ def request_approval(payload: s.ApprovalCreate, request: Request, admin: Editor)
             subject=subject,
             refs=payload.objects,
             reason=payload.reason,
-            applicant=subject.subject_id,
+            applicant=applicant,
             requested_by=admin.id,
         )
         event(session, request, admin, "oa.requested", row.id, subject_type=payload.subject_type)

@@ -68,11 +68,12 @@ def shared_access(subject_id: SubjectID, request: Request, _admin: User):
             FROM feishu_user_mapping i
             WHERE EXISTS (
                 SELECT 1 FROM feishu_user_mapping own
-                WHERE own.union_id = i.union_id AND own.open_id = %s
+                WHERE own.union_id = i.union_id
+                  AND (own.union_id = %s OR own.open_id = %s)
             )
             ORDER BY i.union_id, i.app_id, i.open_id
             """,
-            (subject_id,),
+            (subject_id, subject_id),
         ).fetchall()
     return {"items": rows}
 

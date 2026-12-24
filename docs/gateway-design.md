@@ -125,7 +125,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `POST /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants/revoke` | 仅所有者和操作员可批量撤销该主体的授权；要求 CSRF。请求为 `{"grant_ids":[...]}`，包含 1–50 个不同的授权 ID（32 位小写十六进制）；格式或重复错误返回 422。任一 ID 不存在或不属于该主体则返回 404，整批不变更。成功返回 204，每项新撤销写入 `grant.revoked`；撤销与审计同事务。重复撤销不重复写审计，未选中的授权及历史保留。 |
 | `DELETE /api/admin/object-grants/{id}` | 仅所有者和操作员可按授权 ID 撤销一项群或个人对象授权；不影响其他范围，不删除历史。 |
 | `GET /api/admin/approvals` · `GET /api/admin/approvals/{id}` | 查询对象权限审批列表及详情。 |
-| `POST /api/admin/approvals` | `owner`／`operator`（需 CSRF）从主体目录选择个人，指定与 OA 一致的应用，租户取自网关配置，服务端用登记的 `open_id` 入队（`201`）；未登记返回 `404`，范围错配 `403`，群主体或无法使用的个人 ID `422`，未启用 OA `503`。无本地降级，也不直接授权。 |
+| `POST /api/admin/approvals` | `owner`／`operator`（需 CSRF）从主体目录选择个人 `union_id`，指定与 OA 一致的应用，租户取自网关配置，服务端从 `feishu_user_mapping` 反查该应用的 `open_id` 入队（`201`）；未登记返回 `404`，范围错配 `403`，群主体或无应用映射的个人 ID `422`，未启用 OA `503`。无本地降级，也不直接授权。 |
 | `POST /api/admin/approvals/{id}/decisions` | 仅 `owner`／`approver` 可对他人的历史本地单作出决定；OA 申请返回 `409`，不能手工决定。 |
 | `GET /api/admin/execution-tokens` · `POST /api/admin/execution-tokens` | 查询与签发执行令牌；列表支持按 `record_id` 精确定位；创建请求、签发响应和列表均不声明 `tenant_key`。签发响应只显示一次令牌明文；创建请求多传 `tenant_key` 时返回 `422 invalid_request`。 |
 | `DELETE /api/admin/execution-tokens/{id}` | 撤销令牌的执行权限，不删除审计记录；轮换用新签发加旧撤销。 |
@@ -167,12 +167,12 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 
 ### 管理后台与 Agent 发起的飞书 OA 审批
 
-- 逐对象审批中，管理员使用管理会话创建个人申请，后端从已登记主体取得 OA 发起人 `open_id`；审计独立记录实际操作者。逐对象群申请由可信 Agent 发起；正则群申请另见[飞书主体的正则对象授权](#飞书主体的正则对象授权)。管理员入口与 Agent 共用表单快照、持久化队列、提单和轮询。
+- 逐对象审批中，管理员使用管理会话创建个人申请，后端用已登记主体的 `union_id` 关联权限，并从 `feishu_user_mapping` 取得当前 OA 应用的 `open_id` 作为发起人；审计独立记录实际操作者。逐对象群申请由可信 Agent 发起；正则群申请另见[飞书主体的正则对象授权](#飞书主体的正则对象授权)。管理员入口与 Agent 共用表单快照、持久化队列、提单和轮询。
 - 应用凭证、租户和模板控件只由部署者配置。试点要求 Agent 事件和 OA 使用同一应用，避免跨应用 `open_id`。网关不使用邮箱匹配，不接收未经验证的身份，不接收飞书 Webhook。
 - 同一应用／租户内一条飞书消息只能产生一份 OA 申请。相同令牌、申请内容与上下文重复提交返回原记录；不同内容、申请人或令牌重复使用该消息返回 `409`，不覆盖原记录。令牌轮换后旧记录仍继续轮询，可由管理后台查看。
 - 申请、表单快照和审计在同一事务中提交。后台用管理库租约协调多个副本、用申请 ID 派生的 UUID 幂等提单。提单返回丢失时，通过 UUID 查询找回已创建的实例。默认每 30 秒检查到期记录，故障重试保留待审，不触达业务库。
 - 仅信任后台主动读取且与本地定义、实例编号、UUID、发起人及冻结表单完全匹配的结果。OA 审批通过且当前登记满足时，权限开通和审计同事务；不同或无法核验时不授权。拒绝、撤回、删除均不授权。已终结记录停止轮询；生效后按现有网关撤销流程撤权。管理员手工审批仅适用于历史本地单，迁移不会补发存量单。
-- 验收：后台已登记个人的 `open_id` 不可覆盖，队列和审计原子写入；主体无效、OA 未启用或群缺少可信发起人时不落库。相同 Agent 消息重复提交不生成第二张单；应用／租户错配、管理员手工审批、远端表单变更、审计失败及对象已移出登记均不得授权；按群／人不同主体验证通过才可执行、拒绝不可执行。飞书测试可模拟响应，但数据库、审计事务与 SQL 执行隔离应使用真实双库验证。
+- 验收：后台已登记个人的 `union_id` 不可由请求覆盖，服务端只从当前 OA 应用的 `feishu_user_mapping` 取得 `open_id`；队列和审计原子写入。主体无效、OA 未启用或群缺少可信发起人时不落库。相同 Agent 消息重复提交不生成第二张单；应用／租户错配、管理员手工审批、远端表单变更、审计失败及对象已移出登记均不得授权；按群／人不同主体验证通过才可执行、拒绝不可执行。飞书测试可模拟响应，但数据库、审计事务与 SQL 执行隔离应使用真实双库验证。
 
 ### Agent 授权对象发现
 
@@ -187,7 +187,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | --- | --- | --- |
 | `feishu_context.chat_type` | **必填** | 可信来源提供的会话类型：`group`（群聊）或 `p2p`（私聊）；未知类型拒绝。 |
 | `feishu_context.chat_id` | **必填** | 来源会话 ID：群聊时为群 ID，私聊时为私聊会话 ID，后者仅用于上下文绑定和审计。 |
-| `feishu_context.sender_open_id` | **必填** | 发起查询的真实用户 ID，草案统一采用发送人的 `open_id`；不使用群主、被 @ 的用户或机器人 ID 替代。 |
+| `feishu_context.sender_open_id` | **必填** | 发起查询的真实用户 `open_id`，由可信 Agent 提供。个人授权主体在管理库中使用飞书返回的 `union_id`，不使用此字段作为个人主体主键。 |
 | `feishu_context.app_id` | 建议必填 | 接收消息的飞书应用标识；与 `sender_open_id` 一起使用，避免混用不同应用的用户标识。 |
 | `feishu_context.message_id` | 建议必填 | 原始消息 ID，用于关联审计；同一消息可以触发多次 SQL 调用，不能只用该字段做执行去重。 |
 
