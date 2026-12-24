@@ -44,7 +44,6 @@ def grant_objects(
     *,
     subject_type: str,
     subject_id: str,
-    app_id: str,
     refs: list[s.ObjectRef],
     approval_id: str | None,
 ) -> GrantChanges:
@@ -55,7 +54,6 @@ def grant_objects(
             .where(
                 ObjectGrant.subject_type == subject_type,
                 ObjectGrant.subject_id == subject_id,
-                ObjectGrant.app_id == app_id,
                 ObjectGrant.revoked_at.is_(None),
                 ObjectGrant.manual_source.is_(False),
                 tuple_(ObjectGrant.schema, ObjectGrant.object_name).in_(
@@ -73,7 +71,6 @@ def grant_objects(
                 {
                     "id": uuid4().hex,
                     "subject_type": subject_type,
-                    "app_id": app_id,
                     "subject_id": subject_id,
                     "schema": ref.schema_name,
                     "object_name": ref.object_name,
@@ -85,7 +82,6 @@ def grant_objects(
         .on_conflict_do_nothing(
             index_elements=[
                 ObjectGrant.subject_type,
-                ObjectGrant.app_id,
                 ObjectGrant.subject_id,
                 ObjectGrant.schema,
                 ObjectGrant.object_name,
@@ -97,11 +93,11 @@ def grant_objects(
     return GrantChanges(list(session.scalars(statement)), attached)
 
 
-GrantKey = tuple[str, str, str, str, str]
+GrantKey = tuple[str, str, str, str]
 
 
 def grant_key(grant: Any) -> GrantKey:
-    return (grant.subject_type, grant.subject_id, grant.app_id, grant.schema, grant.object_name)
+    return (grant.subject_type, grant.subject_id, grant.schema, grant.object_name)
 
 
 def system_event(session: Session, action: str, resource: str, **details: Any) -> None:
@@ -147,28 +143,36 @@ def detach_sources(session: Session, *conditions: Any, reason: str) -> None:
 
 
 def exclude_automatic(session: Session, key: GrantKey) -> bool:
-    subject_type, subject_id, app_id, schema, object_name = key
-    created = (
-        session.scalar(
-            insert(RegexGrantExclusion)
-            .values(
-                subject_type=subject_type,
-                subject_id=subject_id,
-                app_id=app_id,
-                schema=schema,
-                object_name=object_name,
-            )
-            .on_conflict_do_nothing()
-            .returning(RegexGrantExclusion.object_name)
-        )
-        is not None
-    )
+    subject_type, subject_id, schema, object_name = key
     rules = select(RegexGrantRule.id).where(
         RegexGrantRule.subject_type == subject_type,
         RegexGrantRule.subject_id == subject_id,
-        RegexGrantRule.app_id == app_id,
         RegexGrantRule.schema == schema,
     )
+    rule_apps = session.scalars(
+        select(RegexGrantRule.app_id).where(
+            RegexGrantRule.subject_type == subject_type,
+            RegexGrantRule.subject_id == subject_id,
+            RegexGrantRule.schema == schema,
+        )
+    ).all()
+    created = False
+    for app_id in rule_apps:
+        created = (
+            session.scalar(
+                insert(RegexGrantExclusion)
+                .values(
+                    subject_type=subject_type,
+                    subject_id=subject_id,
+                    app_id=app_id,
+                    schema=schema,
+                    object_name=object_name,
+                )
+                .on_conflict_do_nothing()
+                .returning(RegexGrantExclusion.object_name)
+            )
+            is not None
+        ) or created
     canceled = session.scalars(
         update(RegexGrantRequest)
         .where(

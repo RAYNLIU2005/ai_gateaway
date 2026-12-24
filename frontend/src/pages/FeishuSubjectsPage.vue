@@ -14,7 +14,6 @@ import PageTitle from '@/components/PageTitle.vue'
 import RecordLink from '@/components/RecordLink.vue'
 import { Button } from '@/components/ui/button'
 import { adminApi } from '@/lib/api'
-import { appStatuses } from '@/lib/contracts'
 import type {
   CreateFeishuSubject,
   DirectGrantResult,
@@ -116,16 +115,8 @@ function startDirectGrant(row: FeishuSubject) {
   notice.value = ''
   grantOpen.value = true
 }
-function directlyGranted({
-  created,
-  existing,
-  app_status,
-  request_id,
-  audit_event_id,
-}: DirectGrantResult) {
+function directlyGranted({ created, existing, audit_event_id }: DirectGrantResult) {
   notice.value = `已新增 ${created} 项对象授权，${existing} 项已生效，无需重复授权。`
-  if (app_status) notice.value += `应用${appStatuses[app_status]}。`
-  if (request_id) notice.value += ` 请求 ID ${request_id}`
   if (audit_event_id) notice.value += ` · 审计事件 ${audit_event_id}`
 }
 

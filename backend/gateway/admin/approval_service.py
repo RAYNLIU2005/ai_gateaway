@@ -114,7 +114,6 @@ def activate_grants(session: Session, approval: Approval) -> list[str]:
         session,
         subject_type=approval.subject_type,
         subject_id=approval.subject_id,
-        app_id=approval.app_id,
         refs=[s.ObjectRef.model_validate(ref) for ref in approval.objects],
         approval_id=approval.id,
     )

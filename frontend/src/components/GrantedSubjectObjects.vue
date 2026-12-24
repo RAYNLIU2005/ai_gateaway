@@ -47,7 +47,6 @@ const columns: Column<GrantedSubjectObject>[] = [
   { key: 'schema', title: 'Schema', mono: true, value: (row) => row.schema },
   { key: 'object_name', title: '对象名', mono: true, value: (row) => row.object_name },
   { key: 'kind', title: '类型', value: (row) => kindLabel(row.kind) },
-  { key: 'app_id', title: '应用', mono: true, value: (row) => row.app_id },
   { key: 'source', title: '来源', value: grantSourceLabel },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
@@ -97,7 +96,7 @@ const revokeDescription = computed(() => {
     return `移除 ${subjectLabels[props.subject.subject_type]}「${props.subject.name}」所选的 ${target.ids.length} 条授权。所选对象的全部授权来源将撤销，扫描不会自动加回。其他授权和历史记录保留。`
   }
   const row = target.row
-  return `移除 ${props.subject.name} 对 ${objectLabel(row)} 的授权（应用：${row.app_id}）。撤销该范围内的全部来源，扫描不会自动加回。其他范围和历史记录保留。`
+  return `移除 ${props.subject.name} 对 ${objectLabel(row)} 的授权。撤销该主体和对象的全部来源，扫描不会自动加回。其他对象和历史记录保留。`
 })
 </script>
 
@@ -106,7 +105,7 @@ const revokeDescription = computed(() => {
     v-model:open="open"
     wide
     title="已授权对象"
-    :description="`${subjectLabels[subject.subject_type]} · ${subject.name}。按应用列出未撤销且仍在登记清单中的授权。${subject.subject_type === 'person' ? '共享身份的实际授权来源请查看「跨应用权限」。' : ''}`"
+    :description="`${subjectLabels[subject.subject_type]} · ${subject.name}。列出未撤销且仍在登记清单中的共享对象授权。${subject.subject_type === 'person' ? '共享身份的实际授权来源请查看「跨应用权限」。' : ''}`"
   >
     <p
       v-if="notice"
@@ -147,7 +146,7 @@ const revokeDescription = computed(() => {
         <Checkbox
           class="self-center"
           :model-value="selection.has(item.id)"
-          :aria-label="`选择 ${objectLabel(item)} 的授权（应用：${item.app_id}）`"
+          :aria-label="`选择 ${objectLabel(item)} 的授权`"
           @update:model-value="(value) => choose(item, value === true)"
         />
         <Button

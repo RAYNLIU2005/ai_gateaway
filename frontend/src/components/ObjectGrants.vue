@@ -23,7 +23,6 @@ const statusLabels: Record<CatalogGrant['status'], string> = {
 }
 const columns: Column<CatalogGrant>[] = [
   { key: 'subject', title: '授权主体' },
-  { key: 'app_id', title: '应用', mono: true, value: (row) => row.app_id },
   { key: 'source', title: '来源', value: grantSourceLabel },
   { key: 'status', title: '状态', value: (row) => statusLabels[row.status] },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },

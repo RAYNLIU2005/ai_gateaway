@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request
-from sqlalchemy import distinct, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
@@ -20,7 +20,7 @@ from .common import (
     require,
     services,
 )
-from .models import ExecutionToken, GatewayApp, ObjectGrant, SqlRequest
+from .models import ExecutionToken, GatewayApp, SqlRequest
 
 router = APIRouter(prefix="/gateway-apps")
 
@@ -37,15 +37,6 @@ def apps(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
         .correlate(GatewayApp)
         .scalar_subquery()
     )
-    grants = ObjectGrant.__table__
-    active = (grants.c.app_id == GatewayApp.app_id, grants.c.revoked_at.is_(None))
-    subject_count = (
-        select(func.count(distinct(func.row(grants.c.subject_type, grants.c.subject_id))))
-        .where(*active)
-        .correlate(GatewayApp)
-        .scalar_subquery()
-    )
-    grant_count = select(func.count()).where(*active).correlate(GatewayApp).scalar_subquery()
     last_call = (
         select(func.max(SqlRequest.created_at))
         .where(SqlRequest.app_id == GatewayApp.app_id)
@@ -57,8 +48,6 @@ def apps(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
         select(
             GatewayApp.__table__,
             active_tokens.label("active_tokens"),
-            subject_count.label("subject_count"),
-            grant_count.label("object_grant_count"),
             last_call.label("last_call_at"),
         ).order_by(GatewayApp.display_name, GatewayApp.app_id),
         limit,

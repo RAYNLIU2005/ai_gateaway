@@ -137,7 +137,7 @@ def test_openapi_does_not_offer_tenant_as_an_input(gateway_env: None) -> None:
         (s.TokenCreate, {"name": "Agent", "app_id": "cli_fixture", "expires_in_days": 1}),
         (
             s.DirectGrantCreate,
-            {"app_id": "cli_fixture", "objects": [{"schema": "pilot", "object_name": "orders"}]},
+            {"objects": [{"schema": "pilot", "object_name": "orders"}]},
         ),
         (
             s.ApprovalCreate,

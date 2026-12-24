@@ -3,14 +3,9 @@ import { can } from '@/lib/access'
 import { adminApi, list } from '@/lib/api'
 import {
   buildDirectGrantInput,
-  grantScopeKey,
-  initialGrantScope,
   updateGrantSelection,
   updateGrantPageSelection,
 } from '@/lib/direct-object-grants'
-
-const scope = { app_id: 'fixture:app' }
-const other = { app_id: 'other:app' }
 
 const item = (
   object_name: string,
@@ -28,13 +23,6 @@ const item = (
 afterEach(() => vi.unstubAllGlobals())
 
 describe('飞书主体批量授权', () => {
-  it('只有一个范围时自动带入，零个或多个时不预选', () => {
-    expect(initialGrantScope([])).toBe('')
-    expect(initialGrantScope([scope])).toBe(grantScopeKey(scope))
-    expect(initialGrantScope([scope, other])).toBe('')
-    expect(grantScopeKey(scope)).not.toBe(grantScopeKey(other))
-  })
-
   it('跨页保留选择，限制为 50 个对象且移除时不影响其他选择', () => {
     let selected = new Map()
     for (let row = 0; row < 51; row++) {
@@ -49,30 +37,27 @@ describe('飞书主体批量授权', () => {
     )
   })
 
-  it('只向主体的直接授权接口提交范围和对象，不发起审批', async () => {
+  it('只向主体的共享直接授权接口提交对象，不发起审批', async () => {
     const fetch = vi
       .fn()
-      .mockResolvedValueOnce(Response.json([scope]))
       .mockResolvedValueOnce(Response.json({ created: 2, existing: 0 }, { status: 201 }))
     vi.stubGlobal('fetch', fetch)
-    expect(await adminApi.directGrantScopes()).toEqual([scope])
     const objects = ['orders', 'order_summary'].map((object_name) => ({
       schema: 'pilot',
       object_name,
     }))
-    const body = { ...scope, objects }
+    const body = { objects }
     await expect(
       adminApi.createDirectGrants('group', 'oc:test', body, 'fixture-csrf'),
     ).resolves.toEqual({
       created: 2,
       existing: 0,
     })
-    expect(fetch.mock.calls[0]?.[0]).toBe('/api/admin/object-grants/scopes')
-    expect(fetch.mock.calls[1]?.[0]).toBe(
+    expect(fetch.mock.calls[0]?.[0]).toBe(
       '/api/admin/feishu-subjects/group/oc%3Atest/object-grants',
     )
-    expect(JSON.parse(fetch.mock.calls[1]?.[1]?.body)).toEqual(body)
-    expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('X-CSRF-Token')).toBe('fixture-csrf')
+    expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body)).toEqual(body)
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('X-CSRF-Token')).toBe('fixture-csrf')
   })
 
   it('不允许勾选不支持的对象，未登记对象需要明确确认才可提交', () => {
@@ -81,15 +66,13 @@ describe('飞书主体批量授权', () => {
     const legacy = { ...item('legacy'), direct_grant_state: undefined }
     expect(updateGrantSelection(blocked, legacy, true).size).toBe(0)
     const selected = updateGrantSelection(blocked, item('candidate', 'review_required'), true)
-    expect(buildDirectGrantInput(scope, selected, false)).toBeUndefined()
-    expect(buildDirectGrantInput(scope, selected, true)).toEqual({
-      app_id: scope.app_id,
+    expect(buildDirectGrantInput(selected, false)).toBeUndefined()
+    expect(buildDirectGrantInput(selected, true)).toEqual({
       objects: [{ schema: 'pilot', object_name: 'candidate' }],
       confirm_catalog_review: true,
     })
     const registered = updateGrantSelection(blocked, item('orders'), true)
-    expect(buildDirectGrantInput(scope, registered, false)).toEqual({
-      app_id: scope.app_id,
+    expect(buildDirectGrantInput(registered, false)).toEqual({
       objects: [{ schema: 'pilot', object_name: 'orders' }],
     })
   })
@@ -132,7 +115,7 @@ describe('飞书主体批量授权', () => {
       'ready',
       'candidate',
     ])
-    expect(buildDirectGrantInput(scope, selected, false)).toBeUndefined()
+    expect(buildDirectGrantInput(selected, false)).toBeUndefined()
     expect(updateGrantPageSelection(selected, current, false)).toEqual(initial)
   })
 
@@ -164,7 +147,7 @@ describe('飞书主体批量授权', () => {
       limit: 20,
       offset: 0,
       grant_subject,
-      grant_catalog: { ...scope, grant_status: 'granted' },
+      grant_catalog: { grant_status: 'granted' },
       catalog_schema: 'pilot',
     })
     const urls = fetch.mock.calls.map(([url]) => new URL(url, 'http://localhost'))
@@ -175,7 +158,6 @@ describe('飞书主体批量授权', () => {
     expect(Object.fromEntries(urls[1]!.searchParams)).toEqual({
       limit: '20',
       offset: '0',
-      app_id: scope.app_id,
       grant_status: 'granted',
       schema: 'pilot',
     })

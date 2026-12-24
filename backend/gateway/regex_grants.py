@@ -41,7 +41,6 @@ def accept_sources(
     active = (
         ObjectGrant.subject_type == rule.subject_type,
         ObjectGrant.subject_id == rule.subject_id,
-        ObjectGrant.app_id == rule.app_id,
         ObjectGrant.schema == rule.schema,
         ObjectGrant.revoked_at.is_(None),
     )
@@ -73,17 +72,16 @@ def accept_sources(
                 )
         new = session.execute(
             text("""
-            INSERT INTO object_grants (id, subject_type, subject_id, app_id, schema, object_name, manual_source)
-            SELECT input.id, :subject_type, :subject_id, :app_id, a.schema, a.object_name, false
+            INSERT INTO object_grants (id, subject_type, subject_id, schema, object_name, manual_source)
+            SELECT input.id, :subject_type, :subject_id, a.schema, a.object_name, false
             FROM unnest(CAST(:names AS text[]), CAST(:ids AS text[])) AS input(name, id)
             JOIN approved_objects a ON a.schema=:schema AND a.object_name=input.name
-            ON CONFLICT (subject_type, app_id, subject_id, schema, object_name) WHERE revoked_at IS NULL
+            ON CONFLICT (subject_type, subject_id, schema, object_name) WHERE revoked_at IS NULL
             DO NOTHING RETURNING object_name, id
             """),
             {
                 "subject_type": rule.subject_type,
                 "subject_id": rule.subject_id,
-                "app_id": rule.app_id,
                 "schema": rule.schema,
                 "names": sorted(missing),
                 "ids": [uuid4().hex for _ in missing],
