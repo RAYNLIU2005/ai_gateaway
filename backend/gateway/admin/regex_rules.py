@@ -5,7 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import delete, func, literal, literal_column, select, true, update
+from sqlalchemy import delete, func, literal, literal_column, select, text, true, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
@@ -126,9 +126,18 @@ def serialize_rule(request: Request, session: Session, rule: RegexGrantRule) -> 
 
 def rule_applicant(session: Session, rule: RegexGrantRule, tenant_key: str) -> str:
     if rule.subject_type == "person":
-        if OPEN_ID.fullmatch(rule.subject_id) is None:
-            raise ApiError(422, "invalid_oa_applicant", "An app-scoped Feishu open_id is required")
-        return rule.subject_id
+        applicant = session.execute(
+            text(
+                "SELECT open_id FROM feishu_user_mapping "
+                "WHERE union_id=:union_id AND app_id=:app_id AND disabled_at IS NULL"
+            ),
+            {"union_id": rule.subject_id, "app_id": rule.app_id},
+        ).scalar_one_or_none()
+        if applicant is None:
+            applicant = rule.subject_id
+        if OPEN_ID.fullmatch(applicant) is None:
+            raise ApiError(422, "invalid_oa_applicant", "The personal subject has no app mapping")
+        return applicant
     applicant = session.scalar(
         select(SqlRequest.sender_open_id)
         .where(

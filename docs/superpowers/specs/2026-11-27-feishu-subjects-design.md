@@ -4,7 +4,7 @@
 
 ## 主体目录
 
-以 `feishu_subjects` 替代 `chat_groups`，仅保存 `subject_type`（`group` / `person`）、`subject_id`（群的 `chat_id` / 个人的 `sender_open_id`）和 `name`。`(subject_type, subject_id)` 为联合主键，名称仅用于展示。目录不保存应用、租户、启停状态，也不调用飞书 API。
+以 `feishu_subjects` 替代 `chat_groups`，仅保存 `subject_type`（`group` / `person`）、`subject_id`（群的 `chat_id` / 个人的 `union_id`）和 `name`。个人应用内的 `open_id` 只保存在 `feishu_user_mapping`，用于映射到 `union_id` 和调用飞书接口。`(subject_type, subject_id)` 为联合主键，名称仅用于展示。目录不保存应用、租户、启停状态，也不调用飞书 API。
 
 后台入口改为「飞书主体管理」。群和个人显示在同一张表，可按类型筛选；登记时填写上述三个字段，登记后只允许改名。`GET` / `POST /api/admin/feishu-subjects` 和 `PATCH /api/admin/feishu-subjects/{subject_type}/{subject_id}` 替代原群管理接口。沿用原群管理的角色限制，登记和改名均审计，不提供删除入口。
 

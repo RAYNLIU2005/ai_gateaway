@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from gateway.errors import ApiError
-from gateway.feishu_user_sync import ContactIdentity, FeishuContactClient
+from gateway.feishu_user_sync import ContactIdentity, FeishuContactClient, GroupIdentity
 
 
 class Response(io.BytesIO):
@@ -37,7 +37,7 @@ def test_invalid_contact_never_produces_an_identity(
     assert exc.value.code == "feishu_identity_unverified"
 
 
-def test_contact_parses_optional_name(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_contact_parses_name(monkeypatch: pytest.MonkeyPatch) -> None:
     client = FeishuContactClient("cli_fixture", "fixture")
     monkeypatch.setattr(client, "tenant_token", lambda: "t-fixture")
     monkeypatch.setattr(
@@ -57,3 +57,14 @@ def test_contact_parses_optional_name(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
     )
     assert client.lookup("ou_fixture") == ContactIdentity("on_fixture", "测试名称")
+
+
+def test_group_parses_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = FeishuContactClient("cli_fixture", "fixture")
+    monkeypatch.setattr(client, "tenant_token", lambda: "t-fixture")
+    monkeypatch.setattr(
+        client.opener,
+        "open",
+        lambda *a, **kw: Response({"code": 0, "data": {"name": " 测试群组 "}}),
+    )
+    assert client.lookup_group("oc_fixture") == GroupIdentity("测试群组")

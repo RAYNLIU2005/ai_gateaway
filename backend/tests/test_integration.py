@@ -1756,15 +1756,13 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
         assert revoked.status_code == 401
 
         with psycopg.connect(env.migration_dsn, autocommit=True) as conn:
-            details = conn.execute(
+            audit_row = conn.execute(
                 "SELECT actor, action, details FROM gateway.audit_events WHERE request_id=%s",
                 (request_id,),
             ).fetchone()
-            assert details is not None
-            actor, action, details = details
-            assert actor == f"agent:{token['id']}"
-            assert action == "sql_authorized_objects.listed"
-            assert details["object_count"] == 1
+            assert audit_row is not None
+            assert audit_row[:2] == (f"agent:{token['id']}", "sql_authorized_objects.listed")
+            assert audit_row[2]["object_count"] == 1
             assert (
                 conn.execute(
                     "SELECT 1 FROM gateway.sql_requests WHERE request_id=%s", (request_id,)
@@ -2312,7 +2310,8 @@ def test_admin_approval_uses_registered_person_for_oa(
         "details",
         "object",
     )
-    person = "ou_00000000000000000000000000000008"
+    person_open_id = "ou_00000000000000000000000000000008"
+    person = "on_00000000000000000000000000000008"
     instance = "4FC6DCB3-D83F-4ECC-B8E1-CC9B6CE64A8A"
 
     class StubOA(FeishuOAClient):
@@ -2321,7 +2320,7 @@ def test_admin_approval_uses_registered_person_for_oa(
         def create(
             self, definition: str, applicant: str, uuid: str, form: list[dict[str, Any]]
         ) -> str:
-            assert applicant == person
+            assert applicant == person_open_id
             assert form[0]["value"] == f"授权主体（个人）：{person}\n申请原因：OA admin fixture"
             self.remote = {
                 "approval_code": definition,
@@ -2350,6 +2349,12 @@ def test_admin_approval_uses_registered_person_for_oa(
         pilot.post(
             "feishu-subjects", {"subject_type": "person", "subject_id": person, "name": "OA person"}
         )
+        with psycopg.connect(env.migration_dsn) as conn:
+            conn.execute(
+                "INSERT INTO gateway.feishu_user_mapping (app_id,open_id,union_id) "
+                "VALUES (%s,%s,%s)",
+                (config.app_id, person_open_id, person),
+            )
         group = {"subject_type": "group", "subject_id": "oc_admin_oa_fixture"}
         pilot.post("feishu-subjects", {**group, "name": "OA group"})
         payload = {
@@ -2371,7 +2376,7 @@ def test_admin_approval_uses_registered_person_for_oa(
             assert conn.execute(
                 "SELECT tenant_key FROM gateway.approvals WHERE id=%s", (entry_id,)
             ).fetchone() == (env.settings.feishu_tenant_key,)
-        assert row["oa_status"] == "queued" and row["oa_applicant_open_id"] == person
+        assert row["oa_status"] == "queued" and row["oa_applicant_open_id"] == person_open_id
         assert row["status"] == "pending" and row["oa_instance_code"] is None
         audits = pilot.get(f"audit-events?request_id={created.headers['x-request-id']}")["items"]
         assert [(event["action"], event["actor"], event["resource"]) for event in audits] == [
@@ -2427,7 +2432,12 @@ def test_admin_approval_uses_registered_person_for_oa(
             ).status_code
             == 404
         )
-        context = {**scope, "chat_type": "p2p", "chat_id": "oc_admin_p2p", "sender_open_id": person}
+        context = {
+            **scope,
+            "chat_type": "p2p",
+            "chat_id": "oc_admin_p2p",
+            "sender_open_id": person_open_id,
+        }
         pilot.execute(context=context, token=agent, expected=403, code="object_not_granted")
         remote = StubOA(config)
         assert oa_approvals.advance(app.state.services, remote)
@@ -3583,6 +3593,7 @@ def test_shared_personal_authorization(
     primary_id, secondary_id = "ou_shared_fixture_primary", "ou_shared_fixture_secondary"
     secrets_by_app = {primary_app: "primary-fixture", secondary_app: "secondary-fixture"}
     lookups: list[str] = []
+    group_lookups: list[str] = []
     users = {primary_id: primary_app, secondary_id: secondary_app}
 
     class ContactResponse(io.BytesIO):
@@ -3601,7 +3612,12 @@ def test_shared_personal_authorization(
                 ).encode()
             )
         assert req.get_method() == "GET"
-        path, query = req.full_url.split("?")
+        path, _, query = req.full_url.partition("?")
+        if "/im/v1/chats/" in path:
+            assert not query
+            chat_id = path.rsplit("/", 1)[1]
+            group_lookups.append(chat_id)
+            return ContactResponse(json.dumps({"code": 0, "data": {"name": "共享测试群"}}).encode())
         assert "/contact/v3/users/" in path and query == "user_id_type=open_id"
         open_id = path.rsplit("/", 1)[1]
         lookups.append(open_id)
@@ -3736,6 +3752,7 @@ def test_shared_personal_authorization(
         denied_discovery(alias, primary_app, 403, "source_scope_mismatch")
         assert discover({**alias, "chat_type": "group"}) == []
         assert not lookups
+        assert group_lookups == ["oc_shared_fixture"]
         assert shared_items() == []
         denied_discovery(
             {**alias, "sender_open_id": "ou_no_contact_fixture"},
@@ -3758,6 +3775,21 @@ def test_shared_personal_authorization(
                 assert discover(alias) == ["order_summary"]
                 assert discover(canonical) == ["order_summary", "orders"]
                 assert lookups == ["ou_no_contact_fixture", secondary_id, primary_id]
+                assert db.execute(
+                    "SELECT name FROM gateway.feishu_subjects "
+                    "WHERE subject_type='person' AND subject_id=%s",
+                    (union_id,),
+                ).fetchone() == ("飞书测试人员",)
+                assert db.execute(
+                    "SELECT name FROM gateway.feishu_subjects "
+                    "WHERE subject_type='group' AND subject_id='oc_shared_fixture'"
+                ).fetchone() == ("共享测试群",)
+                assert db.execute(
+                    "SELECT subject_id FROM gateway.object_grants "
+                    "WHERE subject_type='person' AND subject_id=%s "
+                    "AND object_name='orders' AND revoked_at IS NULL",
+                    (primary_id,),
+                ).fetchone() == (primary_id,)
                 denied_discovery(
                     {**canonical, "sender_open_id": "ou_other_primary_fixture"},
                     primary_app,

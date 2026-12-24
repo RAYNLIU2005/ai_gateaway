@@ -23,7 +23,12 @@ from .admin.models import Approval, AuditEvent, FeishuSubject, RegexGrantRequest
 from .config import FeishuOASettings
 from .db import Services
 from .errors import ApiError
-from .execution import agent_bearer, lookup_agent_token, require_agent_scope
+from .execution import (
+    agent_bearer,
+    lookup_agent_token,
+    require_agent_scope,
+    sync_feishu_subject,
+)
 from .feishu_oa import INSTANCE_ID, FeishuError, FeishuOAClient
 
 router = APIRouter(prefix="/api/agent/approvals", tags=["agent approvals"])
@@ -109,11 +114,29 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval | s.Age
     sv = services(request)
     ctx = payload.feishu_context
     token = agent_token(request, app_id=ctx.app_id)
+    sync_error = sync_feishu_subject(
+        sv, request.state.request_id, request.headers.getlist("authorization"), ctx, None
+    )
+    if sync_error is not None:
+        raise sync_error
     tenant_key = sv.settings.feishu_tenant_key
     config = require_oa_scope(sv.settings.feishu_oa, ctx.app_id)
-    kind, subject_id = ctx.subject()
     with management_session(request) as session, session.begin():
         session.execute(SUBJECT_LOCK)
+        kind = "group" if ctx.chat_type == "group" else "person"
+        if kind == "person":
+            subject_id = session.execute(
+                text(
+                    "SELECT union_id FROM feishu_user_mapping "
+                    "WHERE app_id=:app_id AND open_id=:open_id AND disabled_at IS NULL"
+                ),
+                {"app_id": ctx.app_id, "open_id": ctx.sender_open_id},
+            ).scalar_one_or_none()
+            subject_id = subject_id or ctx.sender_open_id
+        else:
+            subject_id = ctx.chat_id
+        subject = found(session.get(FeishuSubject, (kind, subject_id)))
+        applicant = ctx.sender_open_id
         existing = session.scalar(
             select(Approval).where(
                 Approval.app_id == ctx.app_id,
@@ -136,10 +159,11 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval | s.Age
                 raise message_conflict()
             if regex_job is not None:
                 job, rule = regex_job
+                applicant = ctx.sender_open_id
                 if (
                     job.oa_token_id != token["id"]
                     or job.oa_chat_id != ctx.chat_id
-                    or job.oa_applicant_open_id != ctx.sender_open_id
+                    or job.oa_applicant_open_id != applicant
                     or (rule.subject_type, rule.subject_id) != (kind, subject_id)
                     or (rule.schema, job.pattern, job.reason)
                     != (scope.schema_name, scope.pattern, payload.reason)
@@ -158,10 +182,11 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval | s.Age
         assert payload.objects is not None
         objects = oa_object_snapshot(payload.objects)
         if existing is not None:
+            applicant = ctx.sender_open_id
             if (
                 existing.oa_token_id != token["id"]
                 or existing.oa_chat_id != ctx.chat_id
-                or existing.oa_applicant_open_id != ctx.sender_open_id
+                or existing.oa_applicant_open_id != applicant
                 or (existing.subject_type, existing.subject_id) != (kind, subject_id)
                 or existing.objects != objects
                 or existing.reason != payload.reason
@@ -176,7 +201,7 @@ def submit(request: Request, payload: s.AgentApprovalCreate) -> Approval | s.Age
             subject=subject,
             refs=payload.objects,
             reason=payload.reason,
-            applicant=ctx.sender_open_id,
+            applicant=applicant,
             token_id=token["id"],
             chat_id=ctx.chat_id,
             message_id=ctx.message_id,

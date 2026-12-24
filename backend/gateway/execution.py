@@ -30,7 +30,7 @@ from .app_registry import check_app
 from .audit import record
 from .db import Services
 from .errors import ApiError
-from .feishu_user_sync import mapped_union_id, register_mapping
+from .feishu_user_sync import mapped_union_id, register_group, register_mapping
 from .personal_access import GrantSubject, grant_subject
 from .schemas import (
     AppCapability,
@@ -131,6 +131,7 @@ def write_admission(
         details.update({"subject_type": subject_type, "subject_id": subject_id})
     if subject is not None and subject.union_id is not None:
         details["union_id"] = subject.union_id
+        details["subject_id"] = subject.subject_id
     if grants:
         details["grant_ids"] = grants
     if metadata_views:
@@ -165,9 +166,9 @@ def resolve_grants(
                 """
                 SELECT g.id FROM object_grants g
                 JOIN feishu_user_mapping m
-                  ON m.union_id=%s AND m.open_id=g.subject_id
+                  ON m.union_id=%s AND m.disabled_at IS NULL
                 JOIN approved_objects o ON o.schema=g.schema AND o.object_name=g.object_name
-                WHERE g.subject_type='person' AND m.disabled_at IS NULL
+                WHERE g.subject_type='person' AND g.subject_id IN (m.union_id, m.open_id)
                   AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
                 ORDER BY g.subject_id, g.id
                 LIMIT 1
@@ -200,9 +201,10 @@ def effective_objects(conn: Conn, subject: GrantSubject) -> list[dict[str, Any]]
         """
         SELECT DISTINCT o.schema, o.object_name, o.kind FROM object_grants AS g
         JOIN feishu_user_mapping m
-          ON m.union_id=%s AND m.open_id=g.subject_id
+          ON m.union_id=%s AND m.disabled_at IS NULL
         JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
-        WHERE g.subject_type='person' AND m.disabled_at IS NULL AND g.revoked_at IS NULL
+        WHERE g.subject_type='person' AND g.subject_id IN (m.union_id, m.open_id)
+          AND g.revoked_at IS NULL
           AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'
           AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
         ORDER BY o.schema, o.object_name
@@ -240,31 +242,50 @@ def require_agent_scope(
     return token
 
 
-def sync_private_sender(
-    sv: Services, rid: str, authorization: list[str], ctx: FeishuContext, capability: AppCapability
+def sync_feishu_subject(
+    sv: Services,
+    rid: str,
+    authorization: list[str],
+    ctx: FeishuContext,
+    capability: AppCapability | None,
 ) -> ApiError | None:
     contact = sv.feishu_contacts.get(ctx.app_id)
-    if contact is None or ctx.chat_type != "p2p":
+    if contact is None:
         return None
     try:
         with sv.management.connection() as conn:
             require_agent_scope(lookup_agent_token(conn, authorization), app_id=ctx.app_id)
-            check_app(conn, sv.settings, ctx, capability)
-            if mapped_union_id(conn, ctx) is not None:
+            if capability is not None:
+                check_app(conn, sv.settings, ctx, capability)
+            if ctx.chat_type == "p2p":
+                mapped = mapped_union_id(conn, ctx)
+                if (
+                    mapped is not None
+                    and conn.execute(
+                        "SELECT 1 FROM feishu_subjects WHERE subject_type='person' AND subject_id=%s",
+                        (mapped,),
+                    ).fetchone()
+                ):
+                    return None
+            elif conn.execute(
+                "SELECT 1 FROM feishu_subjects WHERE subject_type='group' AND subject_id=%s",
+                (ctx.chat_id,),
+            ).fetchone():
                 return None
         # Release the connection before making outbound HTTP requests.
-        identity = contact.lookup(ctx.sender_open_id)
+        identity = contact.lookup(ctx.sender_open_id) if ctx.chat_type == "p2p" else None
+        group_identity = contact.lookup_group(ctx.chat_id) if ctx.chat_type == "group" else None
         with sv.management.connection() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(740617092)")
             token = require_agent_scope(lookup_agent_token(conn, authorization), app_id=ctx.app_id)
-            check_app(conn, sv.settings, ctx, capability)
-            register_mapping(
-                conn,
-                ctx,
-                identity,
-                request_id=rid,
-                token_id=token["id"],
-            )
+            if capability is not None:
+                check_app(conn, sv.settings, ctx, capability)
+            if ctx.chat_type == "p2p":
+                assert identity is not None
+                register_mapping(conn, ctx, identity, request_id=rid, token_id=token["id"])
+            else:
+                assert group_identity is not None
+                register_group(conn, ctx, group_identity, request_id=rid, token_id=token["id"])
     except ApiError as exc:
         return exc
     return None
@@ -297,6 +318,8 @@ def record_authorized_objects(
         )
     if union_id is not None:
         details["union_id"] = union_id
+        if ctx is not None and ctx.chat_type == "p2p":
+            details["subject_id"] = union_id
     record(
         conn,
         request_id=rid,
@@ -316,7 +339,7 @@ def list_authorized_objects(
     sv: Services, rid: str, authorization: list[str], payload: AuthorizedObjectsQuery
 ) -> AuthorizedObjectsResult:
     ctx = payload.feishu_context
-    mapping_error = sync_private_sender(sv, rid, authorization, ctx, "list_tables")
+    mapping_error = sync_feishu_subject(sv, rid, authorization, ctx, "list_tables")
     error: ApiError | None = None
     items: list[ApprovedObject] = []
     subject: GrantSubject | None = None
@@ -361,7 +384,7 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
     scope: list[dict[str, str]] | None = None
     error: ApiError | None = None
     statement: str | None = None
-    mapping_error = sync_private_sender(sv, rid, authorization, payload.feishu_context, "query_sql")
+    mapping_error = sync_feishu_subject(sv, rid, authorization, payload.feishu_context, "query_sql")
     with sv.management.connection() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         token = lookup_agent_token(conn, authorization)

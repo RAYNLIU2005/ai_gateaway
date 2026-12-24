@@ -323,7 +323,7 @@ function saved() {
     :description="
       editing
         ? `${subjectLabels[editing.subject_type]} · ${editing.subject_id}`
-        : '填写可信 Agent 提供的群 ID 或个人 Open ID。'
+        : '填写可信 Agent 提供的群 chat_id 或个人 union_id。'
     "
     :submit-label="editing ? '保存名称' : '登记'"
     :submit="save"
