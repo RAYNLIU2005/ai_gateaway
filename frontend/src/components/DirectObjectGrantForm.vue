@@ -2,7 +2,6 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
-import ErrorNotice from '@/components/ErrorNotice.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -10,7 +9,6 @@ import { adminApi } from '@/lib/api'
 import type {
   DirectGrantResult,
   FeishuSubject,
-  GrantScope,
   CatalogObject,
   CatalogGrantStatus,
 } from '@/lib/contracts'
@@ -18,12 +16,9 @@ import {
   buildDirectGrantInput,
   canSelectGrantObject,
   grantReviewCount,
-  grantScopeKey,
-  initialGrantScope,
   updateGrantSelection,
   updateGrantPageSelection,
 } from '@/lib/direct-object-grants'
-import { appCapabilities, appStatuses } from '@/lib/contracts'
 import { kindLabel, subjectLabels } from '@/lib/display'
 import { session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
@@ -32,11 +27,6 @@ import { limits, objectKey, objectLabel } from '@/lib/validation'
 const props = defineProps<{ subject: FeishuSubject }>()
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ saved: [result: DirectGrantResult] }>()
-const scopes = shallowRef<GrantScope[]>([])
-const scopeKey = ref('')
-const loading = ref(false)
-const scopeError = shallowRef<unknown>(null)
-const reload = ref(0)
 const selection = shallowRef(new Map<string, CatalogObject>())
 const searchInput = ref('')
 const schemaInput = ref('')
@@ -46,15 +36,13 @@ const status = ref<CatalogGrantStatus>('all')
 const filters = shallowRef({ schema: '', search: '' })
 const confirmed = ref(false)
 const savedResult = shallowRef<DirectGrantResult>()
-const scope = computed(() => scopes.value.find((item) => grantScopeKey(item) === scopeKey.value))
 const catalog = usePage('subject-object-catalog', {
   grantSubject: () => props.subject,
-  grantCatalog: () =>
-    scope.value ? { app_id: scope.value.app_id, grant_status: status.value } : undefined,
+  grantCatalog: () => ({ grant_status: status.value }),
   limit: pageSize,
   catalogSearch: () => filters.value.search,
   catalogSchema: () => filters.value.schema,
-  enabled: computed(() => open.value && !!scope.value),
+  enabled: open,
 })
 const missingGrantState = computed(
   () =>
@@ -80,7 +68,7 @@ const reviewCount = computed(() => grantReviewCount(selection.value))
 const body = computed(() =>
   !catalog.page.value || missingGrantState.value
     ? undefined
-    : buildDirectGrantInput(scope.value, selection.value, confirmed.value),
+    : buildDirectGrantInput(selection.value, confirmed.value),
 )
 const grantState: Record<NonNullable<CatalogObject['direct_grant_state']>, string> = {
   registered: '已登记',
@@ -118,34 +106,6 @@ watch(
   },
   { immediate: true },
 )
-watch(
-  [open, reload],
-  async ([visible], _previous, onCleanup) => {
-    scopes.value = []
-    scopeKey.value = ''
-    scopeError.value = null
-    loading.value = visible
-    if (!visible) return
-    const pending = new AbortController()
-    onCleanup(() => pending.abort())
-    try {
-      const available = await session.read(
-        () => adminApi.directGrantScopes(pending.signal),
-        pending.signal,
-      )
-      if (!pending.signal.aborted) {
-        scopes.value = available
-        scopeKey.value = initialGrantScope(available)
-      }
-    } catch (error) {
-      if (!pending.signal.aborted) scopeError.value = error
-    } finally {
-      if (!pending.signal.aborted) loading.value = false
-    }
-  },
-  { immediate: true },
-)
-
 watch([schemaInput, searchInput, open], ([schema, search, visible], _previous, onCleanup) => {
   if (!visible) return
   const timer = setTimeout(
@@ -153,10 +113,6 @@ watch([schemaInput, searchInput, open], ([schema, search, visible], _previous, o
     250,
   )
   onCleanup(() => clearTimeout(timer))
-})
-watch(scopeKey, () => {
-  selection.value = new Map()
-  confirmed.value = false
 })
 watch(
   () => catalog.page.value,
@@ -208,34 +164,10 @@ function saved() {
     :submit-disabled="!body"
     @saved="saved"
   >
-    <p v-if="loading" role="status" class="text-sm text-muted-foreground">正在读取可用授权范围…</p>
-    <ErrorNotice v-else-if="scopeError" :error="scopeError" />
-    <p v-else-if="!scopes.length" role="status" class="text-sm text-muted-foreground">
-      没有可用的应用。请启用应用的只读 SQL 能力并签发有效令牌。
+    <p class="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+      对象授权按飞书主体生效，不区分授权应用；该主体在所有应用下均可使用已授权对象。
     </p>
-    <FieldControl v-else-if="scopes.length > 1" name="direct-grant-scope" label="授权应用" required>
-      <template #default="{ id }">
-        <select :id="id" v-model="scopeKey" class="field-select">
-          <option disabled value="">请选择应用</option>
-          <option v-for="item in scopes" :key="grantScopeKey(item)" :value="grantScopeKey(item)">
-            {{ item.display_name ? `${item.display_name}（${item.app_id}）` : item.app_id }}
-          </option>
-        </select>
-      </template>
-    </FieldControl>
-    <p v-if="scope" class="rounded-md border px-3 py-2 text-sm break-all">
-      {{ scope.display_name || scope.app_id
-      }}<template v-if="scope.display_name">（{{ scope.app_id }}）</template>
-      <template v-if="scope.status"> · {{ appStatuses[scope.status] }}</template>
-      <template v-if="scope.source_id"> · 数据源 {{ scope.source_id }}</template>
-      <template v-if="scope.enabled_capabilities?.length">
-        · {{ scope.enabled_capabilities.map((key) => appCapabilities[key]).join('、') }}</template
-      >
-    </p>
-    <div v-if="!loading">
-      <Button size="sm" variant="outline" type="button" @click="reload++">刷新授权范围</Button>
-    </div>
-    <div v-if="scope" class="grid min-w-0 gap-2">
+    <div class="grid min-w-0 gap-2">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm font-medium">授权对象</p>
         <p class="text-xs text-muted-foreground" aria-live="polite">

@@ -56,7 +56,6 @@ const fields = computed(() => {
           value: registeredSubjectDisplayName(row),
           to: permissionSubjectLink(row),
         },
-        { label: '应用 ID', value: row.app_id },
         { label: '主体 ID', value: row.subject_id },
         { label: 'Schema', value: row.schema },
         { label: '对象名', value: row.object_name },

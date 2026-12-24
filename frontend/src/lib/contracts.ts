@@ -66,8 +66,6 @@ export interface GatewayApp {
   status: AppStatus
   enabled_capabilities: AppCapability[]
   active_tokens: number
-  subject_count: number
-  object_grant_count: number
   last_call_at: string | null
 }
 export type GatewayAppCreate = Pick<GatewayApp, 'app_id' | 'display_name'>
@@ -141,7 +139,7 @@ export interface Subject {
   subject_id: string
   subject_name?: string | null
 }
-export interface Permission extends Subject, ObjectRef, UpdatedRecord {
+export interface Permission extends Omit<Subject, 'app_id'>, ObjectRef, UpdatedRecord {
   id: Identifier
   approval_id: Identifier | null
   manual_source: boolean
@@ -154,30 +152,21 @@ export interface CatalogGrant extends Permission {
   subject_name: string
   status: 'effective' | 'revoked' | 'object_unregistered'
 }
-export interface GrantScope {
-  app_id: string
-  display_name?: string
-  source_id?: string
-  status?: AppStatus
-  enabled_capabilities?: AppCapability[]
-}
 export type GrantSubject = Pick<FeishuSubject, 'subject_type' | 'subject_id'>
 export type CatalogGrantStatus = 'all' | 'granted' | 'ungranted'
-export interface GrantCatalogFilter extends GrantScope {
+export interface GrantCatalogFilter {
   grant_status: CatalogGrantStatus
 }
 export interface GrantedSubjectObject extends Permission {
   kind: 'table' | 'view'
 }
-export interface DirectGrantInput extends GrantScope {
+export interface DirectGrantInput {
   objects: ObjectRef[]
   confirm_catalog_review?: boolean
 }
 export interface DirectGrantResult {
   created: number
   existing: number
-  app_status?: AppStatus
-  request_id?: string
   audit_event_id?: string
 }
 export interface Application extends Pick<Subject, 'subject_type' | 'subject_id' | 'app_id'> {
@@ -294,7 +283,8 @@ export interface RegexGrantOptions {
   apps: string[]
   schemas: string[]
 }
-export interface RegexGrantDraft extends GrantScope {
+export interface RegexGrantDraft {
+  app_id: string
   schema: string
   pattern: string
 }
@@ -345,6 +335,7 @@ export interface RegexApprovalInput extends GrantSubject, RegexGrantDraft {
 export interface RegexApprovalSummary
   extends Omit<RegexGrantRequest, 'status'>, Subject, RegexGrantDraft {
   rule_id: string
+  status: RegexOAStatus
   requested_by: Identifier | null
   requested_by_name?: string | null
 }

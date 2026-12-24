@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import cast
-
 from fastapi import APIRouter, Request, Response
 from sqlalchemy import column, func, or_, select, table, text, tuple_, update
 from sqlalchemy.orm import Session
@@ -77,7 +75,6 @@ def grant_rows():
         .where(
             RegexGrantExclusion.subject_type == ObjectGrant.subject_type,
             RegexGrantExclusion.subject_id == ObjectGrant.subject_id,
-            RegexGrantExclusion.app_id == ObjectGrant.app_id,
             RegexGrantExclusion.schema == ObjectGrant.schema,
             RegexGrantExclusion.object_name == ObjectGrant.object_name,
         )
@@ -134,21 +131,6 @@ def active_apps(request: Request):
     return query.where(
         ready if settings.app_registry_required else or_(ready, GatewayApp.app_id.is_(None))
     )
-
-
-@router.get(
-    "/object-grants/scopes", response_model=list[s.GrantScope], response_model_exclude_none=True
-)
-def grant_scopes(request: Request, admin: User):
-    require(admin, "owner")
-    with management_session(request) as session:
-        query = active_apps(request).add_columns(
-            GatewayApp.display_name,
-            GatewayApp.source_id,
-            GatewayApp.status,
-            GatewayApp.enabled_capabilities,
-        )
-        return session.execute(query.distinct().order_by(ExecutionToken.app_id)).mappings().all()
 
 
 direct_grant_catalog = table(
@@ -219,7 +201,7 @@ def subject_granted_objects(
             ObjectGrant.subject_id == subject_id,
             ObjectGrant.revoked_at.is_(None),
         )
-        .order_by(ObjectGrant.schema, ObjectGrant.object_name, ObjectGrant.app_id)
+        .order_by(ObjectGrant.schema, ObjectGrant.object_name)
     )
     return list_page(request, query, limit, offset)
 
@@ -233,7 +215,6 @@ def subject_grant_catalog(
     subject_id: SubjectID,
     request: Request,
     admin: User,
-    app_id: s.Identifier,
     limit: Limit = 25,
     offset: Offset = 0,
     search: CatalogSearch = "",
@@ -249,7 +230,7 @@ def subject_grant_catalog(
         offset,
         search,
         schema_name,
-        (subject_type, subject_id, app_id),
+        (subject_type, subject_id),
         grant_status,
     )
 
@@ -268,23 +249,19 @@ def create_direct_grants(
     admin: Editor,
 ) -> s.DirectGrantResult:
     require(admin, "owner")
-    tenant_key = services(request).settings.feishu_tenant_key
     with mutation(request, admin) as session:
         found(session.get(FeishuSubject, (subject_type, subject_id)))
-        scope_exists = active_apps(request).where(ExecutionToken.app_id == payload.app_id).exists()
-        if not session.scalar(select(scope_exists)):
+        if not session.scalar(select(active_apps(request).exists())):
             raise ApiError(
                 409,
                 "grant_scope_unavailable",
-                "The application has no active token or SQL capability",
+                "No application has an active token or SQL capability",
             )
-        app = session.get(GatewayApp, payload.app_id)
         register_reviewed_objects(session, payload, request, admin)
         changes = grant_objects(
             session,
             subject_type=subject_type,
             subject_id=subject_id,
-            app_id=payload.app_id,
             refs=payload.objects,
             approval_id=None,
         )
@@ -300,28 +277,22 @@ def create_direct_grants(
                     action,
                     subject_id,
                     subject_type=subject_type,
-                    app_id=payload.app_id,
-                    tenant_key=tenant_key,
                     grant_ids=ids,
                 )
         audit_event_id = None
-        if app is not None:
-            audit_event_id = event(
-                session,
-                request,
-                admin,
-                "grant.batch_saved",
-                subject_id,
-                app_id=payload.app_id,
-                subject_type=subject_type,
-                created=len(changes.created),
-                existing=len(payload.objects) - len(changes.created),
-            )
+        audit_event_id = event(
+            session,
+            request,
+            admin,
+            "grant.batch_saved",
+            subject_id,
+            subject_type=subject_type,
+            created=len(changes.created),
+            existing=len(payload.objects) - len(changes.created),
+        )
     return s.DirectGrantResult(
         created=len(changes.created),
         existing=len(payload.objects) - len(changes.created),
-        app_status=cast(s.AppStatus, app.status) if app else None,
-        request_id=request.state.request_id if app else None,
         audit_event_id=str(audit_event_id) if audit_event_id is not None else None,
     )
 
@@ -341,7 +312,6 @@ def revoke_requested_grants(
                 .where(
                     ObjectGrant.subject_type == row.subject_type,
                     ObjectGrant.subject_id == row.subject_id,
-                    ObjectGrant.app_id == row.app_id,
                     ObjectGrant.schema == row.schema,
                     ObjectGrant.object_name == row.object_name,
                     ObjectGrant.revoked_at.is_(None),

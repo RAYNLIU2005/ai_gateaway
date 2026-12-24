@@ -112,7 +112,6 @@ class ObjectGrant(UpdatedRow, Base):
     __tablename__ = "object_grants"
     id: Mapped[str] = mapped_column(primary_key=True)
     subject_type: Mapped[str]
-    app_id: Mapped[str]
     subject_id: Mapped[str]
     schema: Mapped[str]
     object_name: Mapped[str]

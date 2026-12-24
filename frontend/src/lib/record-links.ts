@@ -11,7 +11,9 @@ export function auditActorLink(row: Actor): RouteLocationRaw | undefined {
     return { name: 'execution-tokens', query: { record_id: row.actor_id } }
 }
 
-export function permissionSubjectLink(row: Subject): RouteLocationRaw | undefined {
+export function permissionSubjectLink(
+  row: Pick<Subject, 'subject_type' | 'subject_id' | 'subject_name'>,
+): RouteLocationRaw | undefined {
   if (row.subject_name != null)
     return {
       name: 'feishu-subjects',

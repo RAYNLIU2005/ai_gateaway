@@ -81,6 +81,12 @@ def register_mapping(
         if existing != identity.union_id:
             raise ApiError(409, "mapping_identity_conflict", "Existing Feishu identity conflicts")
         return
+    same_app = conn.execute(
+        "SELECT 1 FROM feishu_user_mapping WHERE app_id=%s AND union_id=%s AND open_id<>%s",
+        (ctx.app_id, identity.union_id, ctx.sender_open_id),
+    ).fetchone()
+    if same_app is not None:
+        raise ApiError(409, "mapping_identity_conflict", "Existing Feishu identity conflicts")
     try:
         conn.execute(
             "INSERT INTO feishu_subjects (subject_type,subject_id,name) VALUES ('person',%s,%s) "

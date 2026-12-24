@@ -16,8 +16,8 @@ class GrantSubject:
     subject_id: str
     union_id: str | None = None
 
-    def key(self) -> tuple[str, str, str]:
-        return self.kind, self.app_id, self.subject_id
+    def key(self) -> tuple[str, str]:
+        return self.kind, self.subject_id
 
 
 def grant_subject(conn: Connection[dict[str, Any]], ctx: FeishuContext) -> GrantSubject:

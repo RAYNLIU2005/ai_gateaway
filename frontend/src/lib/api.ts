@@ -21,7 +21,6 @@ import type {
   IssueToken,
   IssuedToken,
   FeishuSubject,
-  GrantScope,
   DirectGrantInput,
   DirectGrantResult,
   SubjectType,
@@ -224,8 +223,7 @@ export function list<K extends Collection>(
     path = `feishu-subjects/${subject_type}/${part(subject_id)}/${catalog ? 'object-catalog' : 'object-grants'}`
     if (catalog) {
       if (!query.grant_catalog) throw new Error('A grant scope is required')
-      const { app_id, grant_status } = query.grant_catalog
-      params.set('app_id', app_id)
+      const { grant_status } = query.grant_catalog
       params.set('grant_status', grant_status)
     }
   }
@@ -386,8 +384,6 @@ export const adminApi = {
       { object_name },
       signal,
     ),
-  directGrantScopes: (signal?: AbortSignal) =>
-    request<GrantScope[]>('/object-grants/scopes', { signal }),
   createDirectGrants: (
     type: SubjectType,
     id: string,

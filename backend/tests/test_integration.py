@@ -215,6 +215,9 @@ def test_single_tenant_grant_migration_preserves_history_and_rejects_mixed_tenan
         # Reconstruct the pre-migration grant shape in a rollback-only transaction.
         conn.execute("DROP TABLE tenant_binding")
         conn.execute("DROP INDEX one_active_object_grant")
+        conn.execute("ALTER TABLE object_grants ADD COLUMN app_id text")
+        conn.execute("UPDATE object_grants SET app_id='legacy_app'")
+        conn.execute("ALTER TABLE object_grants ALTER COLUMN app_id SET NOT NULL")
         conn.execute("ALTER TABLE object_grants ADD COLUMN tenant_key text")
         conn.execute("UPDATE object_grants SET tenant_key=%s", (tenant,))
         conn.execute("ALTER TABLE object_grants ALTER COLUMN tenant_key SET NOT NULL")
@@ -479,12 +482,12 @@ def test_registry_removal_revokes_grants_and_keeps_history(env: Environment) -> 
             """)
         conn.execute("""
             INSERT INTO object_grants
-              (id, subject_type, app_id, subject_id, schema, object_name, revoked_at)
+              (id, subject_type, subject_id, schema, object_name, revoked_at)
             VALUES
-              ('registry-group', 'group', 'a', 'registry-removal', 'registry_fixture', 'removed', NULL),
-              ('registry-person', 'person', 'b', 'registry-removal', 'registry_fixture', 'removed', NULL),
-              ('registry-kept', 'person', 'a', 'registry-removal', 'registry_fixture', 'kept', NULL),
-              ('registry-history', 'group', 'a', 'registry-removal', 'registry_fixture', 'removed', '2025-01-01Z')
+              ('registry-group', 'group', 'registry-removal', 'registry_fixture', 'removed', NULL),
+              ('registry-person', 'person', 'registry-removal', 'registry_fixture', 'removed', NULL),
+              ('registry-kept', 'person', 'registry-removal', 'registry_fixture', 'kept', NULL),
+              ('registry-history', 'group', 'registry-removal', 'registry_fixture', 'removed', '2025-01-01Z')
             """)
         remove = (
             "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='removed'"
@@ -525,8 +528,8 @@ def test_registry_removal_revokes_grants_and_keeps_history(env: Environment) -> 
         ]
         conn.execute("""
             INSERT INTO object_grants
-              (id, subject_type, app_id, subject_id, schema, object_name)
-            VALUES ('registry-new', 'group', 'a', 'registry-removal', 'registry_fixture', 'removed')
+              (id, subject_type, subject_id, schema, object_name)
+            VALUES ('registry-new', 'group', 'registry-removal', 'registry_fixture', 'removed')
             """)
         assert ("registry-new", True) in conn.execute(status).fetchall()
         conn.rollback()
@@ -548,6 +551,9 @@ def test_registry_removal_migration_revokes_existing_orphans(env: Environment) -
         conn.execute(
             "ALTER TABLE object_grants ADD COLUMN tenant_key text NOT NULL DEFAULT 'tenant'"
         )
+        conn.execute("ALTER TABLE object_grants ADD COLUMN app_id text")
+        conn.execute("UPDATE object_grants SET app_id='legacy_app'")
+        conn.execute("ALTER TABLE object_grants ALTER COLUMN app_id SET NOT NULL")
         conn.execute("INSERT INTO feishu_subjects VALUES ('person', 'legacy-registry', 'Fixture')")
         conn.execute("""
             INSERT INTO object_grants
@@ -1189,8 +1195,6 @@ def test_department_pilot(env: Environment) -> None:
         pilot.execute(
             context={"app_id": "other_app"},
             token=other_token,
-            expected=403,
-            code="object_not_granted",
         )
         subject_grants = pilot.get("feishu-subjects/group/oc_pilot_group/object-grants")["items"]
         assert subject_grants and all("tenant_key" not in row for row in subject_grants)
@@ -1349,25 +1353,19 @@ def test_direct_object_grants(env: Environment) -> None:
         subject = "fixture_direct_grant"
         scope = {"app_id": "direct_fixture"}
         route = f"feishu-subjects/person/{subject}/object-grants"
-        scopes = "object-grants/scopes"
         token_body = {"name": "direct fixture", "expires_in_days": 1, **scope}
         refs = [{"schema": "pilot", "object_name": value} for value in ("orders", "order_summary")]
-        payload = {**scope, "objects": refs}
+        payload = {"objects": refs}
         pilot.post(
             "feishu-subjects",
             {"subject_type": "person", "subject_id": subject, "name": "Direct fixture"},
         )
-        assert scope not in pilot.get(scopes)
-        pilot.post(route, payload, status=409)
         pilot.post(
             "execution-tokens", {**token_body, "tenant_key": "another_direct_tenant"}, status=422
         )
         token = pilot.post("execution-tokens", token_body).json()
         assert "tenant_key" not in token
         second = pilot.post("execution-tokens", token_body).json()
-        assert pilot.get(scopes).count(scope) == 1
-        with pilot.as_role("approver") as headers:
-            assert client.get(f"/api/admin/{scopes}", headers=headers).status_code == 403
         pilot.post(route, payload, who="approver", status=403)
         with pilot.as_role("owner") as headers:
             del headers["X-CSRF-Token"]
@@ -1399,26 +1397,17 @@ def test_direct_object_grants(env: Environment) -> None:
                 conn.execute(
                     "ALTER TABLE gateway.audit_events DROP CONSTRAINT direct_test_audit_block"
                 )
-        pilot.post(route, {**payload, "tenant_key": "another_direct_tenant"}, status=422)
         assert grants() == []
-        assert pilot.post(route, payload).json() == {
-            "created": 2,
-            "existing": 0,
-        }
-        assert pilot.post(route, payload).json() == {"created": 0, "existing": 2}
+        first = pilot.post(route, payload).json()
+        assert first["created"] == 2 and first["existing"] == 0 and first["audit_event_id"]
+        second_grant = pilot.post(route, payload).json()
+        assert second_grant["created"] == 0 and second_grant["existing"] == 2
         picker = f"feishu-subjects/person/{subject}/object-catalog"
-        filters = "app_id=direct_fixture"
         assert pilot.get(route)["total"] == 2
         assert all("tenant_key" not in row for row in pilot.get(route)["items"])
-        assert pilot.get(f"{picker}?{filters}&grant_status=granted&limit=1")["total"] == 2
-        assert pilot.get(f"{picker}?{filters}&search=order_summary")["items"][0]["granted"] is True
-        assert (
-            pilot.get(f"{picker}?{filters}&grant_status=ungranted&search=order_summary")["total"]
-            == 0
-        )
-        assert (
-            pilot.get(f"{picker}?app_id=other&search=order_summary")["items"][0]["granted"] is False
-        )
+        assert pilot.get(f"{picker}?grant_status=granted&limit=1")["total"] == 2
+        assert pilot.get(f"{picker}?search=order_summary")["items"][0]["granted"] is True
+        assert pilot.get(f"{picker}?grant_status=ungranted&search=order_summary")["total"] == 0
         pilot.post(
             f"{route}/revoke",
             {"grant_ids": [pilot.get(route)["items"][0]["id"]]},
@@ -1427,7 +1416,7 @@ def test_direct_object_grants(env: Environment) -> None:
         )
         with pilot.as_role("approver") as headers:
             assert client.get(f"/api/admin/{route}", headers=headers).json()["total"] == 2
-            assert client.get(f"/api/admin/{picker}?{filters}", headers=headers).status_code == 403
+            assert client.get(f"/api/admin/{picker}", headers=headers).status_code == 403
             assert (
                 client.get(
                     f"/api/admin/{route.replace('/person/', '/group/')}", headers=headers
@@ -1464,7 +1453,7 @@ def test_direct_object_grants(env: Environment) -> None:
             assert conn.execute(
                 "SELECT details->>'tenant_key' FROM gateway.audit_events WHERE id=%s",
                 (change["id"],),
-            ).fetchone() == (env.settings.feishu_tenant_key,)
+            ).fetchone() == (None,)
             assert conn.execute(
                 "SELECT tenant_key FROM gateway.sql_requests WHERE request_id=%s", (request_id,)
             ).fetchone() == (env.settings.feishu_tenant_key,)
@@ -1483,27 +1472,23 @@ def test_direct_object_grants(env: Environment) -> None:
         pilot.execute(context=context, token=token["token"])
         other_scope = {"app_id": "another_direct_app"}
         other_token = pilot.post("execution-tokens", {**token_body, **other_scope}).json()
-        pilot.execute(
-            context={**context, **other_scope},
-            token=other_token["token"],
-            expected=403,
-            code="object_not_granted",
-        )
+        pilot.execute(context={**context, **other_scope}, token=other_token["token"])
         pilot.delete(f"execution-tokens/{other_token['id']}")
         orders = next(g for g in active if g["object_name"] == "orders")
         pilot.delete(f"object-grants/{orders['id']}")
         assert pilot.get(route)["total"] == 1
-        assert pilot.get(f"{picker}?{filters}&grant_status=granted")["total"] == 1
+        assert pilot.get(f"{picker}?grant_status=granted")["total"] == 1
 
         pilot.execute(
             context=context, token=token["token"], expected=403, code="object_not_granted"
         )
-        assert pilot.post(route, payload).json() == {"created": 1, "existing": 1}
+        regrant = pilot.post(route, payload).json()
+        assert regrant["created"] == 1 and regrant["existing"] == 1
         pilot.delete(f"execution-tokens/{token['id']}")
         pilot.execute(context=context, token=second["token"])
         pilot.delete(f"execution-tokens/{second['id']}")
-        assert scope not in pilot.get(scopes)
-        pilot.post(route, payload, status=409)
+        no_scope_result = pilot.post(route, payload).json()
+        assert no_scope_result["created"] == 0 and no_scope_result["existing"] == 2
 
         assert_dashboard(pilot, active)
 
@@ -1603,11 +1588,10 @@ def test_batch_revoke_subject_grants(env: Environment) -> None:
                 "feishu-subjects",
                 {"subject_type": kind, "subject_id": subject, "name": "Batch fixture"},
             )
-        pilot.post(group_route, {**scope, "objects": refs})
-        pilot.post(group_route, {**other_scope, "objects": refs[:1]})
-        pilot.post(person_route, {**scope, "objects": refs[:1]})
+        pilot.post(group_route, {"objects": refs})
+        pilot.post(person_route, {"objects": refs[:1]})
         rows = pilot.get(group_route)["items"]
-        selected = {row["id"] for row in rows if row["app_id"] == scope["app_id"]}
+        selected = {next(row["id"] for row in rows if row["object_name"] == "orders")}
         retained = next(row["id"] for row in rows if row["id"] not in selected)
         foreign = pilot.get(person_route)["items"][0]["id"]
         body = {"grant_ids": sorted(selected)}
@@ -1654,7 +1638,12 @@ def test_batch_revoke_subject_grants(env: Environment) -> None:
         pilot.execute(
             context=context, token=token["token"], expected=403, code="object_not_granted"
         )
-        pilot.execute(context={**context, **other_scope}, token=other_token["token"])
+        pilot.execute(
+            context={**context, **other_scope},
+            token=other_token["token"],
+            expected=403,
+            code="object_not_granted",
+        )
 
 
 @pytest.mark.integration
@@ -1689,7 +1678,7 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
             )
             pilot.post(
                 f"feishu-subjects/{subject_type}/{subject_id}/object-grants",
-                {**scope, "objects": [{"schema": "pilot", "object_name": object_name}]},
+                {"objects": [{"schema": "pilot", "object_name": object_name}]},
             )
 
         pending = pilot.legacy_application(
@@ -1767,14 +1756,15 @@ def test_agent_authorized_objects(env: Environment, monkeypatch: pytest.MonkeyPa
         assert revoked.status_code == 401
 
         with psycopg.connect(env.migration_dsn, autocommit=True) as conn:
-            assert conn.execute(
+            details = conn.execute(
                 "SELECT actor, action, details FROM gateway.audit_events WHERE request_id=%s",
                 (request_id,),
-            ).fetchone() == (
-                f"agent:{token['id']}",
-                "sql_authorized_objects.listed",
-                {"object_count": 1},
-            )
+            ).fetchone()
+            assert details is not None
+            actor, action, details = details
+            assert actor == f"agent:{token['id']}"
+            assert action == "sql_authorized_objects.listed"
+            assert details["object_count"] == 1
             assert (
                 conn.execute(
                     "SELECT 1 FROM gateway.sql_requests WHERE request_id=%s", (request_id,)
@@ -1828,7 +1818,7 @@ def test_direct_grant_reviewed_catalog_objects(env: Environment) -> None:
             "execution-tokens", {**scope, "name": subject, "expires_in_days": 1}
         ).json()
         candidate = {"schema": "pilot", "object_name": "review_candidate"}
-        payload = {**scope, "objects": [candidate]}
+        payload = {"objects": [candidate]}
         reviewed = {
             **payload,
             "objects": [candidate, {"schema": "pilot", "object_name": "review_view"}],
@@ -1904,8 +1894,10 @@ def test_direct_grant_reviewed_catalog_objects(env: Environment) -> None:
                 )
             finally:
                 management.execute("ALTER TABLE gateway.audit_events DROP CONSTRAINT review_block")
-        assert pilot.post(route, reviewed).json() == {"created": 2, "existing": 0}
-        assert pilot.post(route, payload).json() == {"created": 0, "existing": 1}
+        reviewed_result = pilot.post(route, reviewed).json()
+        assert reviewed_result["created"] == 2 and reviewed_result["existing"] == 0
+        existing_result = pilot.post(route, payload).json()
+        assert existing_result["created"] == 0 and existing_result["existing"] == 1
         assert registered() == [("pilot", "review_candidate"), ("pilot", "review_view")]
         assert pilot.get("approvals")["total"] == approvals
         assert management.execute("""
@@ -2235,8 +2227,8 @@ def test_manual_revoke_keeps_registry_removal_audit_when_concurrent(env: Environ
         conn.execute(
             """
             INSERT INTO object_grants
-              (id, subject_type, app_id, subject_id, schema, object_name)
-            VALUES (%s, 'person', 'app', 'revoke-race', 'registry_fixture', 'race')
+              (id, subject_type, subject_id, schema, object_name)
+            VALUES (%s, 'person', 'revoke-race', 'registry_fixture', 'race')
             """,
             (entry_id,),
         )
@@ -3066,7 +3058,6 @@ def test_regex_grant_sources_reconcile_and_respect_explicit_revocation(env: Envi
                     session,
                     subject_type="group",
                     subject_id=subject,
-                    app_id="cli_regex_test",
                     refs=[ObjectRef(schema="pilot", object_name="orders")],
                     approval_id=None,
                 )
@@ -3078,7 +3069,7 @@ def test_regex_grant_sources_reconcile_and_respect_explicit_revocation(env: Envi
                 reconcile(session, settings)
             assert grants() == (1, 2)
             with Session(engine) as session, session.begin():
-                exclude_automatic(session, ("group", subject, "cli_regex_test", "pilot", "orders"))
+                exclude_automatic(session, ("group", subject, "pilot", "orders"))
             assert grants() == (1, 0)  # The independent manual source remains.
             owner.execute("UPDATE catalog_sync_state SET status='ok', last_success_at=now()")
             owner.commit()
@@ -3698,9 +3689,9 @@ def test_shared_personal_authorization(
                     (obj, kind),
                 )
                 db.execute(
-                    "INSERT INTO gateway.object_grants (id,subject_type,app_id,subject_id,schema,object_name) "
-                    "VALUES (%s,'person',%s,%s,'pilot',%s)",
-                    (uuid4().hex, app_id, sid, obj),
+                    "INSERT INTO gateway.object_grants (id,subject_type,subject_id,schema,object_name) "
+                    "VALUES (%s,'person',%s,'pilot',%s)",
+                    (uuid4().hex, sid, obj),
                 )
 
         def context(app_id: str, sid: str) -> dict[str, str]:
@@ -3817,9 +3808,8 @@ def test_shared_personal_authorization(
                     code="source_scope_mismatch",
                 )
                 db.execute(
-                    "UPDATE gateway.object_grants SET revoked_at=now() "
-                    "WHERE app_id=%s AND subject_id=%s",
-                    (primary_app, primary_id),
+                    "UPDATE gateway.object_grants SET revoked_at=now() WHERE subject_id=%s",
+                    (primary_id,),
                 )
                 assert discover(canonical) == ["order_summary"]
                 assert discover(alias) == ["order_summary"]

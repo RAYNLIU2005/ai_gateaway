@@ -43,8 +43,6 @@ const columns: Column<GatewayApp>[] = [
     value: (app) => app.enabled_capabilities.map((key) => appCapabilities[key]).join('、') || '—',
   },
   { key: 'active_tokens', title: '有效令牌', value: (app) => String(app.active_tokens) },
-  { key: 'subject_count', title: '授权主体', value: (app) => String(app.subject_count) },
-  { key: 'object_grant_count', title: '对象授权', value: (app) => String(app.object_grant_count) },
   { key: 'last_call_at', title: '最近 SQL 调用', value: (app) => displayTime(app.last_call_at) },
 ]
 function start(app?: GatewayApp) {

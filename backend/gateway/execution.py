@@ -155,21 +155,21 @@ def resolve_grants(
                 """
                 SELECT g.id FROM object_grants g
                 JOIN approved_objects o ON o.schema=g.schema AND o.object_name=g.object_name
-                WHERE g.subject_type=%s AND g.app_id=%s AND g.subject_id=%s
+                WHERE g.subject_type=%s AND g.subject_id=%s
                   AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
                 """,
-                (*subject.key(), schema, name),
+                (subject.kind, subject.subject_id, schema, name),
             ).fetchone()
         else:
             row = conn.execute(
                 """
                 SELECT g.id FROM object_grants g
                 JOIN feishu_user_mapping m
-                  ON m.union_id=%s AND m.app_id=g.app_id AND m.open_id=g.subject_id
+                  ON m.union_id=%s AND m.open_id=g.subject_id
                 JOIN approved_objects o ON o.schema=g.schema AND o.object_name=g.object_name
                 WHERE g.subject_type='person' AND m.disabled_at IS NULL
                   AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
-                ORDER BY g.app_id, g.subject_id, g.id
+                ORDER BY g.subject_id, g.id
                 LIMIT 1
                 """,
                 (subject.union_id, schema, name),
@@ -188,19 +188,19 @@ def effective_objects(conn: Conn, subject: GrantSubject) -> list[dict[str, Any]]
             """
             SELECT o.schema, o.object_name, o.kind FROM object_grants AS g
             JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
-            WHERE g.subject_type=%s AND g.app_id=%s AND g.subject_id=%s
+            WHERE g.subject_type=%s AND g.subject_id=%s
               AND g.revoked_at IS NULL
               AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'
               AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
             ORDER BY o.schema, o.object_name
             """,
-            subject.key(),
+            (subject.kind, subject.subject_id),
         ).fetchall()
     return conn.execute(
         """
         SELECT DISTINCT o.schema, o.object_name, o.kind FROM object_grants AS g
         JOIN feishu_user_mapping m
-          ON m.union_id=%s AND m.app_id=g.app_id AND m.open_id=g.subject_id
+          ON m.union_id=%s AND m.open_id=g.subject_id
         JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
         WHERE g.subject_type='person' AND m.disabled_at IS NULL AND g.revoked_at IS NULL
           AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'

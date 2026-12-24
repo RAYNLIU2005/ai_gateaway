@@ -385,7 +385,6 @@ def preview(
             select(ObjectGrant.object_name, ObjectGrant.revoked_at).where(
                 ObjectGrant.subject_type == subject_type,
                 ObjectGrant.subject_id == subject_id,
-                ObjectGrant.app_id == payload.app_id,
                 ObjectGrant.schema == payload.schema_name,
             )
         ).all()
@@ -441,9 +440,7 @@ def create(
         rule = new_rule(session, subject_type, subject_id, payload.app_id, payload.schema_name)
         session.flush()
         for name in sorted(set(payload.exclude_objects)):
-            if exclude_automatic(
-                session, (subject_type, subject_id, rule.app_id, rule.schema, name)
-            ):
+            if exclude_automatic(session, (subject_type, subject_id, rule.schema, name)):
                 event(
                     session, request, admin, "regex_rule.object_excluded", rule.id, object_name=name
                 )
@@ -582,9 +579,7 @@ def exclude(
     require(admin, "owner", "operator")
     with mutation(request, admin) as session:
         rule = get_rule(session, subject_type, subject_id, rule_id)
-        if exclude_automatic(
-            session, (subject_type, subject_id, rule.app_id, rule.schema, payload.object_name)
-        ):
+        if exclude_automatic(session, (subject_type, subject_id, rule.schema, payload.object_name)):
             event(
                 session,
                 request,

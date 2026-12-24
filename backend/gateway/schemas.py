@@ -101,8 +101,6 @@ class GatewayAppRecord(Output):
     status: AppStatus
     enabled_capabilities: list[AppCapability]
     active_tokens: int = 0
-    subject_count: int = 0
-    object_grant_count: int = 0
     last_call_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
@@ -224,16 +222,7 @@ class ScopedCatalogPage(Page[ScopedCatalogObject]):
     sync: CatalogSync
 
 
-class GrantScope(Output):
-    app_id: Identifier
-    display_name: str | None = None
-    source_id: str | None = None
-    status: AppStatus | None = None
-    enabled_capabilities: list[AppCapability] | None = None
-
-
 class DirectGrantCreate(Input):
-    app_id: Identifier
     objects: Annotated[list[ObjectRef], Field(min_length=1, max_length=50)]
     confirm_catalog_review: Annotated[bool, Field(strict=True)] = False
 
@@ -241,8 +230,6 @@ class DirectGrantCreate(Input):
 class DirectGrantResult(Output):
     created: int
     existing: int
-    app_status: AppStatus | None = None
-    request_id: str | None = None
     audit_event_id: str | None = None
 
 
@@ -293,7 +280,6 @@ class Approval(ApprovalSummary):
 class Grant(UpdatedRecord):
     id: str
     subject_type: SubjectType
-    app_id: str
     subject_id: str
     schema_name: str = Field(alias="schema")
     object_name: str
