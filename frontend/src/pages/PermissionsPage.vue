@@ -6,11 +6,19 @@ import { Button } from '@/components/ui/button'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import PageTitle from '@/components/PageTitle.vue'
+import RecordLink from '@/components/RecordLink.vue'
 import RecordSheet from '@/components/RecordSheet.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
 import type { Permission } from '@/lib/contracts'
-import { displayTime, grantSourceLabel, subjectLabels, subjectName } from '@/lib/display'
+import {
+  displayTime,
+  grantSourceLabel,
+  registeredSubjectDisplayName,
+  subjectLabels,
+  subjectName,
+} from '@/lib/display'
+import { permissionSubjectLink } from '@/lib/record-links'
 import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 import { objectLabel } from '@/lib/validation'
@@ -25,7 +33,7 @@ const revokeOpen = ref(false)
 const notice = ref('')
 const columns: Column<Permission>[] = [
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
-  { key: 'subject_name', title: '主体名称', value: subjectName },
+  { key: 'subject_name', title: '主体名称' },
   { key: 'object_name', title: '授权对象', mono: true, value: objectLabel },
   { key: 'status', title: '状态' },
   {
@@ -43,7 +51,11 @@ const fields = computed(() => {
     ? [
         { label: '授权 ID', value: row.id },
         { label: '主体类型', value: subjectLabels[row.subject_type] },
-        { label: '主体名称', value: subjectName(row) },
+        {
+          label: '主体名称',
+          value: registeredSubjectDisplayName(row),
+          to: permissionSubjectLink(row),
+        },
         { label: '应用 ID', value: row.app_id },
         { label: '主体 ID', value: row.subject_id },
         { label: 'Schema', value: row.schema },
@@ -111,12 +123,15 @@ function revoked() {
     :columns="columns"
     :item-key="(row) => row.id"
   >
-    <template #cell="{ column, item }"
-      ><StatusBadge
-        v-if="column.key === 'status'"
-        :value="item.revoked_at ? 'revoked' : 'active'"
-      /><template v-else>{{ column.value?.(item) ?? '—' }}</template></template
-    >
+    <template #cell="{ column, item }">
+      <StatusBadge v-if="column.key === 'status'" :value="item.revoked_at ? 'revoked' : 'active'" />
+      <RecordLink
+        v-else-if="column.key === 'subject_name'"
+        :to="permissionSubjectLink(item)"
+        :text="registeredSubjectDisplayName(item)"
+      />
+      <template v-else>{{ column.value?.(item) ?? '—' }}</template>
+    </template>
     <template #actions="{ item }">
       <Button
         size="sm"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef } from 'vue'
+import { useRoute } from 'vue-router'
 import { Plus } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -8,6 +9,7 @@ import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
+import RecordLink from '@/components/RecordLink.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { roleLabels, type Role } from '@/lib/access'
 import { adminApi } from '@/lib/api'
@@ -26,7 +28,11 @@ const columns: Column<Administrator>[] = [
   { key: 'id', title: '管理员 ID', mono: true, value: (row) => row.id },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
-const records = usePage('administrators')
+const route = useRoute()
+const recordId = computed(() =>
+  typeof route.query.record_id === 'string' ? route.query.record_id : undefined,
+)
+const records = usePage('administrators', { recordId })
 const writable = computed(() => may('manageAdministrators'))
 const open = ref(false)
 const editing = shallowRef<Administrator | null>(null)
@@ -98,6 +104,9 @@ function saved() {
     :columns="columns"
     :item-key="(row) => row.id"
   >
+    <template v-if="recordId" #toolbar>
+      <RecordLink :to="{ name: 'administrators', query: {} }" text="显示全部记录" />
+    </template>
     <template #cell="{ column, item }"
       ><StatusBadge
         v-if="column.key === 'enabled'"

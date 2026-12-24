@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, reactive, ref, shallowRef } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { Copy, KeyRound } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import {
@@ -16,6 +16,7 @@ import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
+import RecordLink from '@/components/RecordLink.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
 import { appStatuses, type ExecutionToken } from '@/lib/contracts'
@@ -39,7 +40,11 @@ const columns: Column<ExecutionToken>[] = [
   { key: 'id', title: '令牌 ID', mono: true, value: (row) => row.id },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
-const records = usePage('execution-tokens')
+const route = useRoute()
+const recordId = computed(() =>
+  typeof route.query.record_id === 'string' ? route.query.record_id : undefined,
+)
+const records = usePage('execution-tokens', { recordId })
 const writable = computed(() => may('manageTokens'))
 const issueOpen = ref(false)
 const revokeOpen = ref(false)
@@ -170,6 +175,9 @@ function revoked() {
     :columns="columns"
     :item-key="(row) => row.id"
   >
+    <template v-if="recordId" #toolbar>
+      <RecordLink :to="{ name: 'execution-tokens', query: {} }" text="显示全部记录" />
+    </template>
     <template #cell="{ column, item }"
       ><StatusBadge v-if="column.key === 'status'" :value="status(item)" /><template v-else>{{
         column.value?.(item) ?? '—'

@@ -80,9 +80,9 @@ flowchart LR
 | 审计记录 | 时间、请求 ID、行为、主体、会话类型、飞书会话 ID、用户 ID、决策结果 | 查看管理操作、权限变更、对象发现决策及必要的脱敏摘要；包括 SQL 原文读取审计，但不展示 SQL 执行放行、拒绝或完成事件。执行状态在 SQL 执行记录页查看，后端仍保留执行审计。 |
 | 执行令牌 | 调用方、令牌标识、状态、到期时间 | 经授权的管理员创建、轮换或撤销智能体令牌；明文只在创建时显示，不出现在列表或日志。 |
 | 对象目录配置 | 按完整名称或字面前缀排除 Schema | 仅 `owner` 可读取和保存。规则与审计在管理库同事务保存，立即过滤目录、授权明细和直接授权候选，并触发后台重新扫描；不改变已有登记或人工授权；独由正则规则支撑的授权在成功同步后撤回。 |
-| 对象目录 | Schema、对象名、类型、累计使用次数、登记及发现状态、最近成功同步时间 | 从管理库读取后台定时发现快照，支持组合检索 Schema 与关键词并分页；未登记对象不会进入申请清单，快照失败保留上次成功结果。可逐对象查看个人及群的授权，并筛选未生效或已撤销记录。 |
+| 对象目录 | Schema、对象名、类型、累计使用次数、登记及发现状态、最近成功同步时间 | 从管理库读取后台定时发现快照，支持组合检索 Schema、关键词与对象类型并分页；未登记对象不会进入申请清单，快照失败保留上次成功结果。可逐对象查看个人及群的授权；授权主体只显示名称，不展示或链接应用，可筛选未生效或已撤销记录。 |
 | 飞书主体管理 | 主体类型、飞书主体 ID、名称、创建时间、更新时间；可按名称或 ID 搜索并与类型筛选组合 | 群和个人共用一张表。四个角色可查看；仅所有者和操作员可登记及改名；四个后台角色均可查看该主体的已授权对象；所有者和操作员可单条或勾选当前页批量移除审批或直接授权；同一对象在不同应用下可独立选择授权；撤销后保留历史记录。仅所有者可从对象目录批量直接授权或直接保存正则规则；未登记项须确认复核。 |
-| 权限记录 | 主体名称（未登记时显示 ID）、对象、权限类型、有效状态 | 查看群与个人的生效授权、来源审批和变更历史；有权限的管理员可提交授权申请或撤销权限。 |
+| 权限记录 | 主体登记名称（未登记名称时提示，不以 ID 代替）、对象、权限类型、有效状态 | 查看群与个人的生效授权、来源审批和变更历史；有权限的管理员可提交授权申请或撤销权限。 |
 | 审批记录 | 按对象／正则切换；查看主体名称（未登记时显示 ID）、来源、申请范围、飞书状态、时间 | 所有者、操作员可发起 OA 申请，正则可预览；可信 Agent 的请求也在此显示。仅历史本地单可手工决定。 |
 
 **SQL 记录**回答“提交了什么、是否执行、结果如何”；**审批记录**回答“谁批准了哪个群或个人访问哪些对象”；**审计事件**记录这些操作及决定的依据。多次 SQL 执行可以命中同一条生效授权，通过授权记录追溯其审批。
@@ -107,17 +107,17 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | --- | --- |
 | `POST /api/admin/auth/login` | 管理员通过 LDAP 登录；验证目录身份和后台准入后建立应用会话。 |
 | `POST /api/admin/auth/logout` · `GET /api/admin/auth/me` | 结束会话、读取当前管理员身份和能力。 |
-| `GET /api/admin/administrators` · `GET /api/admin/administrators/{id}` | 分页查询管理员及查看详情。 |
+| `GET /api/admin/administrators` · `GET /api/admin/administrators/{id}` | 分页查询管理员及查看详情；列表支持按 `record_id` 精确定位。 |
 | `POST /api/admin/administrators` · `PATCH /api/admin/administrators/{id}` | 添加目录用户到后台、调整角色或启停权限；不写入 LDAP 目录。 |
 | `GET /api/admin/dashboard?range=last_7_days` | 四个后台角色可读；仅管理会话。`range` 为 `today`、`yesterday`、`last_7_days`（默认）、`last_30_days`，其他值返回 `422`。返回 `timezone`、`granularity`、各状态 `counts`、`pending_approvals`、按时间升序且补零的 `trend`（`start`、`total`）、已放行 `objects`（`schema`、`object_name`、`request_count`）。 |
 | `GET /api/admin/sql-requests` · `GET /api/admin/sql-requests/{id}` | 分页查询 SQL 请求及脱敏详情。 |
 | `GET /api/admin/sql-requests/{id}/sql` | 仅 `owner`，审计写入成功后返回 `{"sql":"..."}`，响应禁止缓存。其他管理员返回 `403`；不存在、未留存或过期返回 `404 sql_original_unavailable`。 |
-| `GET /api/admin/audit-events` · `GET /api/admin/audit-events/{id}` | 分页查询审计摘要（支持按请求 ID 过滤）与事件详情。管理后台列表传 `exclude_sql_execution=true`，在统计总数和分页前排除 `sql.*` 执行事件，但保留 `sql.original_read`；不传时仍返回全部事件。 |
-| `GET /api/admin/object-catalog` · `GET /api/admin/objects` | 前者根据目录排除规则分页返回发现与登记对象的并集、同步状态及每项 `direct_grant_state`（`registered`、`review_required`、`unsupported`）；`schema` 为区分大小写的精确名称筛选，可与 `search` 组合；`search` 为最多 127 字符的 `schema.对象名` 不区分大小写字面子串搜索。后者仍只返回登记对象，供审批申请选择。四个后台角色均可读取。 |
+| `GET /api/admin/audit-events` · `GET /api/admin/audit-events/{id}` | 分页查询审计摘要（支持按请求 ID 过滤）与事件详情；列表和详情均返回操作者类型、名称和已解析的目标 ID。管理后台列表传 `exclude_sql_execution=true`，在统计总数和分页前排除 `sql.*` 执行事件，但保留 `sql.original_read`；不传时仍返回全部事件。 |
+| `GET /api/admin/object-catalog` · `GET /api/admin/objects` | 前者根据目录排除规则分页返回发现与登记对象的并集、同步状态及每项 `direct_grant_state`（`registered`、`review_required`、`unsupported`）；`schema` 为区分大小写的精确名称筛选；可选 `kind` 精确匹配 `table`、`partitioned_table`、`view`、`materialized_view` 或 `foreign_table`，其他值返回 422；三种条件可组合且在计数和分页前生效；`search` 为最多 127 字符的 `schema.对象名` 不区分大小写字面子串搜索。后者仍只返回登记对象，供审批申请选择。四个后台角色均可读取。 |
 | `GET /api/admin/object-catalog/settings` · `PATCH /api/admin/object-catalog/settings` | 仅 `owner` 可读取或整体保存 `excluded_schemas`、`excluded_prefixes` 两组规则。PATCH 沿用管理端 CSRF 校验，发生变更时记录 `catalog.settings_updated`。 |
 | `GET /api/admin/object-catalog/grants` | 四个后台角色均可通过 `schema` + `object_name` 分页查询对象授权；可按 `subject_type` 筛选，默认只返回有效网关授权，`include_inactive=true` 同时返回未生效和撤销记录。返回 `subject_name`，群和个人名称来自同一主体目录；授权按应用和主体隔离。对象不存在于目录时返回 404。 |
-| `GET /api/admin/permissions` · `GET /api/admin/permission-changes` · `GET /api/admin/permission-changes/{id}` | 查看对象授权、变更历史摘要及变更详情。 |
-| `GET /api/admin/feishu-subjects` · `POST /api/admin/feishu-subjects` · `PATCH /api/admin/feishu-subjects/{subject_type}/{subject_id}` | 替代原群管理接口。四个管理角色可查询，`subject_type` 可与 `search` 组合：关键词去除首尾空白后对名称或 ID 做大小写不敏感的字面子串匹配，先筛选再计数和分页；空关键词不筛选，超过 128 字符或含 NUL 返回 422。仅所有者和操作员可登记或改名；登记包含类型、飞书主体 ID、名称，更新只接受 `name`。重复登记返回 409。响应的 `created_at` 为只读网关登记时间，可为 `null`。 |
+| `GET /api/admin/permissions` · `GET /api/admin/permission-changes` · `GET /api/admin/permission-changes/{id}` | 查看对象授权、变更历史摘要及变更详情。变更历史沿用审计事件的操作者展示规则。 |
+| `GET /api/admin/feishu-subjects` · `POST /api/admin/feishu-subjects` · `PATCH /api/admin/feishu-subjects/{subject_type}/{subject_id}` | 替代原群管理接口。四个管理角色可查询，可用 `record_id` 和 `subject_type` 精确定位，`subject_type` 也可与 `search` 组合：关键词去除首尾空白后对名称或 ID 做大小写不敏感的字面子串匹配，先筛选再计数和分页；空关键词不筛选，超过 128 字符或含 NUL 返回 422。仅所有者和操作员可登记或改名；登记包含类型、飞书主体 ID、名称，更新只接受 `name`。重复登记返回 409。响应的 `created_at` 为只读网关登记时间，可为 `null`。 |
 | `GET /api/admin/object-grants/scopes` | 仅所有者可读取当前配置租户中未撤销且未过期的执行令牌所对应的应用。去重后仅返回 `app_id`，不返回令牌信息。 |
 | `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 四个后台角色可分页查看该主体在当前租户各应用范围内未撤销、对象仍已登记的授权，含审批与直接授权；不受发现目录排除规则影响。 |
 | `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-catalog` | 仅所有者可按指定 `app_id` 与网关配置租户查看目录；每项 `granted` 标记同一主体和范围的有效授权。支持 `schema`、`search` 和 `grant_status=all/granted/ungranted` 组合筛选。 |
@@ -127,7 +127,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `GET /api/admin/approvals` · `GET /api/admin/approvals/{id}` | 查询对象权限审批列表及详情。 |
 | `POST /api/admin/approvals` | `owner`／`operator`（需 CSRF）从主体目录选择个人，指定与 OA 一致的应用，租户取自网关配置，服务端用登记的 `open_id` 入队（`201`）；未登记返回 `404`，范围错配 `403`，群主体或无法使用的个人 ID `422`，未启用 OA `503`。无本地降级，也不直接授权。 |
 | `POST /api/admin/approvals/{id}/decisions` | 仅 `owner`／`approver` 可对他人的历史本地单作出决定；OA 申请返回 `409`，不能手工决定。 |
-| `GET /api/admin/execution-tokens` · `POST /api/admin/execution-tokens` | 查询与签发执行令牌；创建请求、签发响应和列表均不声明 `tenant_key`。签发响应只显示一次令牌明文；创建请求多传 `tenant_key` 时返回 `422 invalid_request`。 |
+| `GET /api/admin/execution-tokens` · `POST /api/admin/execution-tokens` | 查询与签发执行令牌；列表支持按 `record_id` 精确定位；创建请求、签发响应和列表均不声明 `tenant_key`。签发响应只显示一次令牌明文；创建请求多传 `tenant_key` 时返回 `422 invalid_request`。 |
 | `DELETE /api/admin/execution-tokens/{id}` | 撤销令牌的执行权限，不删除审计记录；轮换用新签发加旧撤销。 |
 | `POST /api/sql-authorized-objects` | 可信 Agent 以执行令牌和已核验的飞书上下文读取当前有效授权主体已登记、未撤销授权的表和视图。只查管理库，不执行 SQL。 |
 | `POST /api/agent/approvals` | 用匹配执行令牌、已核验飞书上下文、申请理由和登记对象创建待审 OA 申请（`202`），与审计一起先落管理库；不调用业务库。 |
@@ -160,8 +160,9 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 - **首页统计**：部门试点 `owner`、`operator`、`approver`、`auditor` 可通过管理会话读取，响应不缓存。整个统计使用只读管理库快照，不查询业务库、不返回请求明细、身份信息、SQL 原文或结果。按香港自然日和请求创建时间归入范围，最近 7/30 天含今天；当天统计截止请求时刻，坐标仍展示完整自然日。成功率分母为总数减去执行中；当前配置租户的待批数量不受时间窗影响。对象排行复用执行记录中的授权 ID（含后来被撤销的授权），排除拒绝和没有可归属授权的请求，按对象键去重并取前 10，数量相同按 schema 及对象名升序。
 - **记录查询**：统一分页契约，SQL、审计、权限变更和审批列表只返回摘要；可公开的飞书上下文、审计内容及申请理由通过独立详情接口获取。部门试点四个后台角色均可读取普通详情，SQL 成功详情新增 `column_count` 和 `truncated`，失败或旧记录中两字段为 `null`。普通列表、详情与审计事件不返回 SQL 原文；不保存绑定参数、结果行或完整请求体。
 
-- **记录主体名称**：四个后台记录读取角色通过原接口读取对象审批（`GET /api/admin/approvals` 及 `/{id}`）、正则审批（`GET /api/admin/regex-approvals` 及 `/{id}`）和对象授权（`GET /api/admin/permissions`）时，可获得 `subject_name`（字符串或 `null`）。按 `subject_type + subject_id` 读取管理库中当前登记的名称；未登记时仍返回记录及原 ID。名称仅用于展示，不影响鉴权或授权，也不调用飞书目录。后台列表优先显示名称，详情保留主体 ID。
+- **记录主体名称**：四个后台记录读取角色通过原接口读取对象审批（`GET /api/admin/approvals` 及 `/{id}`）、正则审批（`GET /api/admin/regex-approvals` 及 `/{id}`）和对象授权（`GET /api/admin/permissions`）时，可获得 `subject_name`（字符串或 `null`）。按 `subject_type + subject_id` 读取管理库中当前登记的名称；未登记时仍返回记录及原 ID。名称仅用于展示，不影响鉴权或授权，也不调用飞书目录。审批列表优先显示名称；权限记录的列表和详情显示真实登记名称并按类型与 ID 链接到主体管理。名称缺失或仍为标识符占位时显示未登记名称，目录无匹配主体时不生成链接；详情保留独立的主体 ID 字段。
 
+- **审计及权限变更操作者**：列表和详情保留原有 `actor` 供兼容与追溯，并新增 `actor_type`、`actor_name`、`actor_id`。管理员按 ID 解析为当前登记用户名（兼容历史登录、登出的裸 ID），Agent 按令牌 ID 解析为令牌名称，仅返回已匹配的记录 ID，不读取或返回令牌明文及校验值。页面只显示类型和名称；已匹配记录可点击定位，系统、匿名、未知及无匹配记录的动作不提供链接，不回退显示原始操作者。读取权限及审计存储保持不变。
 - **审批后台操作者**：对象和正则审批的管理端列表及详情返回 `requested_by_name`（当前登记的管理员用户名，找不到或由 Agent 发起时为 `null`）。原 `requested_by` 仍保留用于身份判断与追溯。页面优先展示用户名，缺失时回退 ID，Agent 发起时显示「—」；不增加目录查询或调整记录读权限。
 
 ### 管理后台与 Agent 发起的飞书 OA 审批
@@ -319,13 +320,13 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | 2. 完成管理后台 | OpenLDAP 登录、管理员和令牌管理、统一飞书主体登记和授权，以及 SQL、审计、权限与对象审批页面。 | 停用管理员后已有会话不能继续访问；申请人和审批人行为可追溯；可从 SQL 记录找到生效授权和来源审批；未经授权的接口不能读取受限记录或直接开通权限。 |
 | 3. 部门内部试点 | 在独立测试环境用部门测试群、试点私聊账号和低敏或脱敏数据，通过真实 Agent 联调。 | 覆盖群聊与私聊、审批前拒绝/通过后放行/撤权后拒绝、身份字段不能被模型覆盖、错误的来源范围不能执行、结果只回复到来源会话；不使用生产表验证拒绝策略。 |
 
-目录验收：真实双库验证启动及周期发现、业务对象删除、失败保留快照、并发实例锁及登记不受影响；页面和目录 API 不直接连接业务库。配置验收：默认排除 `public`、`staging`、`dev_` 前缀（字面匹配），保存后即使扫描未完成也不返回被排除的对象和授权明细，多实例共享规则并自动重新同步；非 Owner 或缺少 CSRF 不可修改规则。逐对象授权明细验收：不同 Schema 或对象不串权，同一主体在不同应用的授权互不共享；默认只显示有效授权，切换后可查看包括已撤销记录在内的历史授权；无管理会话不能读取。
+目录验收：Schema、关键词与类型组合时，仅计数和分页匹配的对象，非法类型返回 422；查看授权时仅显示主体名称，不展示应用，授权范围不变。真实双库验证启动及周期发现、业务对象删除、失败保留快照、并发实例锁及登记不受影响；页面和目录 API 不直接连接业务库。配置验收：默认排除 `public`、`staging`、`dev_` 前缀（字面匹配），保存后即使扫描未完成也不返回被排除的对象和授权明细，多实例共享规则并自动重新同步；非 Owner 或缺少 CSRF 不可修改规则。逐对象授权明细验收：不同 Schema 或对象不串权，同一主体在不同应用的授权互不共享；默认只显示有效授权，切换后可查看包括已撤销记录在内的历史授权；无管理会话不能读取。
 
 正则授权验收：所有者直接保存不发 OA，操作员不能直接授权；审批记录区分对象和正则；后台和 Agent 正则都可推送现有 OA 定义。后台个人取登记主体 ID、群取相同范围的最近合格成功 Agent 记录；Agent 仅取自己当前会话和已核验发送人；提交后代提人不变，跨令牌读取及跨申请类型重用消息均拒绝；待批、错误 OA 快照和迟到终态不授予；规则通过后已有对象可查询，新对象经真实目录扫描补授；撤销排除后不被自动补回，其他有效来源不串撤；扫描或审计失败不写部分权限。双库隔离与只读执行继续用真实测试库验证。
 
 飞书主体列表验收：关键词与类型组合时只统计匹配记录，翻页可找到任意页上的匹配主体，`%` 和 `_` 按字面匹配。迁移不得用其他主体、改名审计或更新时间推测创建时间；历史回填不刷新原更新时间，后续改名不改变创建时间。
 
-记录主体名称验收：对象审批、正则审批和权限记录显示最新登记名称；未登记的记录仍可查看并显示原 ID，同 ID 的群和个人不串名；详情可用主体 ID 排查。对象和正则审批的后台操作者可见用户名，Agent 发起的审批不显示后台操作者。
+记录主体名称验收：对象审批、正则审批和权限记录显示最新登记名称；同 ID 的群和个人不串名、不跳错，权限记录链接只返回匹配主体，权限记录的名称列不以 ID 代替缺失名称；详情可用主体 ID 排查。对象和正则审批的后台操作者可见用户名，Agent 发起的审批不显示后台操作者。
 
 对象级验收：获授权的表和视图均可查；仅获视图授权不能直查底表；连接、子查询或 CTE 引入任一未授权对象时整条拒绝；同名不同 schema 不串权；需要行隔离但尚无有效策略的表不开放。
 
@@ -348,6 +349,8 @@ Compose 部署验收：一次性迁移服务成功退出后才启动后端，迁
 目录计数验收：未使用对象显示 0；同一对象重复引用只加 1，跨对象各计一次，并发成功不漏计；失败、拒绝和重复写入终态不增加计数；历史回填与成功请求一致。
 
 首页统计验收：未登录返回 `401`，管理角色无需 CSRF 可读；非法时间范围返回 `422`。验证香港日界、四个时间范围与空时段补零，拒绝只计总览、重复对象不重复计数、跨对象分别计数、历史撤销不影响归属，待审批不随范围变化。
+
+审计链接验收：审计及权限变更的列表和详情均可识别管理员、历史登录 ID 及 Agent 令牌；系统、匿名和未匹配的操作者不跳转且不显示原始值。精确定位遵守原有读权限，缺少会话不得读取。
 
 SQL 记录验收：通过真实管理库验证原文不是明文、未认证请求不留存、非所有者不能读取、读取审计失败不返回原文、过期不可读且清理后概要仍在；验证返回行列数与截断标志和实际响应一致，不存结果行。
 

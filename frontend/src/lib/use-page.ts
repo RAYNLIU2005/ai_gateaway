@@ -35,6 +35,7 @@ export function usePage<K extends Collection>(
   options: {
     limit?: MaybeRefOrGetter<number>
     filter?: MaybeRefOrGetter<string>
+    recordId?: MaybeRefOrGetter<string | undefined>
     catalogSearch?: MaybeRefOrGetter<string>
     catalogSchema?: MaybeRefOrGetter<string>
     grantSubject?: MaybeRefOrGetter<GrantSubject | undefined>
@@ -50,6 +51,7 @@ export function usePage<K extends Collection>(
   const loading = ref(false)
   const source = computed(() => toValue(collection))
   const requestId = computed(() => toValue(options.filter)?.trim() ?? '')
+  const recordId = computed(() => toValue(options.recordId)?.trim())
   const catalogSchema = computed(() => toValue(options.catalogSchema)?.trim())
   const grantSubject = computed(() => toValue(options.grantSubject))
   const grantCatalog = computed(() => toValue(options.grantCatalog))
@@ -72,7 +74,6 @@ export function usePage<K extends Collection>(
     const pending = new AbortController()
     controller = pending
     try {
-      const filters = requestId.value ? { request_id: requestId.value } : {}
       const result = await session.read(
         () =>
           list(
@@ -80,7 +81,8 @@ export function usePage<K extends Collection>(
             {
               limit: limit.value,
               offset,
-              ...filters,
+              request_id: requestId.value || undefined,
+              record_id: recordId.value || undefined,
               catalog_search: catalogSearch.value,
               catalog_schema: catalogSchema.value,
               grant_subject: grantSubject.value,
@@ -112,6 +114,7 @@ export function usePage<K extends Collection>(
       source,
       limit,
       requestId,
+      recordId,
       catalogSearch,
       catalogSchema,
       grantSubject,

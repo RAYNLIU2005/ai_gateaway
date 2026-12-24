@@ -348,6 +348,11 @@ class AuditSummary(Output):
     id: int
     request_id: str | None
     actor: str
+    actor_type: Literal[
+        "administrator", "agent", "system", "deployment", "anonymous", "unknown"
+    ] = "unknown"
+    actor_name: str | None = None
+    actor_id: str | None = None
     action: str
     resource: str
     created_at: datetime

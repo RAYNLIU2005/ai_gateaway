@@ -130,7 +130,17 @@ async function request<T>(
 }
 
 // Treat all record lists as summaries even if an older service returns extra detail fields.
-const auditSummary = ['id', 'request_id', 'actor', 'action', 'resource', 'created_at'] as const
+const auditSummary = [
+  'id',
+  'request_id',
+  'actor',
+  'actor_type',
+  'actor_name',
+  'actor_id',
+  'action',
+  'resource',
+  'created_at',
+] as const
 const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
   'sql-requests': [
     'request_id',
@@ -188,6 +198,7 @@ export function list<K extends Collection>(
 ): Promise<CollectionPage<K>> {
   const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) })
   if (query.request_id) params.set('request_id', query.request_id)
+  if (query.record_id) params.set('record_id', query.record_id)
   if (collection === 'audit-events') params.set('exclude_sql_execution', 'true')
   if (collection === 'object-catalog' || collection === 'subject-object-catalog') {
     if (query.catalog_search) params.set('search', query.catalog_search)

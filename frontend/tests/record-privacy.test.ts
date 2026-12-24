@@ -19,7 +19,10 @@ const sqlSummary = {
 const auditSummary = {
   id: 42,
   request_id: null,
-  actor: 'system',
+  actor: 'administrator:fixture-admin',
+  actor_type: 'administrator',
+  actor_id: 'fixture-admin',
+  actor_name: 'fixture',
   action: 'event',
   resource: 'fixture',
   created_at: sqlSummary.created_at,

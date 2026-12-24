@@ -26,6 +26,7 @@ export interface PageQuery {
   limit: number
   offset: number
   request_id?: string
+  record_id?: string
   catalog_search?: string
   catalog_schema?: string
   grant_subject?: GrantSubject
@@ -226,7 +227,10 @@ export interface SqlRequest extends SqlRequestSummary {
 export interface AuditEventSummary {
   id: Identifier
   request_id: string | null
-  actor: unknown
+  actor: string
+  actor_type: 'administrator' | 'agent' | 'system' | 'deployment' | 'anonymous' | 'unknown'
+  actor_name: string | null
+  actor_id: string | null
   action: string
   resource: unknown
   created_at: string

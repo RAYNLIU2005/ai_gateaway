@@ -6,13 +6,15 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import type { RouteLocationRaw } from 'vue-router'
 import { show } from '@/lib/display'
+import RecordLink from './RecordLink.vue'
 
 defineProps<{
   title: string
   description: string
   wide?: boolean
-  fields?: { label: string; value: unknown }[]
+  fields?: { label: string; value: unknown; to?: RouteLocationRaw }[]
 }>()
 const open = defineModel<boolean>('open', { required: true })
 </script>
@@ -33,7 +35,9 @@ const open = defineModel<boolean>('open', { required: true })
             class="grid gap-2 p-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)] sm:px-4"
           >
             <dt class="font-medium text-muted-foreground">{{ field.label }}</dt>
-            <dd class="whitespace-pre-wrap break-all">{{ show(field.value) }}</dd>
+            <dd class="whitespace-pre-wrap break-all">
+              <RecordLink :to="field.to" :text="show(field.value)" />
+            </dd>
           </div>
         </dl>
         <slot name="actions" />

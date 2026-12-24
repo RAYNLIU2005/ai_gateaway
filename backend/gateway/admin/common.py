@@ -21,7 +21,8 @@ SubjectID = Annotated[str, Path(pattern=IDENTIFIER_PATTERN)]
 EventID = Annotated[int, Path(gt=0, le=2**63 - 1)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=100000)]
-RequestFilter = Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")]
+RecordFilter = Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")]
+RequestFilter = RecordFilter
 RECORD_READ_ROLES = ("owner", "operator", "approver", "auditor")
 T = TypeVar("T")
 

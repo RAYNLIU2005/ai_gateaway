@@ -1,5 +1,6 @@
 import type {
   ApprovalSummary,
+  AuditEventSummary,
   FeishuSubject,
   OAStatus,
   Permission,
@@ -27,7 +28,12 @@ export const subjectLabels: Record<SubjectType, string> = { group: '飞书群', 
 export const feishuSubjectNameLabel = (type: SubjectType) =>
   type === 'person' ? '用户名' : '群聊名称'
 export function feishuSubjectDisplayName(row: FeishuSubject) {
-  const name = row.name.trim()
+  return registeredSubjectDisplayName({ ...row, subject_name: row.name })
+}
+export function registeredSubjectDisplayName(
+  row: Pick<Subject, 'subject_name' | 'subject_type' | 'subject_id'>,
+) {
+  const name = row.subject_name?.trim()
   if (!name || name === row.subject_id || /^(?:ou|oc)_[\w-]+$/u.test(name))
     return `未登记${feishuSubjectNameLabel(row.subject_type)}`
   return name
@@ -83,6 +89,28 @@ export function approvalSourceLabel(row: Pick<ApprovalSummary, 'requested_by' | 
 export const approvalOperatorName = (
   row: Pick<ApprovalSummary, 'requested_by' | 'requested_by_name'>,
 ) => row.requested_by_name || row.requested_by
+export const actorTypeLabels: Record<AuditEventSummary['actor_type'], string> = {
+  administrator: '管理员',
+  agent: '执行 Agent',
+  system: '系统',
+  deployment: '部署服务',
+  anonymous: '匿名',
+  unknown: '未知',
+}
+export function actorDisplayName(
+  row: Pick<AuditEventSummary, 'actor' | 'actor_type' | 'actor_name'>,
+) {
+  if (row.actor_name) return row.actor_name
+  if (row.actor_type === 'system') {
+    if (row.actor === 'system:regex_grants') return '正则授权'
+    if (row.actor === 'system:feishu_oa') return '飞书 OA'
+    return '后台任务'
+  }
+  if (row.actor_type === 'deployment') return '部署初始化'
+  if (row.actor_type === 'anonymous') return '未登录'
+  return '名称不可用'
+}
+
 export const show = (value: unknown): string => {
   if (value == null || value === '') return '—'
   if (typeof value === 'object') return JSON.stringify(value, null, 2)

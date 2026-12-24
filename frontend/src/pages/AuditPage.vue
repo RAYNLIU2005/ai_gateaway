@@ -6,10 +6,12 @@ import { Button } from '@/components/ui/button'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import DetailState from '@/components/DetailState.vue'
 import PageTitle from '@/components/PageTitle.vue'
+import RecordLink from '@/components/RecordLink.vue'
 import RecordSheet from '@/components/RecordSheet.vue'
 import RequestFilter from '@/components/RequestFilter.vue'
 import type { AuditEventSummary } from '@/lib/contracts'
-import { displayTime, show } from '@/lib/display'
+import { actorDisplayName, actorTypeLabels, displayTime, show } from '@/lib/display'
+import { auditActorLink } from '@/lib/record-links'
 import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
 import { useRequestFilter } from '@/lib/use-request-filter'
@@ -23,10 +25,12 @@ const records = usePage(collection, {
 })
 const record = useRecordDetail(collection)
 const { item: selected, isOpen, loading, fault } = record
+const actorLabel = (row: AuditEventSummary) =>
+  `${actorTypeLabels[row.actor_type] ?? actorTypeLabels.unknown} · ${actorDisplayName(row)}`
 const columns: Column<AuditEventSummary>[] = [
   { key: 'created_at', title: '事件时间', value: (row) => displayTime(row.created_at) },
   { key: 'action', title: '行为', mono: true, value: (row) => row.action },
-  { key: 'actor', title: '操作者', value: (row) => show(row.actor) },
+  { key: 'actor', title: '操作者' },
   { key: 'resource', title: '资源', value: (row) => show(row.resource) },
   { key: 'request_id', title: '请求 ID', mono: true, value: (row) => row.request_id },
   { key: 'id', title: '事件 ID', mono: true, value: (row) => row.id },
@@ -38,7 +42,7 @@ const fields = computed(() => {
         { label: '事件 ID', value: row.id },
         { label: '请求 ID', value: row.request_id },
         { label: '事件时间', value: displayTime(row.created_at) },
-        { label: '操作者', value: row.actor },
+        { label: '操作者', value: actorLabel(row), to: auditActorLink(row) },
         { label: '行为', value: row.action },
         { label: '资源', value: row.resource },
         { label: '事件详情', value: row.details },
@@ -83,6 +87,14 @@ const fields = computed(() => {
     :columns="columns"
     :item-key="(row) => row.id"
   >
+    <template #cell="{ column, item }">
+      <RecordLink
+        v-if="column.key === 'actor'"
+        :to="auditActorLink(item)"
+        :text="actorLabel(item)"
+      />
+      <template v-else>{{ column.value?.(item) ?? '—' }}</template>
+    </template>
     <template #actions="{ item }"
       ><Button
         size="sm"

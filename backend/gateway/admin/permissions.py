@@ -38,7 +38,7 @@ from .models import (
     RegexGrantExclusion,
     RegexGrantSource,
 )
-from .records import audit_summary_query
+from .records import audit_detail, audit_summary_query
 
 PERMISSION_ACTIONS = (
     "approval.approved",
@@ -107,15 +107,12 @@ def permission_changes(request: Request, admin: User, limit: Limit = 25, offset:
 @router.get("/permission-changes/{event_id}", response_model=s.AuditEvent)
 def get_permission_change(event_id: EventID, request: Request, admin: User):
     require(admin, *RECORD_READ_ROLES)
-    with management_session(request) as session:
-        return found(
-            session.scalar(
-                select(AuditEvent).where(
-                    AuditEvent.id == event_id,
-                    AuditEvent.action.in_(PERMISSION_ACTIONS),
-                )
-            )
-        )
+    return audit_detail(
+        request,
+        audit_summary_query().where(
+            AuditEvent.id == event_id, AuditEvent.action.in_(PERMISSION_ACTIONS)
+        ),
+    )
 
 
 def active_apps(request: Request):

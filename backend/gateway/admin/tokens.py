@@ -15,6 +15,7 @@ from .common import (
     Editor,
     Limit,
     Offset,
+    RecordFilter,
     User,
     event,
     found,
@@ -29,7 +30,13 @@ router = APIRouter()
 
 
 @router.get("/execution-tokens", response_model=s.Page[s.Token], response_model_exclude_none=False)
-def list_tokens(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
+def list_tokens(
+    request: Request,
+    _admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    record_id: RecordFilter = None,
+):
     query = (
         select(
             ExecutionToken.id,
@@ -44,6 +51,8 @@ def list_tokens(request: Request, _admin: User, limit: Limit = 25, offset: Offse
         .outerjoin(GatewayApp, GatewayApp.app_id == ExecutionToken.app_id)
         .order_by(ExecutionToken.created_at.desc(), ExecutionToken.id.desc())
     )
+    if record_id is not None:
+        query = query.where(ExecutionToken.id == record_id)
     return list_page(request, query, limit, offset)
 
 

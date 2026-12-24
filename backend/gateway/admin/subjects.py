@@ -23,6 +23,7 @@ from .common import (
 from .models import FeishuSubject
 
 router = APIRouter(prefix="/feishu-subjects")
+SubjectFilter = Annotated[str | None, Query(pattern=s.IDENTIFIER_PATTERN)]
 SubjectSearch = Annotated[str, Query(max_length=128, pattern=r"^[^\x00]*$")]
 
 
@@ -34,12 +35,15 @@ def subjects(
     limit: Limit = 25,
     offset: Offset = 0,
     search: SubjectSearch = "",
+    record_id: SubjectFilter = None,
 ):
     query = select(FeishuSubject.__table__).order_by(
         FeishuSubject.name, FeishuSubject.subject_type, FeishuSubject.subject_id
     )
     if subject_type is not None:
         query = query.where(FeishuSubject.subject_type == subject_type)
+    if record_id is not None:
+        query = query.where(FeishuSubject.subject_id == record_id)
     if term := search.strip():
         keyword = func.lower(term)
         query = query.where(

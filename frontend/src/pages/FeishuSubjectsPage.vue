@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef } from 'vue'
 import { Plus, Search } from '@lucide/vue'
+import { useRoute } from 'vue-router'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import DetailState from '@/components/DetailState.vue'
@@ -10,6 +11,7 @@ import RegexGrantRules from '@/components/RegexGrantRules.vue'
 import DirectObjectGrantForm from '@/components/DirectObjectGrantForm.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
+import RecordLink from '@/components/RecordLink.vue'
 import { Button } from '@/components/ui/button'
 import { adminApi } from '@/lib/api'
 import { appStatuses } from '@/lib/contracts'
@@ -54,12 +56,21 @@ function viewShared(row: FeishuSubject) {
   sharedName.value = feishuSubjectDisplayName(row)
   shared.open(row.subject_id)
 }
+const route = useRoute()
+const recordId = computed(() =>
+  typeof route.query.record_id === 'string' ? route.query.record_id : undefined,
+)
 const filter = ref<SubjectType | ''>('')
+const linkedType = computed(() => {
+  const type = route.query.subject_type
+  return type === 'group' || type === 'person' ? type : undefined
+})
 const keyword = ref('')
 const appliedKeyword = ref('')
 const records = usePage('feishu-subjects', {
-  subjectType: () => filter.value || undefined,
-  subjectSearch: appliedKeyword,
+  subjectType: () => (recordId.value ? linkedType.value : filter.value || undefined),
+  subjectSearch: () => (recordId.value ? '' : appliedKeyword.value),
+  recordId,
 })
 const canDirectGrant = computed(() => may('directGrant'))
 const grantTarget = shallowRef<FeishuSubject | null>(null)
@@ -169,6 +180,7 @@ function saved() {
     {{ notice }}
   </p>
   <form
+    v-if="!recordId"
     class="data-panel grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] lg:items-end"
     role="search"
     aria-label="飞书主体检索"
@@ -211,6 +223,9 @@ function saved() {
     :columns="columns"
     :item-key="(row) => `${row.subject_type}:${row.subject_id}`"
   >
+    <template v-if="recordId" #toolbar>
+      <RecordLink :to="{ name: 'feishu-subjects', query: {} }" text="显示全部记录" />
+    </template>
     <template #actions="{ item }">
       <Button
         size="sm"

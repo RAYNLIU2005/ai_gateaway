@@ -14,6 +14,7 @@ from .common import (
     Editor,
     Limit,
     Offset,
+    RecordFilter,
     User,
     event,
     found,
@@ -29,7 +30,13 @@ router = APIRouter()
 
 
 @router.get("/administrators", response_model=s.Page[s.Administrator])
-def administrators(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
+def administrators(
+    request: Request,
+    _admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    record_id: RecordFilter = None,
+):
     query = select(
         Administrator.id,
         Administrator.username,
@@ -39,6 +46,8 @@ def administrators(request: Request, _admin: User, limit: Limit = 25, offset: Of
         Administrator.last_login_at,
         Administrator.updated_at,
     ).order_by(Administrator.created_at.desc(), Administrator.id.desc())
+    if record_id is not None:
+        query = query.where(Administrator.id == record_id)
     return list_page(request, query, limit, offset)
 
 

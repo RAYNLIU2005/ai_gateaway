@@ -756,6 +756,22 @@ def test_department_pilot(env: Environment) -> None:
         approver, pilot.approver_cookie = pilot.login(env.approver_username, env.approver_password)
         pilot.approver_csrf = approver["csrf_token"]
         assert approver_record["id"] == approver["id"]
+        with pilot.as_role("approver") as headers:
+            filtered_admins = client.get(
+                f"/api/admin/administrators?record_id={owner['id']}", headers=headers
+            ).json()
+            assert filtered_admins["total"] == 1
+            assert filtered_admins["items"][0]["username"] == owner["username"]
+            logins = client.get("/api/admin/audit-events", headers=headers).json()["items"]
+            login = next(
+                row
+                for row in logins
+                if row["action"] == "admin.login" and row["actor"] == owner["id"]
+            )
+            assert login["actor_type"] == "administrator"
+            assert login["actor_id"] == owner["id"] and login["actor_name"] == owner["username"]
+        assert pilot.get(f"administrators?record_id={'0' * 32}")["total"] == 0
+        assert client.get("/api/admin/administrators?record_id=invalid").status_code == 422
 
         token = pilot.post(
             "execution-tokens",
@@ -770,6 +786,8 @@ def test_department_pilot(env: Environment) -> None:
         assert token["id"] == token_page["items"][0]["id"]
         assert "tenant_key" not in token and "tenant_key" not in token_page["items"][0]
         assert "token" not in token_page["items"][0] and pilot.agent_token not in str(token_page)
+        filtered_tokens = pilot.get(f"execution-tokens?record_id={token['id']}")
+        assert filtered_tokens["total"] == 1 and filtered_tokens["items"] == token_page["items"][:1]
         group = {"subject_type": "group", "subject_id": "oc_pilot_group", "name": "Pilot group"}
         created_group = pilot.post("feishu-subjects", group).json()
         assert {key: created_group[key] for key in group} == group
@@ -1005,7 +1023,11 @@ def test_department_pilot(env: Environment) -> None:
         audits = pilot.get(f"audit-events?request_id={rid}")["items"]
         assert {event["action"] for event in audits} == {"sql.admitted", "sql.succeeded"}
         assert all("details" not in event for event in audits)
-        assert "details" in pilot.get(f"audit-events/{audits[0]['id']}")
+        for row in audits:
+            assert row["actor_type"] == "agent"
+            assert row["actor_name"] == token["name"] and row["actor_id"] == token["id"]
+        audit_detail = pilot.get(f"audit-events/{audits[0]['id']}")
+        assert {key: value for key, value in audit_detail.items() if key != "details"} == audits[0]
         audit_id = audits[0]["id"]
         filtered_path = f"audit-events?request_id={rid}&exclude_sql_execution=true&limit=1"
         filtered = pilot.get(filtered_path)
@@ -1278,6 +1300,10 @@ def test_department_pilot(env: Environment) -> None:
             "feishu-subjects",
             {"subject_type": "person", "subject_id": "oc_pilot_group", "name": "Pilot person"},
         )
+        for kind, name in (("group", "Pilot group renamed"), ("person", "Pilot person")):
+            subjects = pilot.get(f"feishu-subjects?record_id=oc_pilot_group&subject_type={kind}")
+            assert subjects["total"] == 1 and subjects["items"][0]["name"] == name
+        assert pilot.get("feishu-subjects?record_id=oc_pilot")["total"] == 0
         historical = pilot.legacy_application(
             "person", "oc_pilot_group", ["orders"], requested_by=owner["id"]
         )
@@ -1413,8 +1439,12 @@ def test_direct_object_grants(env: Environment) -> None:
         assert pilot.get("approvals")["total"] == approvals
         change = pilot.get("permission-changes")["items"][0]
         assert change["action"] == "grant.direct_created"
+        assert change["actor_type"] == "administrator"
+        assert change["actor_id"] == owner["id"] and change["actor_name"] == owner["username"]
         for route_name in ("permission-changes", "audit-events"):
-            details = pilot.get(f"{route_name}/{change['id']}")["details"]
+            detail = pilot.get(f"{route_name}/{change['id']}")
+            details = detail.pop("details")
+            assert detail == change
             assert "tenant_key" not in details
             assert set(details["grant_ids"]) == {g["id"] for g in active}
         context = {**scope, "chat_type": "p2p", "sender_open_id": subject}
