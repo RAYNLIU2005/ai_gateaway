@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
@@ -25,7 +25,7 @@ from .common import (
     services,
 )
 from .models import ExecutionToken, GatewayApp, SqlRequest
-from .tokens import insert_token, revoke_app_token, token_page
+from .tokens import delete_token_record, insert_token, revoke_app_token, token_page
 
 router = APIRouter(prefix="/gateway-apps")
 
@@ -143,7 +143,7 @@ def create_app(payload: s.GatewayConnectionCreate, request: Request, admin: Edit
         record = record_app(session, request, admin, row, "app.registered")
         initial = payload.initial_token
         if initial is None and ciphertext is not None:
-            initial = s.TokenOptions(name="初始执行令牌", expires_in_days=30)
+            initial = s.TokenOptions(name="初始执行令牌", expires_in_days=730)
         token = insert_token(session, request, admin, row.app_id, initial, row) if initial else None
         return s.GatewayConnectionCreated(
             **record.model_dump(exclude={"active_tokens"}),
@@ -175,3 +175,29 @@ def update_app(app_id: s.Identifier, payload: s.GatewayAppUpdate, request: Reque
         row.updated_by = admin.id
         row.updated_at = datetime.now(UTC)
         return record_app(session, request, admin, row, "app.updated")
+
+
+@router.delete("/{app_id}/tokens/{entry_id}/record", status_code=204)
+def delete_connection_token(
+    app_id: s.Identifier, entry_id: ID, request: Request, admin: Editor
+) -> Response:
+    return delete_token_record(entry_id, app_id, request, admin)
+
+
+@router.delete("/{app_id}", status_code=204)
+def delete_app(app_id: s.Identifier, request: Request, admin: Editor) -> Response:
+    require(admin, "owner")
+    with mutation(request, admin) as session:
+        app = found(session.get(GatewayApp, app_id, with_for_update=True))
+        token_ids = session.scalars(
+            update(ExecutionToken)
+            .where(ExecutionToken.app_id == app_id, ExecutionToken.deleted_at.is_(None))
+            .values(
+                deleted_at=func.now(),
+                revoked_at=func.coalesce(ExecutionToken.revoked_at, func.now()),
+            )
+            .returning(ExecutionToken.id)
+        ).all()
+        session.delete(app)
+        event(session, request, admin, "app.deleted", app_id, token_ids=list(token_ids))
+    return Response(status_code=204)

@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => {
       updateCatalogSettings: vi.fn(),
       registerApp: vi.fn(),
       updateApp: vi.fn(),
+      deleteApp: vi.fn(),
+      deleteToken: vi.fn(),
       issueToken: vi.fn(),
       revokeAppToken: vi.fn(),
       revokeLegacyToken: vi.fn(),
@@ -305,6 +307,28 @@ describe('administration pages', () => {
     expect(vm.raw).toBe('fixture-once')
     vm.forget()
     expect(vm.raw).toBe('')
+    wrapper.unmount()
+  })
+
+  it('deletes a revoked token and closes the selected app after deletion', async () => {
+    mocks.route.query = { app_id: 'cli_fixture' }
+    const wrapper = mountPage(GatewayAppsPage)
+    const vm = wrapper.vm as any
+    const signal = new AbortController().signal
+    const app = { app_id: 'cli_fixture', display_name: 'Fixture' }
+    vm.startDelete({
+      type: 'token',
+      row: { ...app, id: 'token', name: 'Old', revoked_at: '2026-01-01' },
+    })
+    await vm.deleteRecord(signal)
+    expect(mocks.api.deleteToken).toHaveBeenCalledWith(app.app_id, 'token', 'csrf', signal)
+    vm.recordDeleted()
+    expect(mocks.records[1]?.reload).toHaveBeenCalled()
+    vm.startDelete({ type: 'app', row: app })
+    await vm.deleteRecord(signal)
+    expect(mocks.api.deleteApp).toHaveBeenCalledWith(app.app_id, 'csrf', signal)
+    vm.recordDeleted()
+    expect(mocks.router.replace).toHaveBeenCalledWith({ name: 'gateway-apps' })
     wrapper.unmount()
   })
 

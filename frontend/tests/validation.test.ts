@@ -17,7 +17,8 @@ describe('角色与表单边界', () => {
 
   it('拒绝无效或非整数的令牌天数', () => {
     expect(parseDays('30')).toBe(30)
-    for (const value of ['', '0', '-1', '1.5', '1e2', '91', '9007199254740992']) {
+    expect(parseDays('730')).toBe(730)
+    for (const value of ['', '0', '-1', '1.5', '1e2', '731', '9007199254740992']) {
       expect(parseDays(value)).toBeNull()
     }
   })

@@ -63,6 +63,7 @@ def token_page(
             GatewayApp.status.label("app_status"),
         )
         .outerjoin(GatewayApp, GatewayApp.app_id == ExecutionToken.app_id)
+        .where(ExecutionToken.deleted_at.is_(None))
         .order_by(ExecutionToken.created_at.desc(), ExecutionToken.id.desc())
     )
     if include_usage:
@@ -153,4 +154,17 @@ def revoke_app_token(
                 .values(revoked_at=func.now())
             )
             event(session, request, admin, "token.revoked", entry_id, app_id=row.app_id)
+    return Response(status_code=204)
+
+
+def delete_token_record(entry_id: str, app_id: str, request: Request, admin: Editor) -> Response:
+    require(admin, "owner")
+    with mutation(request, admin) as session:
+        row = found(session.get(ExecutionToken, entry_id))
+        if row.app_id != app_id:
+            raise ApiError(404, "not_found", "Token not found")
+        if row.deleted_at is None:
+            row.deleted_at = datetime.now(UTC)
+            row.revoked_at = row.revoked_at or row.deleted_at
+            event(session, request, admin, "token.deleted", entry_id, app_id=app_id)
     return Response(status_code=204)

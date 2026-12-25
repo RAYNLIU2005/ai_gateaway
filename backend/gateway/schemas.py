@@ -115,7 +115,7 @@ class GatewayAppRecord(Output):
 
 class TokenOptions(Input):
     name: Name
-    expires_in_days: Annotated[int, Field(ge=1, le=90)]
+    expires_in_days: Annotated[int, Field(ge=1, le=730)]
 
 
 class TokenCreate(TokenOptions):

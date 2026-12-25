@@ -3988,6 +3988,13 @@ def test_gateway_connection_lifecycle(
         assert db.execute(
             "SELECT to_regclass('gateway.feishu_participant_names') IS NULL"
         ).fetchone() == (True,)
+        assert (
+            db.execute(
+                "SELECT version FROM gateway.schema_migrations WHERE version IN (%s, %s)",
+                ("031_feishu_participant_names", "032_drop_feishu_participant_names"),
+            ).fetchall()
+            == []
+        )
     app_id, other_id = (f"cli_conn_{uuid4().hex[:12]}" for _ in range(2))
     path, other_path = (f"gateway-apps/{item}" for item in (app_id, other_id))
     options = {"name": "Fixture", "expires_in_days": 1}
@@ -4073,6 +4080,10 @@ def test_gateway_connection_lifecycle(
         first = current["initial_token"]
         assert current["status"] == "pending" and current["active_tokens"] == 1
         assert first["app_id"] == app_id and first["app_status"] == "pending"
+        lifetime = datetime.fromisoformat(first["expires_at"]) - datetime.fromisoformat(
+            first["created_at"]
+        )
+        assert abs(lifetime - timedelta(days=730)) < timedelta(seconds=1)
         assert "initial_token" not in pilot.get(path)
         assert pilot.get(path)["active_tokens"] == 1
         pilot.post("gateway-apps", payload, status=409)
@@ -4082,7 +4093,10 @@ def test_gateway_connection_lifecycle(
         ).json()
         assert without["initial_token"] is None and without["active_tokens"] == 0
         pilot.post(f"{path}/tokens", {**options, "app_id": other_id}, status=422)
-        second = pilot.post(f"{path}/tokens", {**options, "name": "Second"}).json()
+        pilot.post(f"{path}/tokens", {**options, "expires_in_days": 731}, status=422)
+        second = pilot.post(
+            f"{path}/tokens", {**options, "name": "Second", "expires_in_days": 730}
+        ).json()
         other = pilot.post(f"{other_path}/tokens", options).json()
         assert second["app_id"] == app_id and other["app_id"] == other_id
         context = {"app_id": app_id, "message_id": "om_connection_fixture"}
@@ -4217,3 +4231,47 @@ def test_gateway_connection_lifecycle(
             ("token.issued", app_id),
             ("token.revoked", app_id),
         ]
+
+        other_record = f"gateway-apps/{other_id}/tokens/{first['id']}/record"
+        record = f"gateway-apps/{app_id}/tokens/{first['id']}/record"
+        with pilot.as_role("approver") as headers:
+            assert client.delete(f"/api/admin/{record}", headers=headers).status_code == 403
+            assert client.delete(f"/api/admin/{path}", headers=headers).status_code == 403
+        with pilot.as_role("owner") as headers:
+            assert (
+                client.delete(
+                    f"/api/admin/{record}",
+                    headers={k: v for k, v in headers.items() if k != "X-CSRF-Token"},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.delete(
+                    f"/api/admin/{other_record}",
+                    headers=headers,
+                ).status_code
+                == 404
+            )
+        pilot.delete(record)
+        pilot.delete(record)
+        assert pilot.get(f"execution-tokens?record_id={first['id']}")["total"] == 0
+        assert pilot.get(f"{path}/tokens")["total"] == 1
+        pilot.delete(path)
+        assert pilot.get(f"execution-tokens?app_id={app_id}")["total"] == 0
+        assert pilot.get(f"{other_path}/tokens")["total"] == 1
+        assert pilot.get(f"feishu-subjects?record_id=on_{app_id}")["total"] == 1
+        with psycopg.connect(env.migration_dsn) as db:
+            history = db.execute(
+                "SELECT count(*) FROM gateway.sql_requests WHERE token_id=%s", (first["id"],)
+            ).fetchone()
+            assert history and history[0] > 0
+            assert db.execute(
+                "SELECT count(*) FROM gateway.execution_tokens WHERE app_id=%s AND deleted_at IS NOT NULL AND revoked_at IS NOT NULL",
+                (app_id,),
+            ).fetchone() == (2,)
+        pilot.post("gateway-apps", {"app_id": app_id, "display_name": "New"})
+        assert pilot.get(path)["app_secret_configured"] is False
+        assert pilot.get(path)["active_tokens"] == 0
+        pilot.execute(
+            context=private, token=second["token"], expected=401, code="invalid_execution_token"
+        )

@@ -9,7 +9,7 @@ export const limits = {
   id: 128,
   name: 100,
   reason: 500,
-  days: 90,
+  days: 730,
   objects: 50,
 } as const
 const identifier = /^[A-Za-z0-9_.:-]{1,128}$/

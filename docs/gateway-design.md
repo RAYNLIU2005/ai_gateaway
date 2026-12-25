@@ -127,10 +127,12 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `POST /api/admin/approvals` | `owner`／`operator`（需 CSRF）从主体目录选择个人 `union_id`，指定与 OA 一致的应用，租户取自网关配置，服务端从 `feishu_user_mapping` 反查该应用的 `open_id` 入队（`201`）；未登记返回 `404`，范围错配 `403`，群主体或无应用映射的个人 ID `422`，未启用 OA `503`。无本地降级，也不直接授权。 |
 | `POST /api/admin/approvals/{id}/decisions` | 仅 `owner`／`approver` 可对他人的历史本地单作出决定；OA 申请返回 `409`，不能手工决定。 |
 | `GET /api/admin/gateway-apps` · `GET /api/admin/gateway-apps/{app_id}` | 分页列出应用连接或按 App ID 直接读取详情，不受列表当前页限制；`last_call_at` 是审计管理库中最近一条归属该应用的 SQL 请求时间，包含被拒绝的请求，不代表执行成功。 |
-| `POST /api/admin/gateway-apps` · `PATCH /api/admin/gateway-apps/{app_id}` | 仅 `owner`（需 CSRF）。登记提交 `app_id`、`display_name`、`app_secret` 和 `enabled_capabilities`。飞书鉴权成功后，应用、密文、令牌及审计同事务写入。选择能力时为 `enabled`，否则为 `pending`。默认签发 30 天初始令牌，可用 `initial_token` 指定名称及有效期。旧客户端省略凭据时沿用可选签发。编辑留空保留凭据，替换需重新校验并记录 `app.secret_updated`，不换发令牌。 |
+| `POST /api/admin/gateway-apps` · `PATCH /api/admin/gateway-apps/{app_id}` | 仅 `owner`（需 CSRF）。登记提交 `app_id`、`display_name`、`app_secret` 和 `enabled_capabilities`。飞书鉴权成功后，应用、密文、令牌及审计同事务写入。选择能力时为 `enabled`，否则为 `pending`。默认签发 730 天（2 年）初始令牌，可用 `initial_token` 指定名称及有效期。旧客户端省略凭据时沿用可选签发。编辑留空保留凭据，替换需重新校验并记录 `app.secret_updated`，不换发令牌。 |
 | `GET /api/admin/gateway-apps/{app_id}/tokens` · `POST /api/admin/gateway-apps/{app_id}/tokens` | 按路径中的 App ID 查询或签发令牌；请求体不能覆盖 App ID。列表可按 `record_id` 精确定位，只返回元数据及该令牌最近 SQL 请求时间。仅 `owner` 可签发，需 CSRF；待启用连接允许预签发，但不能用于查询；停用或撤销的连接不能签发。 |
 | `DELETE /api/admin/gateway-apps/{app_id}/tokens/{id}` | 仅 `owner`（需 CSRF）。仅撤销属于该应用的指定令牌；跨应用的 ID 返回 `404`，其他令牌及历史记录不受影响。轮换时先签新令牌、切换调用方，再撤销旧令牌。 |
 | `GET /api/admin/execution-tokens` · `POST /api/admin/execution-tokens` | 兼容旧调用和审计定位；列表支持按 `app_id` 筛选和按 `record_id` 精确定位；创建请求、签发响应和列表均不声明 `tenant_key`。签发响应只显示一次令牌明文；创建请求多传 `tenant_key` 时返回 `422 invalid_request`。 |
+| `DELETE /api/admin/gateway-apps/{app_id}` | 仅 owner（需 CSRF）。删除应用配置及密文，同事务撤销并移除全部关联令牌，记录 `app.deleted`。允许重新登记同一 App ID，旧令牌仍失效。主体及共享授权保留。 |
+| `DELETE /api/admin/gateway-apps/{app_id}/tokens/{id}/record` | 仅 owner（需 CSRF）。应用不匹配返回 404。删除令牌时立即撤销，记录 `token.deleted`，通过迁移 033 的 `deleted_at` 在所有列表中隐藏，保留 SQL 和审批引用。重复删除返回 204。 |
 | `DELETE /api/admin/execution-tokens/{id}` | 撤销令牌的执行权限，不删除审计记录；轮换用新签发加旧撤销。 |
 | `POST /api/sql-authorized-objects` | 可信 Agent 以执行令牌和已核验的飞书上下文读取当前有效授权主体已登记、未撤销授权的表和视图。只查管理库，不执行 SQL。 |
 | `POST /api/agent/approvals` | 用匹配执行令牌、已核验飞书上下文、申请理由和登记对象创建待审 OA 申请（`202`），与审计一起先落管理库；不调用业务库。 |

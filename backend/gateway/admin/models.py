@@ -46,6 +46,7 @@ class ExecutionToken(UpdatedRow, Base):
     app_id: Mapped[str]
     created_by: Mapped[str]
     expires_at: Mapped[datetime]
+    deleted_at: Mapped[datetime | None]
     revoked_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
 

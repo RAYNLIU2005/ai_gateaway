@@ -272,6 +272,7 @@ def migrate(
                   approvals, object_grants TO {}
             """).format(role)
         )
+        conn.execute(sql.SQL("GRANT DELETE ON gateway_apps TO {}").format(role))
         conn.execute(sql.SQL("GRANT INSERT ON feishu_user_mapping TO {}").format(role))
         conn.execute(
             sql.SQL("GRANT INSERT, UPDATE ON regex_grant_rules, regex_grant_requests TO {}").format(

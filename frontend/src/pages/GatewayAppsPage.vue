@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
-import { onBeforeRouteLeave, RouterLink, useRoute } from 'vue-router'
+import { onBeforeRouteLeave, RouterLink, useRoute, useRouter } from 'vue-router'
 import { Copy, KeyRound, Plus } from '@lucide/vue'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
@@ -34,6 +34,7 @@ import { useRecordDetail } from '@/lib/use-record-detail'
 import { limits, parseDays, requiredFields, type FieldErrors } from '@/lib/validation'
 
 const route = useRoute()
+const router = useRouter()
 const apps = usePage('gateway-apps')
 const tokenRecordId = computed(() =>
   typeof route.query.record_id === 'string' ? route.query.record_id.trim() || undefined : undefined,
@@ -65,6 +66,10 @@ const tokenApp = shallowRef<GatewayApp>()
 const appOpen = ref(false)
 const tokenOpen = ref(false)
 const revokeOpen = ref(false)
+const deleteOpen = ref(false)
+const deleting = shallowRef<
+  { type: 'app'; row: GatewayApp } | { type: 'token'; row: ExecutionToken }
+>()
 const appTarget = shallowRef<GatewayApp>()
 const revoking = shallowRef<ExecutionToken | null>(null)
 const notice = ref('')
@@ -77,7 +82,7 @@ const form = reactive({
   status: 'pending' as AppStatus,
   enabled_capabilities: [] as AppCapability[],
 })
-const tokenForm = reactive({ name: '', expires_in_days: '30' })
+const tokenForm = reactive({ name: '', expires_in_days: '730' })
 const appSecret = ref('')
 watch(
   appOpen,
@@ -148,6 +153,8 @@ function hideSensitive() {
   tokenOpen.value = false
   appOpen.value = false
   revokeOpen.value = false
+  deleteOpen.value = false
+  deleting.value = undefined
   createdAppId.value = undefined
 }
 window.addEventListener('pagehide', hideSensitive)
@@ -176,7 +183,7 @@ function start(app?: GatewayApp) {
 function startToken(app: GatewayApp) {
   forget()
   tokenApp.value = app
-  Object.assign(tokenForm, { name: '', expires_in_days: '30' })
+  Object.assign(tokenForm, { name: '', expires_in_days: '730' })
   tokenErrors.value = {}
   tokenNotice.value = ''
   tokenOpen.value = true
@@ -294,6 +301,37 @@ function tokenRevoked() {
   void apps.reload()
   void detail.reload()
 }
+function startDelete(target: NonNullable<typeof deleting.value>) {
+  deleting.value = target
+  deleteOpen.value = true
+}
+async function deleteRecord(signal: AbortSignal) {
+  const target = deleting.value
+  if (!target) return false
+  await session.change(
+    (csrf) =>
+      target.type === 'app'
+        ? adminApi.deleteApp(target.row.app_id, csrf, signal)
+        : adminApi.deleteToken(target.row.app_id, target.row.id, csrf, signal),
+    signal,
+    'manageTokens',
+  )
+}
+function recordDeleted() {
+  const target = deleting.value
+  deleting.value = undefined
+  if (target?.type === 'app') {
+    notice.value = '飞书应用连接已删除。'
+    tokenNotice.value = ''
+    createdAppId.value = undefined
+    if (selectedAppId.value === target.row.app_id) void router.replace({ name: 'gateway-apps' })
+  } else {
+    tokenNotice.value = '执行令牌已删除。'
+    void detail.reload()
+  }
+  void tokens.reload()
+  void apps.reload()
+}
 async function copy() {
   if (!raw.value) return
   try {
@@ -341,6 +379,16 @@ async function copy() {
         >{{ item.display_name }}</RouterLink
       >
       <template v-else>{{ column.value?.(item) ?? '—' }}</template>
+    </template>
+    <template v-if="editable" #actions="{ item }">
+      <Button
+        size="sm"
+        variant="ghost"
+        class="text-destructive"
+        :aria-label="`删除应用 ${item.display_name}`"
+        @click="startDelete({ type: 'app', row: item })"
+        >删除</Button
+      >
     </template>
   </DataTable>
   <p v-if="tokenNotice" role="status" class="rounded-lg border bg-accent p-3 text-sm">
@@ -438,8 +486,8 @@ async function copy() {
         >
         <template v-else>{{ column.value?.(item) ?? '—' }}</template>
       </template>
-      <template v-if="editable" #actions="{ item }"
-        ><Button
+      <template v-if="editable" #actions="{ item }">
+        <Button
           v-if="!item.revoked_at"
           size="sm"
           variant="ghost"
@@ -447,8 +495,16 @@ async function copy() {
           :aria-label="`撤销令牌 ${item.name}`"
           @click="startRevoke(item)"
           >撤销</Button
-        ><span v-else class="pr-3 text-muted-foreground">—</span></template
-      >
+        >
+        <Button
+          size="sm"
+          variant="ghost"
+          class="text-destructive"
+          :aria-label="`删除令牌 ${item.name}`"
+          @click="startDelete({ type: 'token', row: item })"
+          >删除</Button
+        >
+      </template>
     </DataTable>
   </section>
   <p
@@ -461,7 +517,9 @@ async function copy() {
     v-if="editable"
     v-model:open="appOpen"
     :title="appTarget ? '编辑飞书应用连接' : '创建飞书应用连接'"
-    :description="appTarget?.app_id || '校验飞书凭据后保存应用，并签发有效期为 30 天的执行令牌。'"
+    :description="
+      appTarget?.app_id || '校验飞书凭据后保存应用，并签发有效期为 730 天（2 年）的执行令牌。'
+    "
     :submit-label="appTarget ? '保存' : '登记并签发令牌'"
     :submit="save"
     @saved="saved"
@@ -559,6 +617,20 @@ async function copy() {
     destructive
     :submit="revokeToken"
     @saved="tokenRevoked"
+  />
+  <ActionDialog
+    v-if="editable"
+    v-model:open="deleteOpen"
+    :title="deleting?.type === 'app' ? '删除飞书应用连接' : '删除执行令牌'"
+    :description="
+      deleting?.type === 'app'
+        ? `删除 ${deleting.row.display_name} 会清除已保存的 App Secret，并立即停用该应用的所有网关令牌。`
+        : `删除 ${deleting?.row.name ?? '该令牌'} 后，令牌立即失效并从列表移除，历史记录仍可查询。`
+    "
+    submit-label="确认删除"
+    destructive
+    :submit="deleteRecord"
+    @saved="recordDeleted"
   />
   <Dialog
     :open="revealOpen"

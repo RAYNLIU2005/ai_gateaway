@@ -310,6 +310,16 @@ export const adminApi = {
     mutate<GatewayAppCreated>('POST', '/gateway-apps', csrf, body, signal),
   updateApp: (appId: string, body: GatewayAppUpdate, csrf: string, signal?: AbortSignal) =>
     mutate<GatewayApp>('PATCH', `/gateway-apps/${part(appId)}`, csrf, body, signal),
+  deleteApp: (appId: string, csrf: string, signal?: AbortSignal) =>
+    mutate('DELETE', `/gateway-apps/${part(appId)}`, csrf, undefined, signal),
+  deleteToken: (appId: string, id: Identifier, csrf: string, signal?: AbortSignal) =>
+    mutate(
+      'DELETE',
+      `/gateway-apps/${part(appId)}/tokens/${part(id)}/record`,
+      csrf,
+      undefined,
+      signal,
+    ),
   issueToken: (appId: string, body: TokenOptions, csrf: string, signal?: AbortSignal) =>
     mutate<IssuedToken>('POST', `/gateway-apps/${part(appId)}/tokens`, csrf, body, signal),
   revokeAppToken: (appId: string, id: Identifier, csrf: string, signal?: AbortSignal) =>
