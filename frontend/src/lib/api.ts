@@ -228,6 +228,8 @@ export function list<K extends Collection>(
       if (!query.grant_catalog) throw new Error('A grant scope is required')
       const { grant_status } = query.grant_catalog
       params.set('grant_status', grant_status)
+    } else if (query.grant_search) {
+      params.set('search', query.grant_search)
     }
   }
   return request<CollectionPage<K>>(`/${path}?${params}`, { signal }).then((page) => {

@@ -43,6 +43,7 @@ export function usePage<K extends Collection>(
     catalogKind?: MaybeRefOrGetter<CatalogObject['kind'] | undefined>
     grantSubject?: MaybeRefOrGetter<GrantSubject | undefined>
     grantCatalog?: MaybeRefOrGetter<GrantCatalogFilter | undefined>
+    grantSearch?: MaybeRefOrGetter<string>
     subjectType?: MaybeRefOrGetter<SubjectType | undefined>
     subjectSearch?: MaybeRefOrGetter<string>
     enabled?: MaybeRefOrGetter<boolean>
@@ -60,6 +61,7 @@ export function usePage<K extends Collection>(
   const catalogKind = computed(() => toValue(options.catalogKind))
   const grantSubject = computed(() => toValue(options.grantSubject))
   const grantCatalog = computed(() => toValue(options.grantCatalog))
+  const grantSearch = computed(() => toValue(options.grantSearch)?.trim())
   const catalogSearch = computed(() => toValue(options.catalogSearch)?.trim())
   const objectGrants = computed(() => toValue(options.objectGrants))
   const subjectType = computed(() => toValue(options.subjectType))
@@ -94,6 +96,7 @@ export function usePage<K extends Collection>(
               catalog_kind: catalogKind.value,
               grant_subject: grantSubject.value,
               grant_catalog: grantCatalog.value,
+              grant_search: grantSearch.value,
               subject_type: subjectType.value,
               subject_search: subjectSearch.value,
               object_grants: objectGrants.value,
@@ -128,6 +131,7 @@ export function usePage<K extends Collection>(
       catalogKind,
       grantSubject,
       grantCatalog,
+      grantSearch,
       objectGrants,
       subjectType,
       subjectSearch,

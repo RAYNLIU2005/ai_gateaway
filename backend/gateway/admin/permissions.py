@@ -184,6 +184,7 @@ def subject_granted_objects(
     admin: User,
     limit: Limit = 25,
     offset: Offset = 0,
+    search: CatalogSearch = "",
 ):
     require(admin, *RECORD_READ_ROLES)
     with management_session(request) as session:
@@ -203,6 +204,9 @@ def subject_granted_objects(
         )
         .order_by(ObjectGrant.schema, ObjectGrant.object_name)
     )
+    if term := search.strip():
+        qualified_name = ObjectGrant.schema + "." + ObjectGrant.object_name
+        query = query.where(func.strpos(func.lower(qualified_name), func.lower(term)) > 0)
     return list_page(request, query, limit, offset)
 
 

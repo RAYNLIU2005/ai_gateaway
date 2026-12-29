@@ -33,6 +33,7 @@ export interface PageQuery {
   catalog_kind?: CatalogObject['kind']
   grant_subject?: GrantSubject
   grant_catalog?: GrantCatalogFilter
+  grant_search?: string
   subject_type?: SubjectType
   subject_search?: string
   object_grants?: ObjectGrantFilter

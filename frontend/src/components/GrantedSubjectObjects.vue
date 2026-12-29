@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
+import FieldControl from '@/components/FieldControl.vue'
 import RecordSheet from '@/components/RecordSheet.vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -14,26 +15,30 @@ import { objectLabel } from '@/lib/validation'
 
 const props = defineProps<{ subject: FeishuSubject }>()
 const open = defineModel<boolean>('open', { required: true })
-const grants = usePage('subject-object-grants', {
-  grantSubject: () => props.subject,
-  enabled: open,
-})
+const keyword = ref('')
+const appliedSearch = ref('')
 const canRevoke = computed(() => may('revokeGrant'))
 type Revocation = { row: GrantedSubjectObject } | { ids: GrantedSubjectObject['id'][] }
 const revoking = shallowRef<Revocation | null>(null)
 const selection = ref(new Set<GrantedSubjectObject['id']>())
-const pageItems = computed(() => grants.page.value?.items ?? [])
-const pageChecked = computed(() => {
-  if (!selection.value.size) return false
-  return selection.value.size === pageItems.value.length ? true : 'indeterminate'
-})
 const revokeOpen = ref(false)
 const notice = ref('')
 watch([open, () => props.subject], () => {
+  clearSearch()
   revokeOpen.value = false
   revoking.value = null
   notice.value = ''
   selection.value.clear()
+})
+const grants = usePage('subject-object-grants', {
+  grantSubject: () => props.subject,
+  grantSearch: appliedSearch,
+  enabled: open,
+})
+const pageItems = computed(() => grants.page.value?.items ?? [])
+const pageChecked = computed(() => {
+  if (!selection.value.size) return false
+  return selection.value.size === pageItems.value.length ? true : 'indeterminate'
 })
 watch(grants.page, () => selection.value.clear())
 watch(canRevoke, (allowed) => {
@@ -50,6 +55,15 @@ const columns: Column<GrantedSubjectObject>[] = [
   { key: 'source', title: '来源', value: grantSourceLabel },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
+
+function search() {
+  appliedSearch.value = keyword.value.trim()
+}
+
+function clearSearch() {
+  keyword.value = ''
+  search()
+}
 
 function choose(row: GrantedSubjectObject, checked: boolean) {
   if (checked) selection.value.add(row.id)
@@ -114,9 +128,36 @@ const revokeDescription = computed(() => {
     >
       {{ notice }}
     </p>
+    <form
+      class="flex flex-wrap items-end gap-2"
+      role="search"
+      aria-label="搜索已授权对象"
+      @submit.prevent="search"
+    >
+      <FieldControl
+        v-model="keyword"
+        class="w-full sm:w-72"
+        name="granted-object-search"
+        label="关键词"
+        type="search"
+        placeholder="Schema、对象名或 Schema.对象名"
+        autocomplete="off"
+        :maxlength="127"
+      />
+      <Button type="submit" variant="outline">搜索</Button>
+      <Button
+        type="button"
+        variant="ghost"
+        :disabled="!keyword && !appliedSearch"
+        @click="clearSearch"
+        >清除搜索</Button
+      >
+    </form>
     <DataTable
       label="有效授权"
-      empty="此主体没有已授权的对象。"
+      :empty="
+        appliedSearch ? '没有匹配的已授权对象，请调整或清除搜索。' : '此主体没有已授权的对象。'
+      "
       :source="grants"
       :columns="columns"
       :item-key="(row) => row.id"

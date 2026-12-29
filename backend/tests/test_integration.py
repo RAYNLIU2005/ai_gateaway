@@ -1594,6 +1594,26 @@ def test_batch_revoke_subject_grants(env: Environment) -> None:
         selected = {next(row["id"] for row in rows if row["object_name"] == "orders")}
         retained = next(row["id"] for row in rows if row["id"] not in selected)
         foreign = pilot.get(person_route)["items"][0]["id"]
+        # Apply the search before counting and paging, not just to the current page.
+        assert pilot.get(f"{group_route}?limit=1")["items"] == rows[:1]
+        assert pilot.get(f"{group_route}?limit=1&search=%20PILOT.ORDERS%20") == {
+            "items": rows[1:],
+            "total": 1,
+            "offset": 0,
+            "limit": 1,
+        }
+        second = pilot.get(f"{group_route}?limit=1&offset=1&search=PILOT")
+        assert second["items"] == rows[1:]
+        assert second["total"] == 2
+        assert pilot.get(f"{group_route}?search=_")["items"] == rows[:1]
+        assert pilot.get(f"{group_route}?search=%25")["total"] == 0
+        assert pilot.get(f"{person_route}?search=SUMMARY")["total"] == 0
+        with pilot.as_role("owner") as headers:
+            for invalid_search in ("a" * 128, "\x00"):
+                response = client.get(
+                    f"/api/admin/{group_route}", params={"search": invalid_search}, headers=headers
+                )
+                assert response.status_code == 422
         body = {"grant_ids": sorted(selected)}
         context = {**scope, "chat_id": subject}
         pilot.execute(context=context, token=token["token"])
@@ -1627,6 +1647,10 @@ def test_batch_revoke_subject_grants(env: Environment) -> None:
             pilot.post(revoke_route, body, status=204)
         assert [row["id"] for row in pilot.get(group_route)["items"]] == [retained]
         assert [row["id"] for row in pilot.get(person_route)["items"]] == [foreign]
+        assert pilot.get(f"{group_route}?search=orders")["total"] == 0
+        assert [row["id"] for row in pilot.get(f"{person_route}?search=orders")["items"]] == [
+            foreign
+        ]
         history = {row["id"]: row for row in pilot.get("permissions")["items"]}
         assert all(history[grant_id]["revoked_at"] for grant_id in selected)
         changes = [
@@ -4099,7 +4123,9 @@ def test_gateway_connection_lifecycle(
         ).json()
         other = pilot.post(f"{other_path}/tokens", options).json()
         assert second["app_id"] == app_id and other["app_id"] == other_id
-        context = {"app_id": app_id, "message_id": "om_connection_fixture"}
+        # Do not reuse the pilot group's shared grants from other integration tests.
+        chat_id = f"oc_{app_id}"
+        context = {"app_id": app_id, "chat_id": chat_id, "message_id": "om_connection_fixture"}
         denied = pilot.execute(
             context=context, token=first["token"], expected=403, code="app_not_enabled"
         )
@@ -4182,7 +4208,7 @@ def test_gateway_connection_lifecycle(
             context=context, token=first["token"], expected=403, code="object_not_granted"
         )
         person_refresh = f"feishu-subjects/person/on_{app_id}/refresh-name"
-        group_refresh = "feishu-subjects/group/oc_pilot_group/refresh-name"
+        group_refresh = f"feishu-subjects/group/{chat_id}/refresh-name"
         pilot.post(person_refresh, {}, who="approver", status=403)
         with pilot.as_role("owner") as headers:
             without_csrf = {key: value for key, value in headers.items() if key != "X-CSRF-Token"}

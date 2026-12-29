@@ -118,7 +118,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 | `GET /api/admin/object-catalog/grants` | 四个后台角色均可通过 `schema` + `object_name` 分页查询对象授权；可按 `subject_type` 筛选，默认只返回有效网关授权，`include_inactive=true` 同时返回未生效和撤销记录。返回 `subject_name`，群和个人名称来自同一主体目录；对象授权按主体和对象共享，不按应用拆分。对象不存在于目录时返回 404。 |
 | `GET /api/admin/permissions` · `GET /api/admin/permission-changes` · `GET /api/admin/permission-changes/{id}` | 查看对象授权、变更历史摘要及变更详情。变更历史沿用审计事件的操作者展示规则。 |
 | `GET /api/admin/feishu-subjects` · `POST /api/admin/feishu-subjects` · `PATCH /api/admin/feishu-subjects/{subject_type}/{subject_id}` | 替代原群管理接口。四个管理角色可查询，可用 `record_id` 和 `subject_type` 精确定位，`subject_type` 也可与 `search` 组合：关键词去除首尾空白后对名称或 ID 做大小写不敏感的字面子串匹配，先筛选再计数和分页；空关键词不筛选，超过 128 字符或含 NUL 返回 422。仅所有者和操作员可登记或改名；登记包含类型、飞书主体 ID、名称，更新只接受 `name`。重复登记返回 409。响应的 `created_at` 为只读网关登记时间，可为 `null`。 |
-| `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 四个后台角色可分页查看该主体当前有效、对象仍已登记的授权，含审批与直接授权；同一主体和对象只有一条共享有效授权，不按应用拆分；不受发现目录排除规则影响。 |
+| `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 四个后台角色可分页查看该主体当前有效、对象仍已登记的授权，含审批与直接授权。可选 `search`（最多 127 字符，不含 NUL）对 `Schema.对象名` 做不区分大小写的字面子串搜索，首尾空白忽略，分页和总数均按匹配结果计算。同一主体和对象只有一条共享有效授权，不按应用拆分；不受发现目录排除规则影响。 |
 | `GET /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-catalog` | 仅所有者可查看该主体的对象目录；每项 `granted` 标记同一主体和对象的有效授权。支持 `schema`、`search` 和 `grant_status=all/granted/ungranted` 组合筛选。 |
 | `POST /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants` | 仅所有者可为已登记主体直接授予 1–50 个不同的目录对象；要求 CSRF。请求只包含 `objects`，租户取自网关配置，未登记候选还须传布尔 `confirm_catalog_review: true`（默认 `false`），否则返回 422；排除、缺失或不支持的对象同样拒绝整批。至少存在一个可执行的有效令牌时才允许提交；应用不参与对象授权键。返回 `created` / `existing` 数量，不创建审批记录。 |
 | `POST /api/admin/feishu-subjects/{subject_type}/{subject_id}/object-grants/revoke` | 仅所有者和操作员可批量撤销该主体的授权；要求 CSRF。请求为 `{"grant_ids":[...]}`，包含 1–50 个不同的授权 ID（32 位小写十六进制）；格式或重复错误返回 422。任一 ID 不存在或不属于该主体则返回 404，整批不变更。成功返回 204，每项新撤销写入 `grant.revoked`；撤销与审计同事务。重复撤销不重复写审计，未选中的授权及历史保留。 |
@@ -332,6 +332,8 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 正则授权验收：所有者直接保存不发 OA，操作员不能直接授权；审批记录区分对象和正则；后台和 Agent 正则都可推送现有 OA 定义。后台个人取登记主体 ID、群取相同范围的最近合格成功 Agent 记录；Agent 仅取自己当前会话和已核验发送人；提交后代提人不变，跨令牌读取及跨申请类型重用消息均拒绝；待批、错误 OA 快照和迟到终态不授予；规则通过后已有对象可查询，新对象经真实目录扫描补授；撤销排除后不被自动补回，其他有效来源不串撤；扫描或审计失败不写部分权限。双库隔离与只读执行继续用真实测试库验证。
 
 飞书主体列表验收：关键词与类型组合时只统计匹配记录，翻页可找到任意页上的匹配主体，`%` 和 `_` 按字面匹配。迁移不得用其他主体、改名审计或更新时间推测创建时间；历史回填不刷新原更新时间，后续改名不改变创建时间。
+
+已授权对象搜索验收：按 Schema、对象名或 `Schema.对象名` 搜索可找到原列表其他页的记录；更改或清除搜索条件后从第一页开始，原页的批量选择不会带入新结果。`%` 和 `_` 按字面匹配；其他主体和已撤销的授权不纳入结果。
 
 记录主体名称验收：对象审批、正则审批和权限记录显示最新登记名称；同 ID 的群和个人不串名、不跳错，权限记录链接只返回匹配主体，权限记录的名称列不以 ID 代替缺失名称；详情可用主体 ID 排查。对象和正则审批的后台操作者可见用户名，Agent 发起的审批不显示后台操作者。
 
