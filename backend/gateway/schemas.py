@@ -491,13 +491,16 @@ class Dashboard(BaseModel):
     objects: list[DashboardObject]
 
 
-class RegexGrantPreviewInput(Input):
-    app_id: Identifier
+class RegexGrantDraft(Input):
     schema_name: PgName = Field(alias="schema")
     pattern: RegexObjectPattern
 
 
-class RegexGrantCreate(RegexGrantPreviewInput):
+class RegexGrantPreviewInput(RegexGrantDraft):
+    app_id: Identifier | None = None
+
+
+class RegexGrantCreate(RegexGrantDraft):
     exclude_objects: list[PgName] = Field(default_factory=list, max_length=100)
 
 
@@ -524,7 +527,7 @@ class RegexGrantOptions(Output):
 
 class RegexGrantRule(Output):
     id: str
-    app_id: str
+    app_id: str | None
     schema_name: str = Field(alias="schema")
     active_pattern: str | None
     active_generation: int | None
@@ -557,7 +560,8 @@ class RegexGrantExclusion(Output):
     created_at: datetime
 
 
-class RegexApprovalCreate(RegexGrantPreviewInput):
+class RegexApprovalCreate(RegexGrantDraft):
+    app_id: Identifier
     subject_type: SubjectType
     subject_id: Identifier
     reason: OAReason

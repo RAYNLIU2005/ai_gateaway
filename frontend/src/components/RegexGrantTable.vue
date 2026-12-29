@@ -20,7 +20,7 @@ defineSlots<{ actions(props: { rule: RegexGrantRule }): unknown }>()
       <TableHeader class="bg-muted/50">
         <TableRow>
           <TableHead scope="col">Schema</TableHead>
-          <TableHead scope="col">应用</TableHead>
+          <TableHead scope="col">规则范围</TableHead>
           <TableHead scope="col">正则表达式</TableHead>
           <TableHead scope="col">版本</TableHead>
           <TableHead scope="col">状态</TableHead>
@@ -31,7 +31,7 @@ defineSlots<{ actions(props: { rule: RegexGrantRule }): unknown }>()
       <TableBody>
         <TableRow v-for="rule in rules" :key="rule.id">
           <TableCell class="font-medium">{{ rule.schema }}</TableCell>
-          <TableCell>{{ rule.app_id }}</TableCell>
+          <TableCell>{{ rule.app_id ?? '主体级' }}</TableCell>
           <TableCell class="min-w-32 max-w-56 whitespace-normal break-all">
             <code v-if="rule.active_pattern">{{ rule.active_pattern }}</code>
             <p

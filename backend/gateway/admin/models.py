@@ -165,7 +165,7 @@ class RegexGrantRule(Base):
     id: Mapped[str] = mapped_column(primary_key=True)
     subject_type: Mapped[str]
     subject_id: Mapped[str]
-    app_id: Mapped[str]
+    app_id: Mapped[str | None]
     schema: Mapped[str]
     generation: Mapped[int] = mapped_column(BigInteger, server_default=FetchedValue())
     active_pattern: Mapped[str | None]
@@ -182,6 +182,10 @@ class RegexGrantSource(Base):
     rule_id: Mapped[str] = mapped_column(primary_key=True)
     object_name: Mapped[str] = mapped_column(primary_key=True)
     grant_id: Mapped[str]
+
+
+# The exclusion primary key cannot contain NULL. Feishu app IDs are nonempty.
+SUBJECT_EXCLUSION_SCOPE = ""
 
 
 class RegexGrantExclusion(Base):

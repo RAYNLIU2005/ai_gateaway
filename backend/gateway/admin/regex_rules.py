@@ -1,4 +1,4 @@
-"""Owner-managed OA-backed automatic grants for registered Feishu subjects."""
+"""Subject-level direct grants and app-scoped OA requests for Feishu subjects."""
 
 import json
 from typing import Any
@@ -32,6 +32,7 @@ from .common import (
 )
 from .grant_service import detach_sources, eligible_objects, exclude_automatic
 from .models import (
+    SUBJECT_EXCLUSION_SCOPE,
     AuditEvent,
     ExecutionToken,
     FeishuSubject,
@@ -55,15 +56,16 @@ def validate_pattern(pattern: str) -> None:
         raise ApiError(422, "invalid_regex_pattern", str(exc)) from None
 
 
-def check_scope(request: Request, session: Session, app_id: str, schema: str) -> None:
+def check_scope(request: Request, session: Session, app_id: str | None, schema: str) -> None:
     settings = services(request).settings
     if schema not in settings.regex_grant_schemas:
         raise ApiError(
             422, "regex_schema_not_allowed", "Schema is not allowed for automatic grants"
         )
-    if not session.scalar(
-        select(active_apps(request).where(ExecutionToken.app_id == app_id).exists())
-    ):
+    apps = active_apps(request)
+    if app_id is not None:
+        apps = apps.where(ExecutionToken.app_id == app_id)
+    if not session.scalar(select(apps.exists())):
         raise ApiError(409, "grant_scope_unavailable", "This scope has no active execution token")
 
 
@@ -71,7 +73,7 @@ def rule_scope(model: type[RegexGrantExclusion], rule: RegexGrantRule) -> tuple[
     return (
         model.subject_type == rule.subject_type,
         model.subject_id == rule.subject_id,
-        model.app_id == rule.app_id,
+        model.app_id == (rule.app_id or SUBJECT_EXCLUSION_SCOPE),
         model.schema == rule.schema,
     )
 
@@ -167,7 +169,7 @@ def rule_applicant(session: Session, rule: RegexGrantRule, tenant_key: str) -> s
 
 
 def new_rule(
-    session: Session, subject_type: str, subject_id: str, app_id: str, schema: str
+    session: Session, subject_type: str, subject_id: str, app_id: str | None, schema: str
 ) -> RegexGrantRule:
     found(session.get(FeishuSubject, (subject_type, subject_id)))
     rule = RegexGrantRule(
@@ -197,6 +199,8 @@ def queue(
         raise ApiError(
             503, "regex_oa_disabled", "Feishu OA for regex grant rules is not configured"
         )
+    if rule.app_id is None:
+        raise ApiError(422, "oa_app_required", "OA requests require a Feishu application")
     config = require_oa_scope(settings.feishu_oa, rule.app_id)
     applicant = (
         agent[1].sender_open_id
@@ -404,7 +408,7 @@ def preview(
                 select(RegexGrantExclusion.object_name).where(
                     RegexGrantExclusion.subject_type == subject_type,
                     RegexGrantExclusion.subject_id == subject_id,
-                    RegexGrantExclusion.app_id == payload.app_id,
+                    RegexGrantExclusion.app_id == (payload.app_id or SUBJECT_EXCLUSION_SCOPE),
                     RegexGrantExclusion.schema == payload.schema_name,
                 )
             )
@@ -445,8 +449,8 @@ def create(
     require(admin, "owner")
     validate_pattern(payload.pattern)
     with mutation(request, admin) as session:
-        check_scope(request, session, payload.app_id, payload.schema_name)
-        rule = new_rule(session, subject_type, subject_id, payload.app_id, payload.schema_name)
+        check_scope(request, session, None, payload.schema_name)
+        rule = new_rule(session, subject_type, subject_id, None, payload.schema_name)
         session.flush()
         for name in sorted(set(payload.exclude_objects)):
             if exclude_automatic(session, (subject_type, subject_id, rule.schema, name)):

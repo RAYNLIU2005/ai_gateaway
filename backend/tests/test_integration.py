@@ -3196,8 +3196,10 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
         ).json()["token"]
         context = {"chat_id": group, "app_id": oa.app_id, "sender_open_id": applicant}
         wait_for_catalog(client, lambda data: data["sync"]["status"] == "ok")
-        pilot.post(route, {**body, "pattern": "(?i)orders"}, status=422)
-        pilot.post(route, {**body, "schema": "public"}, status=422)
+        direct = {"schema": "pilot", "pattern": pattern}
+        pilot.post(route, {**direct, "pattern": "(?i)orders"}, status=422)
+        pilot.post(route, {**direct, "schema": "public"}, status=422)
+        pilot.post(route, body, status=422)
         preview = pilot.post(f"{route}/preview", body, status=200).json()
         assert preview["items"] == [
             {
@@ -3209,7 +3211,9 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
         ]
         with pilot.as_role("owner") as headers:
             del headers["X-CSRF-Token"]
-            assert client.post(f"/api/admin/{route}", headers=headers, json=body).status_code == 403
+            assert (
+                client.post(f"/api/admin/{route}", headers=headers, json=direct).status_code == 403
+            )
         # A different app, tenant, chat, private chat, or failed request cannot provide a delegate.
         success = pilot.execute(
             ALL_TABLE_METADATA, context={**context, "chat_type": "p2p"}, token=token
@@ -3234,6 +3238,9 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             "subject_id": group,
             "reason": "Test rule",
         }
+        pilot.post(
+            "regex-approvals", {k: v for k, v in approval_body.items() if k != "app_id"}, status=422
+        )
         missing = pilot.post("regex-approvals", approval_body, status=409).json()
         assert missing["error"]["code"] == "regex_oa_group_applicant_unavailable"
         assert pilot.get(route)["items"] == []
@@ -3241,6 +3248,7 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
         pilot.execute(ALL_TABLE_METADATA, context=context, token=token)
         approval = pilot.post("regex-approvals", approval_body, status=202).json()
         rule = pilot.get(route)["items"][0]
+        assert rule["app_id"] == oa.app_id
         assert approval["rule_id"] == rule["id"] and approval["status"] == "pending"
         with pilot.as_role("owner") as headers:
             edit_pending = client.patch(
@@ -3469,6 +3477,26 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
 
 
 @pytest.mark.integration
+def test_subject_regex_migration_preserves_app_exclusions(env: Environment) -> None:
+    migration = Path(__file__).resolve().parents[1] / "migrations" / "034_subject_regex_grants.sql"
+    with psycopg.connect(env.migration_dsn) as conn:
+        conn.execute("SET LOCAL search_path = gateway, pg_catalog")
+        conn.execute("INSERT INTO feishu_subjects VALUES ('group', 'legacy-regex', 'Legacy')")
+        conn.execute("""
+            INSERT INTO regex_grant_exclusions (subject_type, subject_id, app_id, schema, object_name)
+            VALUES ('group', 'legacy-regex', 'cli_a', 'pilot', 'orders'),
+                   ('group', 'legacy-regex', 'cli_b', 'pilot', 'orders')
+        """)
+        conn.execute(migration.read_text(encoding="utf-8"))
+        assert conn.execute("""
+            SELECT app_id FROM regex_grant_exclusions
+            WHERE subject_id='legacy-regex' AND schema='pilot' AND object_name='orders'
+            ORDER BY app_id
+        """).fetchall() == [("",), ("cli_a",), ("cli_b",)]
+        conn.rollback()
+
+
+@pytest.mark.integration
 def test_owner_regex_rule_does_not_require_oa(env: Environment) -> None:
     settings = replace(
         env.settings, feishu_oa=None, regex_grant_oa_enabled=False, regex_grant_schemas=("pilot",)
@@ -3489,14 +3517,37 @@ def test_owner_regex_rule_does_not_require_oa(env: Environment) -> None:
             {"name": "Direct regex", "app_id": "cli_regex_direct", "expires_in_days": 1},
         ).json()["token"]
         context = {"chat_id": group, "app_id": "cli_regex_direct"}
+        other = pilot.post(
+            "execution-tokens",
+            {"name": "Other app", "app_id": "cli_regex_other", "expires_in_days": 1},
+        ).json()["token"]
         wait_for_catalog(client, lambda data: data["sync"]["status"] == "ok")
-        body = {"app_id": "cli_regex_direct", "schema": "pilot", "pattern": "^orders$"}
+        body = {"schema": "pilot", "pattern": "^orders$"}
+        assert (
+            pilot.post(f"{route}/preview", body, status=200).json()["items"][0]["state"]
+            == "will_grant"
+        )
         approver, pilot.approver_cookie = pilot.login(env.approver_username, env.approver_password)
         pilot.approver_csrf = approver["csrf_token"]
         pilot.post(route, body, who="approver", status=403)
         rule = pilot.post(route, body, status=201).json()
+        assert rule["app_id"] is None
         assert rule["active_pattern"] == "^orders$"
         assert pilot.get(f"{route}/{rule['id']}/requests")["total"] == 0
+        pilot.execute(context=context, token=token)
+        pilot.execute(context={**context, "app_id": "cli_regex_other"}, token=other)
+        item = f"{route}/{rule['id']}"
+        obj = {"object_name": "orders"}
+        pilot.post(f"{item}/exclude", obj, status=204)
+        assert pilot.get(f"{item}/exclusions")["items"][0]["object_name"] == "orders"
+        overlap = pilot.post(route, body, status=201).json()
+        pilot.delete(f"{route}/{overlap['id']}")
+        assert (
+            pilot.post(f"{route}/preview", body, status=200).json()["items"][0]["state"]
+            == "excluded"
+        )
+        pilot.execute(context=context, token=token, expected=403)
+        pilot.post(f"{item}/restore", obj, status=200)
         pilot.execute(context=context, token=token)
         with pilot.as_role("owner") as headers:
             change = client.patch(

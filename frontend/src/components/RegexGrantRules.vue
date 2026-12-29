@@ -32,7 +32,7 @@ const exclusions = shallowRef<Page<RegexGrantExclusion> | null>(null)
 const history = shallowRef<Page<RegexGrantRequest> | null>(null)
 const editor = shallowRef<RegexGrantRule | 'new' | null>(null)
 const details = shallowRef<RegexGrantRule | null>(null)
-const draft = reactive<RegexGrantDraft>({ app_id: '', schema: '', pattern: '' })
+const draft = reactive<RegexGrantDraft>({ schema: '', pattern: '' })
 const initialExclusions = ref(new Set<string>())
 const objectName = ref('')
 const busy = ref(false)
@@ -52,7 +52,7 @@ const actions = {
   },
   exclude: {
     title: '排除自动授权',
-    description: '此对象将不再受该应用和主体范围内的任何正则规则自动授权。人工授权保持不变。',
+    description: '此对象将不再受该主体和 Schema 下已有的正则规则自动授权。人工授权保持不变。',
   },
   restore: {
     title: '解除排除',
@@ -61,8 +61,10 @@ const actions = {
 }
 const previewLabels = { effective: '已授权', will_grant: '同步后新增', excluded: '已排除' }
 const appOptions = computed(() => options.value?.apps ?? [])
+const hasToken = (rule: RegexGrantRule) =>
+  rule.app_id ? appOptions.value.includes(rule.app_id) : appOptions.value.length > 0
 const schemaOptions = computed(() => options.value?.schemas ?? [])
-const ready = computed(() => Boolean(draft.app_id && draft.schema && draft.pattern))
+const ready = computed(() => Boolean(draft.schema && draft.pattern))
 const validObjectName = computed(() => /^[a-z_][a-z0-9_]{0,62}$/.test(objectName.value))
 
 function reset() {
@@ -122,7 +124,7 @@ watch(
   { immediate: true },
 )
 onScopeDispose(reset)
-watch([() => draft.app_id, () => draft.schema, () => draft.pattern], () => {
+watch([() => draft.schema, () => draft.pattern], () => {
   preview.value = null
   initialExclusions.value.clear()
 })
@@ -138,12 +140,10 @@ function start(rule: RegexGrantRule | 'new') {
     draft,
     rule === 'new'
       ? {
-          app_id: appOptions.value.length === 1 ? (appOptions.value[0] ?? '') : '',
           schema: '',
           pattern: '',
         }
       : {
-          app_id: rule.app_id,
           schema: rule.schema,
           pattern: rule.active_pattern ?? rule.requested_pattern ?? '',
         },
@@ -153,7 +153,8 @@ function start(rule: RegexGrantRule | 'new') {
 async function showPreview(offset = 0) {
   if (!ready.value) return
   await run(async (signal) => {
-    const payload = { ...draft }
+    const app = editor.value === 'new' ? null : editor.value?.app_id
+    const payload = app ? { ...draft, app_id: app } : { ...draft }
     preview.value = await session.change(
       (csrf) => adminApi.previewRegexGrants(props.subject, payload, offset, csrf, signal),
       signal,
@@ -298,19 +299,6 @@ function acted() {
       <h4 class="font-medium">{{ editor === 'new' ? '新建规则' : '修改或重新启用规则' }}</h4>
       <form class="grid gap-3" @submit.prevent="submit">
         <fieldset :disabled="busy" class="grid min-w-0 gap-3 sm:grid-cols-2">
-          <FieldControl name="regex-grant-app" label="应用">
-            <template #default="{ id }">
-              <select
-                :id="id"
-                v-model="draft.app_id"
-                class="field-select"
-                :disabled="editor !== 'new'"
-              >
-                <option value="">请选择</option>
-                <option v-for="app in appOptions" :key="app" :value="app">{{ app }}</option>
-              </select>
-            </template>
-          </FieldControl>
           <FieldControl name="regex-grant-schema" label="Schema">
             <template #default="{ id }">
               <select
@@ -326,19 +314,17 @@ function acted() {
               </select>
             </template>
           </FieldControl>
-          <div class="sm:col-span-2">
-            <FieldControl
-              v-model="draft.pattern"
-              name="regex-grant-pattern"
-              label="对象名正则"
-              placeholder="^sales_2026_[0-9]{2}$"
-              :maxlength="256"
-              autocomplete="off"
-            />
-          </div>
+          <FieldControl
+            v-model="draft.pattern"
+            name="regex-grant-pattern"
+            label="对象名正则"
+            placeholder="^sales_2026_[0-9]{2}$"
+            :maxlength="256"
+            autocomplete="off"
+          />
         </fieldset>
         <p class="text-sm text-muted-foreground">
-          区分大小写，匹配完整对象名。保存后自动授权当前及未来匹配的对象，不发起 OA。
+          区分大小写，匹配完整对象名。保存后为该主体自动授权当前及未来匹配的对象，不发起 OA。
         </p>
         <div class="flex flex-wrap gap-2">
           <Button
@@ -414,7 +400,7 @@ function acted() {
           >排除与审批历史</Button
         >
         <Button
-          v-if="owner && rule.schema_allowed && appOptions.includes(rule.app_id)"
+          v-if="owner && rule.schema_allowed && hasToken(rule)"
           type="button"
           size="sm"
           variant="outline"
@@ -479,12 +465,7 @@ function acted() {
           >
             <code class="break-all">{{ entry.object_name }}</code>
             <Button
-              v-if="
-                owner &&
-                details.active_pattern &&
-                details.schema_allowed &&
-                appOptions.includes(details.app_id)
-              "
+              v-if="owner && details.active_pattern && details.schema_allowed && hasToken(details)"
               type="button"
               size="sm"
               variant="outline"

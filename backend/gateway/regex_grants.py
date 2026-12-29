@@ -9,7 +9,13 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from .admin.grant_service import detach_sources, eligible_objects, system_event
-from .admin.models import ObjectGrant, RegexGrantExclusion, RegexGrantRule, RegexGrantSource
+from .admin.models import (
+    SUBJECT_EXCLUSION_SCOPE,
+    ObjectGrant,
+    RegexGrantExclusion,
+    RegexGrantRule,
+    RegexGrantSource,
+)
 from .config import Settings
 from .db import Services
 
@@ -23,7 +29,7 @@ def rule_matches(session: Session, rule: RegexGrantRule, pattern: str) -> list[s
             select(RegexGrantExclusion.object_name).where(
                 RegexGrantExclusion.subject_type == rule.subject_type,
                 RegexGrantExclusion.subject_id == rule.subject_id,
-                RegexGrantExclusion.app_id == rule.app_id,
+                RegexGrantExclusion.app_id == (rule.app_id or SUBJECT_EXCLUSION_SCOPE),
                 RegexGrantExclusion.schema == rule.schema,
             )
         )
@@ -118,7 +124,7 @@ def accept_sources(
         )
 
 
-RuleScope = tuple[str, str, str, str]
+RuleScope = tuple[str, str, str | None, str]
 
 
 def scope_of(rule: RegexGrantRule) -> RuleScope:

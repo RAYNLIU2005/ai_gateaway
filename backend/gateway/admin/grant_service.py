@@ -10,6 +10,7 @@ from .. import schemas as s
 from ..errors import ApiError
 from ..regex_matcher import object_matcher
 from .models import (
+    SUBJECT_EXCLUSION_SCOPE,
     ApprovedObject,
     AuditEvent,
     ObjectGrant,
@@ -157,7 +158,8 @@ def exclude_automatic(session: Session, key: GrantKey) -> bool:
         )
     ).all()
     created = False
-    for app_id in rule_apps:
+    # A later subject-level rule must respect an explicit revoke even if no rule exists yet.
+    for app_id in {app or SUBJECT_EXCLUSION_SCOPE for app in rule_apps} | {SUBJECT_EXCLUSION_SCOPE}:
         created = (
             session.scalar(
                 insert(RegexGrantExclusion)

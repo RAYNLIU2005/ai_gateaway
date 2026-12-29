@@ -236,7 +236,7 @@ describe('RegexGrantRules', () => {
       id: 'rule-1',
       subject_type: 'person',
       subject_id: subject.subject_id,
-      app_id: 'cli_fixture',
+      app_id: null,
       schema: 'pilot',
       active_pattern: '^orders$',
       requested_pattern: null,
@@ -250,7 +250,7 @@ describe('RegexGrantRules', () => {
     }
     mocks.api.regexGrantRules.mockResolvedValue({ items: [rule], total: 1, limit: 20, offset: 0 })
     mocks.api.regexGrantOptions.mockResolvedValue({
-      apps: ['cli_fixture'],
+      apps: ['cli_fixture', 'cli_other'],
       schemas: ['pilot'],
       app_id: 'cli_fixture',
     })
@@ -267,18 +267,41 @@ describe('RegexGrantRules', () => {
     mocks.api.excludeRegexGrant.mockResolvedValue(undefined)
     const wrapper = mount(RegexGrantRules, {
       props: { open: true, subject },
-      global: { stubs: formStubs },
+      global: {
+        stubs: {
+          ...formStubs,
+          RecordSheet: { template: '<div><slot /></div>' },
+          FieldControl: false,
+          RegexGrantTable: false,
+        },
+      },
     })
     await flushPromises()
     const vm = wrapper.vm as any
     vm.start('new')
-    vm.draft.app_id = 'cli_fixture'
+    await flushPromises()
+    expect(
+      wrapper
+        .get('form')
+        .findAll('select')
+        .map((element) => element.attributes('id')),
+    ).toEqual(['regex-grant-schema'])
+    expect(wrapper.text()).toContain('主体级')
     vm.draft.schema = 'pilot'
     vm.draft.pattern = '^orders$'
     await vm.showPreview()
     expect(vm.preview.total).toBe(1)
+    expect(mocks.api.previewRegexGrants.mock.calls.at(-1)?.[1]).toEqual({
+      schema: 'pilot',
+      pattern: '^orders$',
+    })
     vm.markExclusion('orders', true)
     await vm.submit()
+    expect(mocks.api.createRegexGrantRule.mock.calls.at(-1)?.[1]).toEqual({
+      schema: 'pilot',
+      pattern: '^orders$',
+      exclude_objects: ['orders'],
+    })
     vm.startAction({ kind: 'disable', rule })
     await vm.perform(new AbortController().signal)
     vm.acted()

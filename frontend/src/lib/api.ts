@@ -358,7 +358,7 @@ export const adminApi = {
     request<Page<RegexGrantRule>>(`${regexPath(subject)}${regexPage(offset)}`, { signal }),
   previewRegexGrants: (
     subject: GrantSubject,
-    body: RegexGrantDraft,
+    body: RegexGrantDraft & { app_id?: string },
     offset: number,
     csrf: string,
     signal?: AbortSignal,

@@ -299,7 +299,6 @@ export interface RegexGrantOptions {
   schemas: string[]
 }
 export interface RegexGrantDraft {
-  app_id: string
   schema: string
   pattern: string
 }
@@ -312,7 +311,7 @@ export interface RegexGrantPreview {
 export type RegexOAStatus = Exclude<OAStatus, 'queued'>
 export interface RegexGrantRule {
   id: string
-  app_id: string
+  app_id: string | null
   schema: string
   active_pattern: string | null
   active_generation: number | null
@@ -344,11 +343,13 @@ export interface RegexGrantRequest {
 }
 
 export interface RegexApprovalInput extends GrantSubject, RegexGrantDraft {
+  app_id: string
   reason: string
 }
 
 export interface RegexApprovalSummary
   extends Omit<RegexGrantRequest, 'status'>, Subject, RegexGrantDraft {
+  app_id: string
   rule_id: string
   status: RegexOAStatus
   requested_by: Identifier | null

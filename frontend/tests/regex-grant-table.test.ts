@@ -27,7 +27,7 @@ it('以表格展示生效规则、待批表达式、对账状态和操作', asyn
     }),
   )
   expect(html).toContain('<table')
-  for (const label of ['Schema', '应用', '正则表达式', '版本', '状态', '最近对账', '操作']) {
+  for (const label of ['Schema', '规则范围', '正则表达式', '版本', '状态', '最近对账', '操作']) {
     expect(html).toContain(label)
   }
   for (const value of [

@@ -3,7 +3,7 @@ import { adminApi } from '@/lib/api'
 import { grantSourceLabel, regexRuleStatus } from '@/lib/display'
 
 const subject = { subject_type: 'group' as const, subject_id: 'oc:fixture' }
-const pattern = { app_id: 'cli_fixture', schema: 'reporting', pattern: '^sales_[0-9]{2}$' }
+const pattern = { schema: 'reporting', pattern: '^sales_[0-9]{2}$' }
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -19,6 +19,7 @@ describe('飞书正则授权', () => {
     )
     const base = '/api/admin/feishu-subjects/group/oc%3Afixture/regex-grant-rules'
     expect(fetch.mock.calls[0]?.[0]).toBe(`${base}/preview?limit=25&offset=25`)
+    expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body)).toEqual(pattern)
     expect(fetch.mock.calls[1]?.[0]).toBe(base)
     expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('X-CSRF-Token')).toBe('fixture-csrf')
     expect(JSON.parse(fetch.mock.calls[1]?.[1]?.body)).toEqual({
