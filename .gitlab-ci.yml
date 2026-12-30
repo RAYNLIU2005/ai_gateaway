@@ -32,13 +32,21 @@ build-backend:
   extends: .build-image-self
   variables:
     CUSTOM_IMAGE_NAME: backend
-    DOCKER_FILE: backend/Dockerfile
+    DOCKER_FILE: Dockerfile
+  before_script:
+    - cd backend
+  after_script:
+    - if [ -f backend/version.env ]; then cp backend/version.env version.env; fi
 
 build-frontend:
   extends: .build-image-self
   variables:
     CUSTOM_IMAGE_NAME: frontend
-    DOCKER_FILE: frontend/Dockerfile
+    DOCKER_FILE: Dockerfile
+  before_script:
+    - cd frontend
+  after_script:
+    - if [ -f frontend/version.env ]; then cp frontend/version.env version.env; fi
 
 deploy-gateway-production:
   tags:
