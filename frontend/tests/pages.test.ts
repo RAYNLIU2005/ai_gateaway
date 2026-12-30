@@ -545,17 +545,13 @@ describe('authorization and SQL pages', () => {
     expect(permissionVm.notice).toContain('撤销')
   })
 
-  it('prepares SQL drafts, validates tokens, runs queries and looks up records', async () => {
+  it('prepares SQL drafts, obtains an app token, runs queries and looks up records', async () => {
     const wrapper = mountPage(SqlTestPage)
     const vm = wrapper.vm as any
     vm.sql = 'SELECT 1'
     vm.parameters = ''
     vm.prepare('sql')
     expect(vm.draft.mode).toBe('sql')
-    vm.token = 'bad'
-    await vm.run()
-    expect(vm.tokenError).toBe('Invalid token')
-    vm.token = 'qgw_fixture'
     Object.assign(vm.context, {
       chat_type: 'group',
       chat_id: 'oc_fixture',
@@ -563,6 +559,7 @@ describe('authorization and SQL pages', () => {
       app_id: 'cli_fixture',
       message_id: 'om_fixture',
     })
+    mocks.api.issueToken.mockResolvedValue({ token: 'qgw_fixture' })
     vi.mocked(executeSqlTest).mockResolvedValueOnce({
       request_id: 'a'.repeat(32),
       columns: ['id'],
@@ -571,6 +568,12 @@ describe('authorization and SQL pages', () => {
       truncated: false,
     })
     await vm.run()
+    expect(mocks.api.issueToken).toHaveBeenCalledWith(
+      'cli_fixture',
+      { name: 'SQL 运行验证', expires_in_days: 1 },
+      'csrf',
+      expect.any(AbortSignal),
+    )
     expect(vm.result.request_id).toHaveLength(32)
     vm.requestId = 'bad'
     vm.lookUp()

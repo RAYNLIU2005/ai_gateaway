@@ -16,13 +16,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { show } from '@/lib/display'
+import { adminApi } from '@/lib/api'
+import type { GatewayApp } from '@/lib/contracts'
 import { session } from '@/lib/session'
-import {
-  executeSqlTest,
-  executionTokenError,
-  SqlExecutionError,
-  type SqlExecutionResult,
-} from '@/lib/sql-execution'
+import { executeSqlTest, SqlExecutionError, type SqlExecutionResult } from '@/lib/sql-execution'
 import {
   readSqlExecutionContext,
   sqlExecutionIdentifiers,
@@ -31,11 +28,20 @@ import {
   type SqlExecutionDraftFields,
 } from '@/lib/sql-test'
 import { useRecordDetail } from '@/lib/use-record-detail'
+import { usePage } from '@/lib/use-page'
 import { requestIdPattern, type FieldErrors } from '@/lib/validation'
 
 const sql = ref('')
 const parameters = ref('')
 const errors = ref<FieldErrors>({})
+const apps = usePage('gateway-apps', { limit: 100 })
+const appOptions = computed<GatewayApp[]>(() =>
+  (apps.page.value?.items ?? []).filter(
+    (app) => app.status === 'enabled' && app.enabled_capabilities.includes('query_sql'),
+  ),
+)
+const appsLoading = computed(() => apps.loading.value)
+const sqlContextIdentifiers = sqlExecutionIdentifiers.filter(([key]) => key !== 'app_id')
 const context = reactive<SqlExecutionDraftFields>({
   chat_type: '',
   chat_id: '',
@@ -47,7 +53,6 @@ type DraftMode = 'full' | 'sql'
 const draft = ref<{ mode: DraftMode; json: string } | null>(null)
 const copyMessage = ref('')
 const token = ref('')
-const tokenError = ref('')
 const running = ref(false)
 const result = shallowRef<SqlExecutionResult | null>(null)
 const executionFault = shallowRef<SqlExecutionError | null>(null)
@@ -68,6 +73,12 @@ watch([sql, parameters, context], () => {
   copyMessage.value = ''
   errors.value = {}
 })
+watch(
+  () => context.app_id,
+  () => {
+    clearToken()
+  },
+)
 watch(requestId, () => {
   requestError.value = ''
   record.close()
@@ -126,8 +137,7 @@ async function run() {
   if (running.value) return
   const verified = validateSqlExecutionDraft(sql.value, parameters.value, context)
   errors.value = verified.errors
-  tokenError.value = executionTokenError(token.value) ?? ''
-  if (!verified.input || tokenError.value) return
+  if (!verified.input) return
 
   const pending = new AbortController()
   controller = pending
@@ -135,6 +145,20 @@ async function run() {
   result.value = null
   executionFault.value = null
   try {
+    if (!token.value) {
+      const issued = await session.change(
+        (csrf) =>
+          adminApi.issueToken(
+            verified.input!.feishu_context.app_id,
+            { name: 'SQL 运行验证', expires_in_days: 1 },
+            csrf,
+            pending.signal,
+          ),
+        pending.signal,
+        'manageTokens',
+      )
+      token.value = issued.token
+    }
     const data = await executeSqlTest(verified.input, token.value, pending.signal)
     if (controller !== pending) return
     result.value = data
@@ -169,7 +193,7 @@ function lookUp() {
   <PageTitle
     eyebrow="运行与审计"
     title="SQL 运行验证"
-    description="使用 Agent 已核验的飞书上下文和后台签发的执行令牌，通过原有只读接口真实查询，再按请求 ID 核对运行记录。"
+    description="选择已登记的网关 App，使用 Agent 已核验的飞书上下文通过原有只读接口真实查询，再按请求 ID 核对运行记录。"
   />
   <Card>
     <CardHeader><CardTitle>1. 准备并执行测试请求</CardTitle></CardHeader>
@@ -224,7 +248,7 @@ function lookUp() {
                 </template>
               </FieldControl>
               <FieldControl
-                v-for="[key, label] in sqlExecutionIdentifiers"
+                v-for="[key, label] in sqlContextIdentifiers"
                 :key="key"
                 v-model="context[key]"
                 :name="`sql-context-${key}`"
@@ -233,6 +257,32 @@ function lookUp() {
                 autocomplete="off"
                 required
               />
+              <FieldControl
+                name="sql-context-app_id"
+                label="网关应用（app_id）"
+                :error="errors.app_id"
+                required
+                hint="令牌由后台按所选应用自动签发，仅在本页面内存中使用。"
+              >
+                <template #default="{ id, invalid, describedBy }">
+                  <select
+                    :id="id"
+                    v-model="context.app_id"
+                    class="field-select"
+                    :aria-invalid="invalid"
+                    :aria-describedby="describedBy"
+                    :disabled="appsLoading || running"
+                    required
+                  >
+                    <option value="" disabled>
+                      {{ appsLoading ? '正在加载应用…' : '请选择网关应用' }}
+                    </option>
+                    <option v-for="app in appOptions" :key="app.app_id" :value="app.app_id">
+                      {{ app.display_name }}（{{ app.app_id }}）
+                    </option>
+                  </select>
+                </template>
+              </FieldControl>
             </div>
           </fieldset>
           <div class="flex flex-wrap items-center gap-2">
@@ -249,16 +299,9 @@ function lookUp() {
           </div>
           <section class="space-y-3 border-t pt-4" aria-labelledby="sql-execution-title">
             <h3 id="sql-execution-title" class="text-sm font-medium">实际执行</h3>
-            <FieldControl
-              v-model="token"
-              name="sql-execution-token"
-              label="Agent 执行令牌"
-              type="password"
-              autocomplete="new-password"
-              :error="tokenError"
-              hint="使用后台签发的 qgw_ 令牌。留在当前页面可连续执行；切换标签页、刷新或离开页面时清空。"
-              @update:model-value="tokenError = ''"
-            />
+            <p class="text-sm text-muted-foreground">
+              执行令牌由后台按所选 App 自动获取，页面不会要求输入令牌。
+            </p>
             <Button type="button" :disabled="running" @click="run">
               {{ running ? '正在执行…' : '实际执行 SQL' }}
             </Button>
