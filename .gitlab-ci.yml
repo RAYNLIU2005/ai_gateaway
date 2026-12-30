@@ -38,6 +38,11 @@ verify-commit-email:
   image: docker:27.3.1-cli
   variables:
     DIR_NAME: ""
+    # The runner provides the Docker daemon through its mounted Unix socket.
+    # Override any project-level DinD variables so the CLI does not resolve
+    # the removed `docker` service at docker:2375.
+    DOCKER_HOST: "unix:///var/run/docker.sock"
+    DOCKER_TLS_CERTDIR: ""
   script:
     - ./scripts/build-gateway-image.sh "$DIR_NAME"
 
