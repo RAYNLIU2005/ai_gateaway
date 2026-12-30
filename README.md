@@ -33,13 +33,13 @@ make check
 
 ### GitLab CI/CD
 
-合并请求沿用共享的提交邮箱和提交格式检查。推送至受保护的默认分支或推送受保护的 `vX.Y.Z` 标签时，`build-gateway-images` 使用 Buildx 构建 `linux/amd64` 前后端镜像并推送至 Harbor。默认分支使用完整提交 SHA，版本标签使用 `vX.Y.Z`。镜像路径默认为 `${DOCKER_REGISTRY_SERVER}/ai-chat-gateway/{backend,frontend}`，可用 `GATEWAY_IMAGE_REPOSITORY` 指定其他仓库路径。构建生成 `gateway-images.env`，记录本次推送的两个镜像摘要。
+合并请求沿用共享的提交邮箱和提交格式检查。推送 `vX.Y.Z` 版本标签时，`build-backend` 和 `build-frontend` 使用 Buildx 构建 `linux/amd64` 镜像并推送至 Harbor。镜像路径固定为 `${DOCKER_REGISTRY_SERVER}/default/ai-chat-gateway/backend` 和 `${DOCKER_REGISTRY_SERVER}/default/ai-chat-gateway/frontend`，版本标签使用完整的 `vX.Y.Z`。构建任务会重新拉取版本标签并校验 `org.opencontainers.image.version` 与 `org.opencontainers.image.revision`，再将带版本号的镜像引用传给部署任务。
 
-生产发布由受保护的 `vX.Y.Z` 标签触发。合并到 `master` 后，在合并后的提交上打标签并推送。标签流水线构建成功后，`deploy-gateway-production` 通过 `gl.mom` Runner SSH 登录服务器，校验标签指向本次构建提交、该提交已进入默认分支，然后快进更新干净的服务器工作树 `/opt/docker-compose/ai-chat-gateway`。生产 Compose 按摘要拉取镜像，校验镜像的提交标签后启动服务。迁移和后端共用同一个镜像及服务器上的 `.env`。Compose 等管理库迁移和后端就绪后启动前端，发布任务最后验证正式 HTTPS `/readyz` 返回 `200`。生产任务串行执行。
+生产发布由 `vX.Y.Z` 标签触发。合并到 `master` 后，在合并后的提交上打标签并推送。标签流水线构建成功后，`deploy-gateway-production` 通过 `gl.mom` Runner SSH 登录服务器，校验标签指向本次构建提交、该提交已进入默认分支，然后快进更新干净的服务器工作树 `/opt/docker-compose/ai-chat-gateway`。部署任务先把 `GATEWAY_IMAGE_VERSION`、`GATEWAY_RELEASE_COMMIT`、`GATEWAY_BACKEND_IMAGE` 和 `GATEWAY_FRONTEND_IMAGE` 写入服务器 `.env`，再拉取镜像并校验镜像标签，最后执行 Compose 重启。迁移和后端共用同一个版本的后端镜像，Compose 等管理库迁移和后端就绪后启动前端，发布任务最后验证正式 HTTPS `/readyz` 返回 `200`。生产任务串行执行。
 
 启用 GitLab CD 前需要以下配置。
 
-- `gl.mom` 构建 Runner 需支持 Docker-in-Docker，客户端与服务共享 `/certs/client`。配置受保护的 `DOCKER_REGISTRY_SERVER`（Harbor 主机名）、`DOCKER_REGISTRY_USER` 和 `DOCKER_REGISTRY_PASSWORD`，授予网关镜像仓库推送权限。使用版本标签打包时，在 GitLab 保护 `v*` 标签。
+- `gl.mom` 构建 Runner 需支持特权 Docker-in-Docker。配置受保护的 `DOCKER_REGISTRY_SERVER`（Harbor 主机名）、`DOCKER_REGISTRY_USER` 和 `DOCKER_REGISTRY_PASSWORD`，授予网关镜像仓库推送权限。
 - 配置受保护的 `SSH_PRIVATE_KEY`（文本变量）和 `SSH_KNOWN_HOSTS`（文件变量，写入经核对的 SSH 主机公钥）。限制 GitLab `production` 环境的部署权限。
 - 在服务器的发布账号下为默认分支工作树配置 Git 只读凭证，并使用只读凭证登录同一 Harbor。按下节配置服务器上的 `.env` 和证书，HTTPS 反代转发至 `127.0.0.1:8010`。
 

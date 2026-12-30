@@ -349,7 +349,7 @@ OpenLDAP 接入参考：[OpenLDAP TLS 指南](https://www.openldap.org/doc/admin
 
 Compose 部署验收：一次性迁移服务成功退出后才启动后端，迁移失败阻止后端启动，后端就绪后才启动前端。迁移服务和后端共用管理库配置，无独立迁移凭证；后端无宿主机端口，同源入口能提供页面和 API；使用临时外部双库验证 `/readyz` 和业务库使用独立只读账号。
 
-CD 验收：合并到默认分支后，在合并后的提交上创建受保护的 `vX.Y.Z` 标签。确认标签流水线构建成功后自动发布，服务器快进到对应提交并拉取该流水线输出的两份镜像摘要，镜像提交标签与发布提交一致，且 `migration` 与 `backend` 使用同一后端镜像。检查正式 HTTPS `/readyz` 返回 `200`。
+CD 验收：合并到默认分支后，在合并后的提交上创建 `vX.Y.Z` 标签。确认 `build-backend` 和 `build-frontend` 将镜像推送到 `${DOCKER_REGISTRY_SERVER}/default/ai-chat-gateway/{backend,frontend}:vX.Y.Z`，并校验镜像版本与提交标签。部署任务应快进到对应提交，将版本和两个镜像引用写入服务器 `.env`，拉取后重启 Compose，且 `migration` 与 `backend` 使用同一版本的后端镜像。检查正式 HTTPS `/readyz` 返回 `200`。
 
 单业务库契约验收：SQL 执行、授权对象发现及 Agent 审批不接收 `data_source_id`；真实双库中验证带该字段返回 `422 invalid_request`，省略时流程正常且不改变管理库隔离，SQL 审计仍记录服务端 `GATEWAY_SOURCE_ID` 标签。
 
