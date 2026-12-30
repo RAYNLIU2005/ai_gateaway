@@ -328,6 +328,11 @@ function lookUp() {
         <AlertTitle>SQL 执行未成功</AlertTitle>
         <AlertDescription>
           <p>{{ executionFault.message }}</p>
+          <p v-if="executionFault.status === 503">
+            HTTP 状态：503<template v-if="executionFault.detail">
+              · 服务端详情：{{ executionFault.detail }}</template
+            >
+          </p>
           <p>
             错误码：{{ executionFault.code
             }}<template v-if="executionFault.requestId">

@@ -16,6 +16,8 @@ export class SqlExecutionError extends Error {
     readonly code: string,
     message: string,
     readonly requestId?: string,
+    readonly detail?: string,
+    readonly status?: number,
   ) {
     super(message)
     this.name = 'SqlExecutionError'
@@ -31,6 +33,7 @@ const failures: Record<string, string> = {
   unsupported_sql: 'SQL 不符合网关支持的只读查询规则。',
   query_failed: '数据库无法执行这条查询，请检查 SQL、字段和绑定参数。',
   audit_unavailable: '执行前审计不可用，查询未发送到业务库。',
+  execution_unavailable: '业务数据库暂时不可用，请查看服务端详情并核对运行记录。',
   execution_timed_out: '查询超时。请先核对该请求的运行记录，不要自动重试。',
   execution_outcome_pending: '执行结果待核对。请先查看关联审计，不要重复提交。',
 }
@@ -95,17 +98,25 @@ export async function executeSqlTest(
   signal?.throwIfAborted()
   const headerId = requestId(response.headers.get('x-request-id'))
   if (!response.ok) {
-    const failure = (data as { error?: { code?: unknown; request_id?: unknown } } | null)?.error
+    const failure = (
+      data as { error?: { code?: unknown; message?: unknown; request_id?: unknown } } | null
+    )?.error
     const code =
       typeof failure?.code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(failure.code)
         ? failure.code
         : `HTTP_${response.status}`
+    const detail =
+      response.status === 503 && typeof failure?.message === 'string' && failure.message.trim()
+        ? failure.message.trim()
+        : undefined
     throw new SqlExecutionError(
       code,
       Object.hasOwn(failures, code)
         ? failures[code]!
         : `执行接口返回 HTTP ${response.status}，请核对运行记录。`,
       requestId(failure?.request_id) ?? headerId,
+      detail,
+      response.status,
     )
   }
   if (!isExecutionResult(data)) {

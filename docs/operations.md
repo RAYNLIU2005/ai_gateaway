@@ -153,9 +153,12 @@ SQL 原文只在管理库以 Fernet 密文保留 90 天。原文读取只允许�
 
 使用网关 `request_id` 关联响应头、错误体、应用日志和管理库记录。
 
+SQL 执行返回 503 时，响应和 `sql_requests.error_code` 只保留稳定错误码。`gateway.execution` 日志会按同一 `request_id` 记录异常类型、底层详情和堆栈，不记录 SQL、参数或查询结果。
+
 | 现象 | 处理 |
 | --- | --- |
 | `audit_unavailable` | 视为未访问业务库。检查管理库连接、迁移状态和审计写入权限 |
+| `execution_unavailable` | 检查业务库连接和连接池。使用 `request_id` 查看 `gateway.execution` 日志中的底层详情 |
 | `execution_outcome_pending` | 不能判断 SQL 未执行。使用请求 ID 核对 SQL 记录和受控日志，完成对账前不要自动重跑 |
 | `execution_timed_out` | 检查业务库负载、语句超时和执行账号权限。不要放宽全局超时替代对象评审 |
 | 目录同步失败 | 保留上次成功快照，不根据失败快照补授或撤销。修复业务库元数据连接后等待下一轮同步 |

@@ -597,8 +597,14 @@ async def authorized_objects(
         return await run_in_threadpool(
             list_authorized_objects, sv, rid, request.headers.getlist("authorization"), payload
         )
-    except (psycopg.Error, PoolTimeout, TooManyRequests):
-        log.warning("authorized object discovery unavailable request_id=%s", rid)
+    except (psycopg.Error, PoolTimeout, TooManyRequests) as exc:
+        log.warning(
+            "authorized object discovery unavailable request_id=%s error_type=%s detail=%s",
+            rid,
+            type(exc).__name__,
+            str(exc),
+            exc_info=True,
+        )
         raise ApiError(
             503, "audit_unavailable", "The authorized object list is unavailable"
         ) from None
@@ -622,8 +628,14 @@ async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult
         admission = await run_in_threadpool(
             admit, sv, rid, request.headers.getlist("authorization"), payload
         )
-    except (psycopg.Error, PoolTimeout, TooManyRequests):
-        log.warning("admission audit unavailable request_id=%s", rid)
+    except (psycopg.Error, PoolTimeout, TooManyRequests) as exc:
+        log.warning(
+            "admission audit unavailable request_id=%s error_type=%s detail=%s",
+            rid,
+            type(exc).__name__,
+            str(exc),
+            exc_info=True,
+        )
         raise ApiError(
             503, "audit_unavailable", "The request was not sent to the business database"
         ) from None
@@ -642,7 +654,14 @@ async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult
     except (TimeoutError, QueryCanceled):
         status = "timed_out"
         error = ApiError(504, "execution_timed_out", "The business query timed out")
-    except (psycopg.OperationalError, PoolTimeout, TooManyRequests):
+    except (psycopg.OperationalError, PoolTimeout, TooManyRequests) as exc:
+        log.warning(
+            "business query unavailable request_id=%s error_type=%s detail=%s",
+            rid,
+            type(exc).__name__,
+            str(exc),
+            exc_info=True,
+        )
         error = ApiError(503, "execution_unavailable", "The business database is unavailable")
     except (psycopg.Error, ValueError, UnicodeError, OverflowError):
         error = ApiError(422, "query_failed", "The business database could not run this query")
@@ -675,8 +694,14 @@ async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult
             result,
             int((time.monotonic() - started) * 1000),
         )
-    except (psycopg.Error, PoolTimeout, TooManyRequests):
-        log.error("execution outcome requires reconciliation request_id=%s", rid)
+    except (psycopg.Error, PoolTimeout, TooManyRequests) as exc:
+        log.error(
+            "execution outcome requires reconciliation request_id=%s error_type=%s detail=%s",
+            rid,
+            type(exc).__name__,
+            str(exc),
+            exc_info=True,
+        )
         raise ApiError(
             503, "execution_outcome_pending", "Execution outcome requires reconciliation"
         ) from None

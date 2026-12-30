@@ -714,7 +714,7 @@ ORDER BY c.ordinal_position
 
 
 @pytest.mark.integration
-def test_department_pilot(env: Environment) -> None:
+def test_department_pilot(env: Environment, caplog: pytest.LogCaptureFixture) -> None:
     with TestClient(create_app(env.settings), base_url="http://127.0.0.1:8000") as client:
         pilot = Pilot(client, env)
         owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
@@ -1239,7 +1239,12 @@ def test_department_pilot(env: Environment) -> None:
         with psycopg.connect(env.migration_dsn, autocommit=True) as management:
             management.execute("ALTER TABLE gateway.audit_events RENAME TO audit_unavailable")
             try:
-                pilot.execute(expected=503, code="audit_unavailable")
+                caplog.clear()
+                with caplog.at_level(logging.WARNING, logger="gateway.execution"):
+                    unavailable = pilot.execute(expected=503, code="audit_unavailable")
+                assert unavailable.headers["x-request-id"] in caplog.text
+                assert "admission audit unavailable" in caplog.text
+                assert "error_type=" in caplog.text and "detail=" in caplog.text
                 pilot.execute(TABLE_METADATA, expected=503, code="audit_unavailable")
             finally:
                 management.execute("ALTER TABLE gateway.audit_unavailable RENAME TO audit_events")

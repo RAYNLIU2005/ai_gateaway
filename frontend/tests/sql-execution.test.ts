@@ -79,6 +79,28 @@ describe('现有 SQL 执行接口', () => {
     expect(mockFetch).toHaveBeenCalledOnce()
   })
 
+  it('显示 503 响应中的服务端详情和 HTTP 状态', async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      Response.json(
+        {
+          error: {
+            code: 'execution_unavailable',
+            message: '业务数据库连接池暂时不可用',
+            request_id: requestId,
+          },
+        },
+        { status: 503 },
+      ),
+    )
+    vi.stubGlobal('fetch', mockFetch)
+    await expect(executeSqlTest(body, token)).rejects.toMatchObject({
+      code: 'execution_unavailable',
+      detail: '业务数据库连接池暂时不可用',
+      status: 503,
+      requestId,
+    })
+  })
+
   it('响应损坏时使用头部请求 ID 且不重试', async () => {
     const mockFetch = vi
       .fn()
