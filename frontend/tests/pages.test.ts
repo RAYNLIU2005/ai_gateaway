@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => {
       updateCatalogSettings: vi.fn(),
       registerApp: vi.fn(),
       updateApp: vi.fn(),
+      checkAppPermissions: vi.fn(),
       deleteApp: vi.fn(),
       deleteToken: vi.fn(),
       issueToken: vi.fn(),
@@ -273,6 +274,51 @@ describe('administration pages', () => {
     expect(legacyOptions?.tokenAppId).toHaveProperty('value', undefined)
     expect(legacy.find('#app-tokens').exists()).toBe(true)
     legacy.unmount()
+  })
+
+  it('checks the selected Feishu app permissions and displays grants after a retry', async () => {
+    mocks.route.query = { app_id: 'cli_fixture' }
+    mocks.api.checkAppPermissions.mockRejectedValueOnce(new Error('Feishu unavailable'))
+    mocks.api.checkAppPermissions.mockResolvedValueOnce({
+      scopes: [
+        { scope_name: 'im:chat:readonly', grant_status: 1, scope_type: 'tenant' },
+        { scope_name: 'contact:user.base:readonly', grant_status: 2, scope_type: null },
+      ],
+    })
+    const wrapper = mount(GatewayAppsPage, {
+      attachTo: document.body,
+      global: { stubs: simpleStubs },
+    })
+    const detail = vi.mocked(useRecordDetail).mock.results.at(-1)?.value
+    detail.item.value = {
+      app_id: 'cli_fixture',
+      display_name: 'Fixture App',
+      status: 'pending',
+      enabled_capabilities: [],
+    }
+    await flushPromises()
+    const buttons = () => wrapper.findAll('button')
+    await buttons()
+      .find((button) => button.text() === '检查权限')!
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.api.checkAppPermissions).toHaveBeenCalledWith(
+      'cli_fixture',
+      'csrf',
+      expect.any(AbortSignal),
+    )
+    const dialog = new DOMWrapper(document.body).get('[role="dialog"]')
+    await dialog
+      .findAll('button')
+      .find((button) => button.text() === '重新检查')!
+      .trigger('click')
+    await flushPromises()
+    const rows = dialog.findAll('tbody tr').map((row) => row.text())
+    expect(rows).toEqual([
+      expect.stringMatching(/im:chat:readonly.*已授权/),
+      expect.stringMatching(/contact:user.base:readonly.*未授权/),
+    ])
+    wrapper.unmount()
   })
 
   it('registers Feishu credentials and displays the automatically issued token once', async () => {

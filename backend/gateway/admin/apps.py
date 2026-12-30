@@ -3,12 +3,14 @@
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request, Response
+from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
-from ..feishu_app_secret import seal_app_secret
+from ..feishu_app_secret import open_app_secret, seal_app_secret
+from ..feishu_http import FeishuError, FeishuHTTPClient
 from .common import (
     ID,
     Editor,
@@ -69,6 +71,47 @@ def app_details(app_id: s.Identifier, request: Request, _admin: User):
             .mappings()
             .one_or_none()
         )
+
+
+@router.post("/{app_id}/check-permissions", response_model=s.GatewayAppPermissions)
+def check_app_permissions(
+    app_id: s.Identifier, _payload: s.GatewayAppPermissionCheck, request: Request, admin: Editor
+):
+    require(admin, "owner")
+    settings = services(request).settings
+    with management_session(request) as session:
+        app = found(session.get(GatewayApp, app_id))
+        if (app.tenant_key, app.source_id) != (settings.feishu_tenant_key, settings.source_id):
+            raise ApiError(403, "source_scope_mismatch", "Application is outside the gateway scope")
+        ciphertext = app.app_secret_ciphertext
+    secret = (
+        open_app_secret(settings, app_id, ciphertext)
+        if ciphertext is not None
+        else settings.feishu_mapping_secrets.get(app_id)
+    )
+    if secret is None:
+        raise ApiError(409, "feishu_credentials_missing", "No credentials for this Feishu app")
+
+    client = FeishuHTTPClient(app_id, secret, "app_permissions")
+    try:
+        token = client.tenant_token()
+    except FeishuError as exc:
+        if exc.code.startswith("feishu_"):
+            raise ApiError(
+                422, "feishu_credentials_rejected", "Feishu rejected the credentials"
+            ) from None
+        raise ApiError(
+            503, "feishu_auth_unavailable", "Could not authenticate with Feishu"
+        ) from None
+    try:
+        response = client.request("/application/v6/scopes", token=token)
+        return s.GatewayAppPermissions.model_validate(response.get("data"))
+    except (FeishuError, ValidationError) as exc:
+        if isinstance(exc, FeishuError) and exc.code == "feishu_212100":
+            raise ApiError(409, "feishu_app_not_installed", "Feishu app is not installed") from None
+        raise ApiError(
+            503, "feishu_permissions_unavailable", "Could not read Feishu scopes"
+        ) from None
 
 
 @router.get("/{app_id}/tokens", response_model=s.Page[s.ConnectionToken])

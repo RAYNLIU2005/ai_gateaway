@@ -115,6 +115,20 @@ class GatewayAppRecord(Output):
     updated_at: datetime
 
 
+class GatewayAppPermissionCheck(Input):
+    """The check uses the registered application credentials and accepts no overrides."""
+
+
+class GatewayAppScope(Output):
+    scope_name: Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:-]{1,200}$")]
+    grant_status: Annotated[int, Field(strict=True, ge=1, le=2)]
+    scope_type: Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,64}$")] | None = None
+
+
+class GatewayAppPermissions(Output):
+    scopes: list[GatewayAppScope]
+
+
 class TokenOptions(Input):
     name: Name
     expires_in_days: Annotated[int, Field(ge=1, le=730)]

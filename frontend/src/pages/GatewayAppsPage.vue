@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, RouterLink, useRoute, useRouter } from 'vue-router'
-import { Copy, KeyRound, Plus } from '@lucide/vue'
+import { Copy, KeyRound, LoaderCircle, Plus } from '@lucide/vue'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import DetailState from '@/components/DetailState.vue'
+import ErrorNotice from '@/components/ErrorNotice.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -26,6 +27,7 @@ import {
   type AppStatus,
   type ExecutionToken,
   type GatewayApp,
+  type GatewayAppPermissions,
 } from '@/lib/contracts'
 import { displayTime } from '@/lib/display'
 import { may, session } from '@/lib/session'
@@ -64,6 +66,12 @@ const connectionLink = (appId: string, recordId?: string) => ({
 })
 const tokenApp = shallowRef<GatewayApp>()
 const appOpen = ref(false)
+const permissionsOpen = ref(false)
+const permissionsApp = shallowRef<GatewayApp>()
+const permissionsResult = shallowRef<GatewayAppPermissions>()
+const permissionsError = shallowRef<unknown>(null)
+const permissionsLoading = ref(false)
+let permissionsController: AbortController | undefined
 const tokenOpen = ref(false)
 const revokeOpen = ref(false)
 const deleteOpen = ref(false)
@@ -152,6 +160,7 @@ function hideSensitive() {
   forget()
   tokenOpen.value = false
   appOpen.value = false
+  permissionsOpen.value = false
   revokeOpen.value = false
   deleteOpen.value = false
   deleting.value = undefined
@@ -163,8 +172,44 @@ watch([selectedAppId, tokenRecordId, legacyTokens], hideSensitive, { flush: 'syn
 watch(() => session.identity.value, hideSensitive, { flush: 'sync' })
 onScopeDispose(() => {
   forget()
+  resetPermissionCheck()
   window.removeEventListener('pagehide', hideSensitive)
 })
+function resetPermissionCheck() {
+  permissionsController?.abort()
+  permissionsController = undefined
+  permissionsApp.value = undefined
+  permissionsResult.value = undefined
+  permissionsError.value = null
+  permissionsLoading.value = false
+}
+watch(
+  permissionsOpen,
+  (open) => {
+    if (!open) resetPermissionCheck()
+  },
+  { flush: 'sync' },
+)
+async function checkPermissions(app: GatewayApp) {
+  resetPermissionCheck()
+  permissionsApp.value = app
+  permissionsOpen.value = true
+  const pending = new AbortController()
+  permissionsController = pending
+  permissionsLoading.value = true
+  try {
+    const result = await session.change(
+      (csrf) => adminApi.checkAppPermissions(app.app_id, csrf, pending.signal),
+      pending.signal,
+      'manageTokens',
+    )
+    if (!pending.signal.aborted) permissionsResult.value = result
+  } catch (failure) {
+    if (!pending.signal.aborted) permissionsError.value = failure
+  } finally {
+    if (permissionsController === pending) permissionsLoading.value = false
+  }
+}
 function start(app?: GatewayApp) {
   forget()
   createdAppId.value = undefined
@@ -384,6 +429,13 @@ async function copy() {
       <Button
         size="sm"
         variant="ghost"
+        :aria-label="`检查 ${item.display_name} 的权限`"
+        @click="checkPermissions(item)"
+        >检查权限</Button
+      >
+      <Button
+        size="sm"
+        variant="ghost"
         class="text-destructive"
         :aria-label="`删除应用 ${item.display_name}`"
         @click="startDelete({ type: 'app', row: item })"
@@ -420,6 +472,14 @@ async function copy() {
           <span class="rounded-full bg-secondary px-2 py-1 text-muted-foreground">
             {{ selectedApp.active_tokens }} 条未过期且未撤销的令牌
           </span>
+          <Button
+            v-if="editable"
+            size="sm"
+            variant="outline"
+            @click="checkPermissions(selectedApp)"
+          >
+            检查权限
+          </Button>
           <Button
             v-if="editable && selectedApp.status !== 'revoked'"
             size="sm"
@@ -513,6 +573,62 @@ async function copy() {
   >
     点击应用名称查看连接详情及其执行令牌。
   </p>
+  <Dialog v-model:open="permissionsOpen">
+    <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogHeader>
+        <DialogTitle>飞书应用权限</DialogTitle>
+        <DialogDescription>
+          {{ permissionsApp?.display_name }} · 当前租户的飞书 API 授权状态
+        </DialogDescription>
+      </DialogHeader>
+      <p
+        v-if="permissionsLoading"
+        role="status"
+        class="flex items-center gap-2 text-sm text-muted-foreground"
+      >
+        <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />正在检查权限…
+      </p>
+      <ErrorNotice
+        v-else-if="permissionsError"
+        :error="permissionsError"
+        title="无法检查应用权限"
+      />
+      <template v-else-if="permissionsResult">
+        <table v-if="permissionsResult.scopes.length" aria-label="应用权限" class="w-full text-sm">
+          <thead>
+            <tr class="border-b text-left text-muted-foreground">
+              <th scope="col" class="pb-2 pr-4 font-medium">权限</th>
+              <th scope="col" class="pb-2 font-medium">状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="scope in permissionsResult.scopes"
+              :key="`${scope.scope_name}:${scope.scope_type ?? ''}`"
+              class="border-b last:border-b-0"
+            >
+              <td class="py-2 pr-4 font-mono break-all">
+                {{ scope.scope_name }}
+                <span v-if="scope.scope_type" class="text-xs text-muted-foreground"
+                  >({{ scope.scope_type }})</span
+                >
+              </td>
+              <td
+                class="py-2 whitespace-nowrap"
+                :class="scope.grant_status === 2 && 'text-destructive'"
+              >
+                {{ scope.grant_status === 1 ? '已授权' : '未授权' }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else role="status" class="text-sm text-muted-foreground">飞书未返回任何权限。</p>
+      </template>
+      <DialogFooter v-if="permissionsError && permissionsApp">
+        <Button variant="outline" @click="checkPermissions(permissionsApp)">重新检查</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
   <ActionDialog
     v-if="editable"
     v-model:open="appOpen"

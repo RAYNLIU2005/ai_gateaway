@@ -83,6 +83,9 @@ export type GatewayAppUpdate = Pick<
   GatewayApp,
   'display_name' | 'status' | 'enabled_capabilities'
 > & { app_secret?: string }
+export interface GatewayAppPermissions {
+  scopes: { scope_name: string; grant_status: 1 | 2; scope_type: string | null }[]
+}
 export interface ExecutionToken extends UpdatedRecord {
   last_call_at?: string | null
   app_status?: AppStatus | null

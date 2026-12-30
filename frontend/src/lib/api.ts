@@ -18,6 +18,7 @@ import type {
   GatewayApp,
   GatewayAppCreate,
   GatewayAppCreated,
+  GatewayAppPermissions,
   GatewayAppUpdate,
   TokenOptions,
   IssuedToken,
@@ -318,6 +319,14 @@ export const adminApi = {
     mutate<GatewayAppCreated>('POST', '/gateway-apps', csrf, body, signal),
   updateApp: (appId: string, body: GatewayAppUpdate, csrf: string, signal?: AbortSignal) =>
     mutate<GatewayApp>('PATCH', `/gateway-apps/${part(appId)}`, csrf, body, signal),
+  checkAppPermissions: (appId: string, csrf: string, signal?: AbortSignal) =>
+    mutate<GatewayAppPermissions>(
+      'POST',
+      `/gateway-apps/${part(appId)}/check-permissions`,
+      csrf,
+      {},
+      signal,
+    ),
   deleteApp: (appId: string, csrf: string, signal?: AbortSignal) =>
     mutate('DELETE', `/gateway-apps/${part(appId)}`, csrf, undefined, signal),
   deleteToken: (appId: string, id: Identifier, csrf: string, signal?: AbortSignal) =>

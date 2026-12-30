@@ -57,6 +57,23 @@ describe('管理 API 契约', () => {
     )
   })
 
+  it('检查应用权限时使用同源会话、CSRF 和空 JSON 请求体', async () => {
+    const result = { scopes: [] }
+    const fetch = vi.fn().mockResolvedValue(reply(result))
+    vi.stubGlobal('fetch', fetch)
+    const signal = new AbortController().signal
+    await expect(
+      adminApi.checkAppPermissions('cli_fixture', me.csrf_token, signal),
+    ).resolves.toEqual(result)
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/admin/gateway-apps/cli_fixture/check-permissions',
+      expect.objectContaining({ method: 'POST', body: '{}', credentials: 'same-origin', signal }),
+    )
+    const headers = new Headers(fetch.mock.calls[0]?.[1]?.headers)
+    expect(headers.get('Content-Type')).toBe('application/json')
+    expect(headers.get('X-CSRF-Token')).toBe(me.csrf_token)
+  })
+
   it('按类型和关键词在服务端筛选主体，并使用联合键改名', async () => {
     const fetch = vi
       .fn()

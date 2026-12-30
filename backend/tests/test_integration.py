@@ -4037,6 +4037,112 @@ def test_gateway_app_registry(env: Environment) -> None:
 
 
 @pytest.mark.integration
+def test_gateway_app_permission_check(env: Environment, monkeypatch: pytest.MonkeyPatch) -> None:
+    app_id, legacy_id, unconfigured_id = (f"cli_scope_{uuid4().hex[:12]}" for _ in range(3))
+    app_secret, legacy_secret, tenant_token = (secrets.token_urlsafe(32) for _ in range(3))
+    settings = replace(
+        env.settings,
+        feishu_app_secret_key=Fernet.generate_key().decode(),
+        feishu_mapping_apps=(app_id, legacy_id),
+        feishu_mapping_secrets={app_id: legacy_secret, legacy_id: legacy_secret},
+    )
+    calls: list[str] = []
+    scope_path = "https://open.feishu.cn/open-apis/application/v6/scopes"
+    scopes = [
+        {"scope_name": "im:chat:readonly", "grant_status": 1, "scope_type": "tenant"},
+        {"scope_name": "contact:user.base:readonly", "grant_status": 2, "scope_type": None},
+    ]
+    scope_response: dict[str, Any] = {
+        "code": 0,
+        "data": {"scopes": scopes, "tenant_access_token": tenant_token},
+    }
+    auth_rejected = False
+
+    class Response(io.BytesIO):
+        code = 200
+
+    def feishu_request(_opener: OpenerDirector, req: Request, *, timeout: int) -> Response:
+        calls.append(req.full_url)
+        if req.full_url == scope_path:
+            assert req.get_method() == "GET"
+            assert req.get_header("Authorization") == f"Bearer {tenant_token}"
+            return Response(json.dumps(scope_response).encode())
+        assert (
+            req.full_url == "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
+        )
+        assert isinstance(req.data, bytes)
+        payload = json.loads(req.data)
+        assert (
+            payload["app_secret"]
+            == {app_id: app_secret, legacy_id: legacy_secret}[payload["app_id"]]
+        )
+        data = (
+            {"code": 10003}
+            if auth_rejected
+            else {"code": 0, "tenant_access_token": tenant_token, "expire": 3600}
+        )
+        return Response(json.dumps(data).encode())
+
+    monkeypatch.setattr(OpenerDirector, "open", feishu_request)
+    with TestClient(create_app(settings), client=("127.0.0.33", 50000)) as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        approver, pilot.approver_cookie = pilot.login(env.approver_username, env.approver_password)
+        pilot.approver_csrf = approver["csrf_token"]
+        client.cookies.clear()
+
+        for registered_id in (app_id, legacy_id, unconfigured_id):
+            pilot.post(
+                "gateway-apps",
+                {
+                    "app_id": registered_id,
+                    "display_name": "Permission check fixture",
+                    **({"app_secret": app_secret} if registered_id == app_id else {}),
+                },
+            )
+
+        app_path = f"gateway-apps/{app_id}"
+        check = f"{app_path}/check-permissions"
+        before = pilot.get(app_path)
+        calls.clear()
+        assert client.post(f"/api/admin/{check}", json={}).status_code == 401
+        pilot.post(check, {}, who="approver", status=403)
+        with pilot.as_role("owner") as headers:
+            headers.pop("X-CSRF-Token")
+            assert client.post(f"/api/admin/{check}", headers=headers, json={}).status_code == 403
+        pilot.post(check, {"tenant_key": "other"}, status=422)
+        failure = pilot.post(f"gateway-apps/{unconfigured_id}/check-permissions", {}, status=409)
+        assert failure.json()["error"]["code"] == "feishu_credentials_missing"
+        assert calls == []
+
+        assert pilot.post(check, {}, status=200).json() == {"scopes": scopes}
+        assert calls[-1] == scope_path
+        assert pilot.get(app_path) == before
+        assert pilot.post(f"gateway-apps/{legacy_id}/check-permissions", {}, status=200).json() == {
+            "scopes": scopes
+        }
+
+        scope_response = {
+            "code": 0,
+            "data": {"scopes": [{"scope_name": "im:chat", "grant_status": True}]},
+        }
+        assert (
+            pilot.post(check, {}, status=503).json()["error"]["code"]
+            == "feishu_permissions_unavailable"
+        )
+        scope_response = {"code": 212100}
+        assert (
+            pilot.post(check, {}, status=409).json()["error"]["code"] == "feishu_app_not_installed"
+        )
+        auth_rejected = True
+        assert (
+            pilot.post(check, {}, status=422).json()["error"]["code"]
+            == "feishu_credentials_rejected"
+        )
+
+
+@pytest.mark.integration
 def test_gateway_connection_lifecycle(
     database_env: Environment, monkeypatch: pytest.MonkeyPatch
 ) -> None:
