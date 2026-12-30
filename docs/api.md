@@ -1,0 +1,103 @@
+# HTTP 接口契约
+
+网关的精确请求和响应模型以运行实例的 `/openapi.json` 为准。Swagger UI 默认关闭，设置 `GATEWAY_SWAGGER_UI_ENABLED=true` 后访问同源 `/docs`。接口不提供跨域调用，管理 API 使用同源会话。
+
+## 通用约定
+
+- 所有 API 请求由网关生成 32 位十六进制 `request_id`。响应头带 `X-Request-ID`，错误体也带同一个值。
+- JSON 请求必须使用 `Content-Type: application/json`。重复 JSON 键、非标准 JSON 数字、未知字段和超过大小限制的请求会被拒绝。
+- 错误格式统一为 `{"error":{"code":"...","message":"...","request_id":"..."}}`。
+- 管理列表使用 `{items,total,limit,offset}`。列表详情按 ID 单独读取，列表不会返回 SQL 原文或结果行。
+- 接口不接收 `tenant_key` 或 `data_source_id`。租户来自 `GATEWAY_FEISHU_TENANT_KEY`，数据源标签来自 `GATEWAY_SOURCE_ID`。
+- 业务数据只从 Agent 执行接口返回给本次请求的调用方。网关不把结果写入管理库或日志。
+
+## 认证方式
+
+### 管理 API
+
+登录、当前会话和退出接口位于 `/api/admin/auth`。
+
+1. `POST /api/admin/auth/login` 使用 OpenLDAP 用户名和密码，并校验 `Origin`。
+2. 成功后返回管理员身份和 CSRF 值，同时设置会话 Cookie。
+3. `GET /api/admin/auth/me` 读取当前会话。
+4. 所有会改变状态的管理请求都需要同源 `Origin` 和 `X-CSRF-Token`。
+5. `POST /api/admin/auth/logout` 使当前会话失效。
+
+### Agent API
+
+执行和审批接口使用 `Authorization: Bearer <执行令牌>`。令牌只能由后台签发，不能作为管理会话 Cookie 使用。网关仍会检查令牌所属应用、应用状态、能力、配置租户和可信飞书上下文。
+
+## Agent 接口
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| `POST` | `/api/sql-authorized-objects` | 查询当前已核验会话可见的已登记表和视图。只读管理库，不访问业务库 |
+| `POST` | `/api/sql-executions` | 执行一条受限只读 `SELECT` |
+| `POST` | `/api/agent/approvals` | 提交对象或正则的飞书 OA 申请 |
+| `GET` | `/api/agent/approvals/{id}` | 使用同一有效令牌查询自己的 OA 申请 |
+
+### SQL 执行请求
+
+```json
+{
+  "sql": "SELECT id FROM pilot.orders WHERE id >= $1 ORDER BY id LIMIT 20",
+  "parameters": [10],
+  "feishu_context": {
+    "chat_type": "group",
+    "chat_id": "oc_example_group",
+    "sender_open_id": "ou_example_user",
+    "app_id": "cli_example_agent",
+    "message_id": "om_example_message"
+  }
+}
+```
+
+`parameters` 可以省略。`feishu_context` 的五个字段必须由可信 Agent 运行时注入，不能由模型或浏览器填写。`chat_type=group` 时权限主体取 `chat_id`。`chat_type=p2p` 时权限主体取当前应用映射到的个人 `union_id`。
+
+成功响应包含 `request_id`、`columns`、`rows`、`row_count` 和 `truncated`。错误响应只包含错误码、消息和请求 ID。遇到超时、断线或 `execution_outcome_pending` 时不要自动重试同一条 SQL，先按请求 ID 对账。
+
+### 授权对象发现
+
+请求体只包含同样的 `feishu_context`。成功响应示例
+
+```json
+{
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "items": [
+    {"schema": "pilot", "object_name": "orders", "kind": "table"}
+  ]
+}
+```
+
+响应是管理库中的授权快照，不代表业务对象当前仍存在，也不替代执行时的对象权限复核。审计不可用时返回 `503 audit_unavailable`，不会返回空清单。
+
+### Agent OA 申请
+
+请求体在 `feishu_context` 之外提供 `objects` 或 `regex` 其中之一，并提供 `reason`。申请接口返回 `202` 只表示本地申请已入队，不表示飞书已收单或权限已经生效。`oa_instance_code` 非空才表示飞书已收单。只有 `status=approved` 且网关已经写入对象授权时才可执行查询。
+
+## 管理 API 分组
+
+管理路由前缀统一为 `/api/admin`。下表列出当前接口族，字段和过滤参数请以 OpenAPI 为准。
+
+| 分组 | 主要路径 | 说明 |
+| --- | --- | --- |
+| 管理员 | `/administrators` | 查询、添加、修改和停用管理员 |
+| 网关应用 | `/gateway-apps` | 登记应用、配置能力、签发或撤销应用令牌 |
+| 执行令牌 | `/execution-tokens` | 查询令牌元数据和撤销令牌 |
+| 飞书主体 | `/feishu-subjects` | 登记、改名、刷新名称和查看跨应用个人映射 |
+| 对象目录 | `/object-catalog` | 查询目录、授权明细和目录排除配置 |
+| 对象授权 | `/permissions`、`/object-grants` | 查看权限、直接授权、撤销和权限变更记录 |
+| 审批 | `/approvals`、`/regex-approvals` | 查询审批、发起后台申请和处理历史本地单 |
+| 正则授权 | `/feishu-subjects/{type}/{id}/regex-grant-rules` | 预览、保存、停用和维护对象排除 |
+| SQL 记录 | `/sql-requests` | 查询执行摘要、详情和所有者可读的 SQL 原文 |
+| 审计记录 | `/audit-events` | 查询审计摘要和详情 |
+| 首页统计 | `/dashboard` | 读取管理库统计和待审批数量 |
+
+管理员详情接口只在拥有相应记录读取权限的会话下返回。SQL 原文需要 `owner` 角色，读取行为会写审计。所有管理列表默认服务端分页。
+
+## 探针和文档页
+
+- `GET /healthz` 只表示进程存活，不检查数据库。
+- `GET /readyz` 检查管理库连接和迁移表，不验证业务查询权限。
+- `GET /openapi.json` 始终是接口契约入口。
+- `GET /docs` 仅在 Swagger UI 开关启用时提供。
