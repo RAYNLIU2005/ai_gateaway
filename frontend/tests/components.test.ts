@@ -116,6 +116,18 @@ describe('small shared components', () => {
     const sqlFilter = mount(SqlRequestFilter, {
       props: {
         modelValue: { request_id: '', app_id: '', chat_type: '', error_code: '' },
+        applications: [
+          {
+            app_id: 'app_fixture',
+            display_name: 'Fixture App',
+            category: '未分类',
+            source_id: 'source',
+            status: 'enabled',
+            enabled_capabilities: ['query_sql'],
+            active_tokens: 1,
+            last_call_at: null,
+          },
+        ],
       },
     })
     await sqlFilter.find('#sql-app-filter').setValue('app_fixture')

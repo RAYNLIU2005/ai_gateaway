@@ -1031,6 +1031,7 @@ def test_department_pilot(env: Environment, caplog: pytest.LogCaptureFixture) ->
         summaries = pilot.get(f"sql-requests?request_id={rid}")["items"]
         assert len(summaries) == 1 and "sender_open_id" not in summaries[0]
         assert summaries[0]["app_id"] == "cli_pilot"
+        assert summaries[0]["app_name"] is None
         assert "sql_fingerprint" not in summaries[0] and "grant_ids" not in summaries[0]
         audits = pilot.get(f"audit-events?request_id={rid}")["items"]
         assert {event["action"] for event in audits} == {"sql.admitted", "sql.succeeded"}

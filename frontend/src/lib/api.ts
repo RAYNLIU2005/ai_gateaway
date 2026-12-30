@@ -147,6 +147,7 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
     'request_id',
     'agent_name',
     'app_id',
+    'app_name',
     'chat_type',
     'status',
     'error_code',

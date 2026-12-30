@@ -18,6 +18,7 @@ import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
 
 const filters = useSqlRequestFilter()
+const applications = usePage('gateway-apps', { limit: 100 })
 const records = usePage('sql-requests', {
   filter: () => filters.value.request_id,
   sqlRequestFilter: () => ({
@@ -41,7 +42,7 @@ const columns: Column<SqlRequestSummary>[] = [
   { key: 'created_at', title: '发生时间', value: (row) => displayTime(row.created_at) },
   { key: 'status', title: '状态' },
   { key: 'request_id', title: '请求 ID', mono: true, value: (row) => row.request_id },
-  { key: 'app_id', title: '应用', mono: true, value: (row) => row.app_id },
+  { key: 'app_name', title: '应用', value: (row) => row.app_name },
   { key: 'chat_type', title: '会话类型', value: (row) => chatType(row.chat_type) },
   { key: 'row_count', title: '返回行数', value: (row) => row.row_count },
   { key: 'elapsed_ms', title: '耗时（毫秒）', value: (row) => row.elapsed_ms },
@@ -54,7 +55,7 @@ const fields = computed(() => {
         { label: '请求 ID', value: row.request_id },
         { label: '状态', value: statusLabel(row.status) },
         { label: '发生时间', value: displayTime(row.created_at) },
-        { label: '应用', value: row.app_id },
+        { label: '应用', value: row.app_name },
         { label: '会话类型', value: chatType(row.chat_type) },
         { label: '飞书会话 ID', value: row.chat_id },
         { label: '发起人 Open ID', value: row.sender_open_id },
@@ -75,7 +76,7 @@ const fields = computed(() => {
     title="SQL 执行记录"
     description="追溯应用提交的只读执行请求和结果概要。本页不保存或展示结果行。"
   />
-  <SqlRequestFilter v-model="filters" />
+  <SqlRequestFilter v-model="filters" :applications="applications.page.value?.items ?? []" />
   <DataTable
     label="执行请求"
     :empty="

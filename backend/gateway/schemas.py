@@ -368,6 +368,7 @@ class SqlSummary(UpdatedRecord):
     request_id: str
     agent_name: str | None
     app_id: str | None
+    app_name: str | None
     chat_type: ChatType | None
     status: str
     error_code: str | None

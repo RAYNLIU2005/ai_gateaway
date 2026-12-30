@@ -4,9 +4,11 @@ import { Search, X } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import type { GatewayApp } from '@/lib/contracts'
 import { requestIdPattern } from '@/lib/validation'
 import type { SqlRequestFilters } from '@/lib/use-sql-request-filter'
 
+defineProps<{ applications: readonly GatewayApp[] }>()
 const model = defineModel<SqlRequestFilters>({ required: true })
 const requestId = ref(model.value.request_id)
 const appId = ref(model.value.app_id)
@@ -68,13 +70,20 @@ function clear() {
       </div>
       <div class="grid min-w-0 gap-2">
         <Label for="sql-app-filter">应用</Label>
-        <Input
+        <select
           id="sql-app-filter"
           v-model="appId"
-          placeholder="应用 ID"
-          autocomplete="off"
-          maxlength="128"
-        />
+          class="h-9 rounded-md border bg-background px-3 text-sm"
+        >
+          <option value="">全部应用</option>
+          <option
+            v-for="application in applications"
+            :key="application.app_id"
+            :value="application.app_id"
+          >
+            {{ application.display_name }}
+          </option>
+        </select>
       </div>
       <div class="grid min-w-0 gap-2">
         <Label for="sql-chat-type-filter">会话类型</Label>

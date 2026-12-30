@@ -238,6 +238,7 @@ export interface SqlRequestSummary extends UpdatedRecord {
   request_id: string
   agent_name: string | null
   app_id: string | null
+  app_name: string | null
   chat_type: string | null
   status: string
   error_code: string | null

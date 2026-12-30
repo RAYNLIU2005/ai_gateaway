@@ -9,6 +9,7 @@ const sqlSummary = {
   request_id: 'req',
   agent_name: 'fixture',
   app_id: 'app-fixture',
+  app_name: 'Fixture App',
   chat_type: null,
   status: 'success',
   error_code: null,

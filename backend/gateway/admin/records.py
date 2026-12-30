@@ -4,7 +4,7 @@ from typing import Any
 
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Query, Request
-from sqlalchemy import Select, case, func, select, text
+from sqlalchemy import Select, case, func, or_, select, text
 
 from .. import schemas as s
 from ..errors import ApiError
@@ -24,7 +24,7 @@ from .common import (
     require,
     services,
 )
-from .models import Administrator, AuditEvent, ExecutionToken, SqlRequest
+from .models import Administrator, AuditEvent, ExecutionToken, GatewayApp, SqlRequest
 
 router = APIRouter()
 
@@ -88,22 +88,27 @@ def sql_requests(
     error_code: str | None = Query(default=None, min_length=1, max_length=128),
 ):
     require(admin, *RECORD_READ_ROLES)
-    query = select(
-        SqlRequest.request_id,
-        SqlRequest.agent_name,
-        SqlRequest.app_id,
-        SqlRequest.chat_type,
-        SqlRequest.status,
-        SqlRequest.error_code,
-        SqlRequest.row_count,
-        SqlRequest.elapsed_ms,
-        SqlRequest.created_at,
-        SqlRequest.updated_at,
-    ).order_by(SqlRequest.created_at.desc(), SqlRequest.request_id.desc())
+    query = (
+        select(
+            SqlRequest.request_id,
+            SqlRequest.agent_name,
+            SqlRequest.app_id,
+            GatewayApp.display_name.label("app_name"),
+            SqlRequest.chat_type,
+            SqlRequest.status,
+            SqlRequest.error_code,
+            SqlRequest.row_count,
+            SqlRequest.elapsed_ms,
+            SqlRequest.created_at,
+            SqlRequest.updated_at,
+        )
+        .outerjoin(GatewayApp, GatewayApp.app_id == SqlRequest.app_id)
+        .order_by(SqlRequest.created_at.desc(), SqlRequest.request_id.desc())
+    )
     if request_id is not None:
         query = query.where(SqlRequest.request_id == request_id)
     if app_id is not None:
-        query = query.where(SqlRequest.app_id == app_id)
+        query = query.where(or_(SqlRequest.app_id == app_id, GatewayApp.display_name == app_id))
     if chat_type is not None:
         query = query.where(SqlRequest.chat_type == chat_type)
     if error_code is not None:
@@ -115,7 +120,13 @@ def sql_requests(
 def get_sql_request(entry_id: ID, request: Request, admin: User):
     require(admin, *RECORD_READ_ROLES)
     with management_session(request) as session:
-        return found(session.get(SqlRequest, entry_id))
+        row = found(session.get(SqlRequest, entry_id))
+        app_name = session.scalar(
+            select(GatewayApp.display_name).where(GatewayApp.app_id == row.app_id)
+        )
+    values = {column.key: getattr(row, column.key) for column in SqlRequest.__table__.columns}
+    values["app_name"] = app_name
+    return s.SqlRecord.model_validate(values)
 
 
 @router.get("/sql-requests/{entry_id}/sql", response_model=s.SqlOriginal)
