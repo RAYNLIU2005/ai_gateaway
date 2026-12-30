@@ -26,7 +26,7 @@ from .common import (
     require,
     services,
 )
-from .models import ExecutionToken, GatewayApp, SqlRequest
+from .models import ExecutionToken, GatewayApp, GatewayAppCategory, SqlRequest
 from .tokens import delete_token_record, insert_token, revoke_app_token, token_page
 
 router = APIRouter(prefix="/gateway-apps")
@@ -172,6 +172,8 @@ def create_app(payload: s.GatewayConnectionCreate, request: Request, admin: Edit
     with mutation(request, admin) as session:
         if session.get(GatewayApp, payload.app_id) is not None:
             raise ApiError(409, "app_exists", "Feishu application is already registered")
+        if session.get(GatewayAppCategory, payload.category) is None:
+            raise ApiError(422, "app_category_not_found", "Application category does not exist")
         row = GatewayApp(
             app_id=payload.app_id,
             display_name=payload.display_name,
@@ -216,6 +218,8 @@ def update_app(app_id: s.Identifier, payload: s.GatewayAppUpdate, request: Reque
             event(session, request, admin, "app.secret_updated", app_id)
         row.display_name = payload.display_name
         if payload.category is not None:
+            if session.get(GatewayAppCategory, payload.category) is None:
+                raise ApiError(422, "app_category_not_found", "Application category does not exist")
             row.category = payload.category
         row.status = payload.status
         row.enabled_capabilities = sorted(payload.enabled_capabilities)

@@ -1534,6 +1534,11 @@ def assert_dashboard(pilot: Pilot, grants: list[dict[str, Any]]) -> None:
             assert admin_row is not None
             admin_id = admin_row[0]
             cursor.execute(
+                "INSERT INTO gateway.gateway_app_categories (name, created_by, updated_by) "
+                "VALUES (%s, %s, %s) ON CONFLICT (name) DO NOTHING",
+                ("分类联调", admin_id, admin_id),
+            )
+            cursor.execute(
                 """INSERT INTO gateway.gateway_apps
                    (app_id, tenant_key, display_name, category, source_id, status,
                     enabled_capabilities, created_by, updated_by)
@@ -4012,6 +4017,26 @@ def test_gateway_app_registry(env: Environment) -> None:
         owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
         pilot.owner_csrf = owner["csrf_token"]
 
+        for name in ("联调", "生产查询", "空分类"):
+            created_category = pilot.post("app-categories", {"name": name}).json()
+            assert created_category["name"] == name
+        categories = pilot.get("app-categories")
+        assert any(row["name"] == "未分类" for row in categories["items"])
+        assert (
+            pilot.post("app-categories", {"name": "联调"}, status=409).json()["error"]["code"]
+            == "app_category_exists"
+        )
+
+        with pilot.as_role("owner") as headers:
+            response = client.patch(
+                "/api/admin/app-categories/%E7%A9%BA%E5%88%86%E7%B1%BB",
+                headers=headers,
+                json={"name": "空分类重命名"},
+            )
+        assert response.status_code == 200, response.text
+        assert response.json()["name"] == "空分类重命名"
+        pilot.delete("app-categories/%E7%A9%BA%E5%88%86%E7%B1%BB%E9%87%8D%E5%91%BD%E5%90%8D")
+
         created = pilot.post(
             "gateway-apps",
             {"app_id": app_id, "display_name": "Coverage app", "category": "联调"},
@@ -4019,6 +4044,16 @@ def test_gateway_app_registry(env: Environment) -> None:
         assert created["status"] == "pending"
         assert created["enabled_capabilities"] == []
         assert created["category"] == "联调"
+
+        with pilot.as_role("owner") as headers:
+            in_use = client.delete("/api/admin/app-categories/%E8%81%94%E8%B0%83", headers=headers)
+            default = client.delete(
+                "/api/admin/app-categories/%E6%9C%AA%E5%88%86%E7%B1%BB", headers=headers
+            )
+        assert in_use.status_code == 409
+        assert in_use.json()["error"]["code"] == "app_category_in_use"
+        assert default.status_code == 409
+        assert default.json()["error"]["code"] == "app_category_default"
 
         def update(payload: dict[str, object], status: int = 200):
             with pilot.as_role("owner") as headers:
@@ -4033,6 +4068,16 @@ def test_gateway_app_registry(env: Environment) -> None:
             {"display_name": "Enabled app", "status": "enabled", "enabled_capabilities": []},
             status=422,
         )
+        invalid_category = update(
+            {
+                "display_name": "Enabled app",
+                "category": "不存在的分类",
+                "status": "disabled",
+                "enabled_capabilities": [],
+            },
+            status=422,
+        )
+        assert invalid_category.json()["error"]["code"] == "app_category_not_found"
         response = update(
             {
                 "display_name": "Enabled app",

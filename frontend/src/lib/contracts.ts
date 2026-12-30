@@ -88,6 +88,12 @@ export type GatewayAppUpdate = Pick<
 export interface GatewayAppPermissions {
   scopes: { scope_name: string; grant_status: 1 | 2; scope_type: string | null }[]
 }
+export interface AppCategory {
+  name: string
+  app_count: number
+  created_at: string
+  updated_at: string | null
+}
 export interface ExecutionToken extends UpdatedRecord {
   last_call_at?: string | null
   app_status?: AppStatus | null
@@ -260,6 +266,7 @@ export interface Collections {
   administrators: Administrator
   'execution-tokens': ExecutionToken
   'gateway-apps': GatewayApp
+  'app-categories': AppCategory
   'feishu-subjects': FeishuSubject
   objects: RegistryObject
   'object-catalog': CatalogObject

@@ -38,6 +38,7 @@ import type {
   RegexGrantRequest,
   RegexApprovalInput,
   RegexApprovalRecord,
+  AppCategory,
 } from './contracts'
 
 const prefix = '/api/admin'
@@ -319,6 +320,14 @@ export const adminApi = {
     mutate<GatewayAppCreated>('POST', '/gateway-apps', csrf, body, signal),
   updateApp: (appId: string, body: GatewayAppUpdate, csrf: string, signal?: AbortSignal) =>
     mutate<GatewayApp>('PATCH', `/gateway-apps/${part(appId)}`, csrf, body, signal),
+  appCategories: (limit = 100, offset = 0, signal?: AbortSignal) =>
+    request<Page<AppCategory>>(`/app-categories?limit=${limit}&offset=${offset}`, { signal }),
+  createAppCategory: (body: { name: string }, csrf: string, signal?: AbortSignal) =>
+    mutate<AppCategory>('POST', '/app-categories', csrf, body, signal),
+  renameAppCategory: (name: string, body: { name: string }, csrf: string, signal?: AbortSignal) =>
+    mutate<AppCategory>('PATCH', `/app-categories/${part(name)}`, csrf, body, signal),
+  deleteAppCategory: (name: string, csrf: string, signal?: AbortSignal) =>
+    mutate('DELETE', `/app-categories/${part(name)}`, csrf, undefined, signal),
   checkAppPermissions: (appId: string, csrf: string, signal?: AbortSignal) =>
     mutate<GatewayAppPermissions>(
       'POST',

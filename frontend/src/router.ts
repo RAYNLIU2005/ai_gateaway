@@ -57,6 +57,11 @@ export const router = createRouter({
           component: () => import('@/pages/GatewayAppsPage.vue'),
         },
         {
+          path: 'app-categories',
+          name: 'app-categories',
+          component: () => import('@/pages/AppCategoriesPage.vue'),
+        },
+        {
           path: 'execution-tokens',
           name: 'execution-tokens',
           redirect: (to) => ({
@@ -97,6 +102,7 @@ router.beforeEach(async (to, from) => {
   if (session.identity.value) {
     if (to.name === 'sql-test' && !may('useSqlTestConsole')) return { name: 'sql-requests' }
     if (to.name === 'catalog-settings' && !may('manageCatalogSettings')) return { name: 'objects' }
+    if (to.name === 'app-categories' && !may('manageAppCategories')) return { name: 'gateway-apps' }
     return true
   }
   redirectingToLogin = true

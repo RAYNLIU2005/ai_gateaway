@@ -41,6 +41,12 @@ export const navigation = [
         ability: 'manageCatalogSettings',
       },
       { name: 'gateway-apps', label: '飞书应用连接', icon: KeyRound },
+      {
+        name: 'app-categories',
+        label: 'App 分类管理',
+        icon: Settings2,
+        ability: 'manageAppCategories',
+      },
     ],
   },
 ] as const

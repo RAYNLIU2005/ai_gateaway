@@ -147,6 +147,7 @@ MANAGEMENT_RELATIONS = (
     "login_rate_limits",
     "execution_tokens",
     "gateway_apps",
+    "gateway_app_categories",
     "feishu_subjects",
     "feishu_user_mapping",
     "approved_objects",
@@ -269,11 +270,13 @@ def migrate(
         conn.execute(sql.SQL("GRANT SELECT ON {} TO {}").format(relations, role))
         conn.execute(
             sql.SQL("""
-                GRANT INSERT, UPDATE ON administrators, execution_tokens, gateway_apps, feishu_subjects,
+                GRANT INSERT, UPDATE ON administrators, execution_tokens, gateway_apps,
+                  gateway_app_categories, feishu_subjects,
                   approvals, object_grants TO {}
             """).format(role)
         )
         conn.execute(sql.SQL("GRANT DELETE ON gateway_apps TO {}").format(role))
+        conn.execute(sql.SQL("GRANT DELETE ON gateway_app_categories TO {}").format(role))
         conn.execute(sql.SQL("GRANT INSERT ON feishu_user_mapping TO {}").format(role))
         conn.execute(
             sql.SQL("GRANT INSERT, UPDATE ON regex_grant_rules, regex_grant_requests TO {}").format(

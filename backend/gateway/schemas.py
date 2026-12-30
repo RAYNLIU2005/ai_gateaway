@@ -122,6 +122,20 @@ class GatewayAppPermissionCheck(Input):
     """The check uses the registered application credentials and accepts no overrides."""
 
 
+class AppCategoryCreate(Input):
+    name: Name
+
+
+class AppCategoryUpdate(Input):
+    name: Name
+
+
+class AppCategoryRecord(UpdatedRecord):
+    name: str
+    app_count: int
+    created_at: datetime
+
+
 class GatewayAppScope(Output):
     scope_name: Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:-]{1,200}$")]
     grant_status: Annotated[int, Field(strict=True, ge=1, le=2)]

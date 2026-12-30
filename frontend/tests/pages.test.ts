@@ -19,6 +19,10 @@ const mocks = vi.hoisted(() => {
       dashboard: vi.fn(),
       catalogSettings: vi.fn(),
       updateCatalogSettings: vi.fn(),
+      appCategories: vi.fn(),
+      createAppCategory: vi.fn(),
+      renameAppCategory: vi.fn(),
+      deleteAppCategory: vi.fn(),
       registerApp: vi.fn(),
       updateApp: vi.fn(),
       checkAppPermissions: vi.fn(),
@@ -124,6 +128,7 @@ vi.mock('@/lib/sql-execution', () => ({
 import DashboardPage from '@/pages/DashboardPage.vue'
 import CatalogSettingsPage from '@/pages/CatalogSettingsPage.vue'
 import GatewayAppsPage from '@/pages/GatewayAppsPage.vue'
+import AppCategoriesPage from '@/pages/AppCategoriesPage.vue'
 import AdministratorsPage from '@/pages/AdministratorsPage.vue'
 import FeishuSubjectsPage from '@/pages/FeishuSubjectsPage.vue'
 import ObjectsPage from '@/pages/ObjectsPage.vue'
@@ -170,6 +175,35 @@ afterEach(() => {
 })
 
 describe('dashboard and configuration pages', () => {
+  it('creates, renames and deletes App categories', async () => {
+    const wrapper = mountPage(AppCategoriesPage)
+    const vm = wrapper.vm as any
+    const signal = new AbortController().signal
+    vm.start()
+    vm.form.name = '数据分析'
+    mocks.api.createAppCategory.mockResolvedValue({ name: '数据分析' })
+    await vm.save(signal)
+    vm.saved()
+    expect(mocks.api.createAppCategory).toHaveBeenCalledWith({ name: '数据分析' }, 'csrf', signal)
+    const row = { name: '数据分析', app_count: 0, created_at: '', updated_at: '' }
+    vm.start(row)
+    vm.form.name = '报表'
+    mocks.api.renameAppCategory.mockResolvedValue({ name: '报表' })
+    await vm.save(signal)
+    expect(mocks.api.renameAppCategory).toHaveBeenCalledWith(
+      '数据分析',
+      { name: '报表' },
+      'csrf',
+      signal,
+    )
+    vm.startDelete(row)
+    mocks.api.deleteAppCategory.mockResolvedValue(undefined)
+    await vm.remove(signal)
+    vm.deleted()
+    expect(mocks.api.deleteAppCategory).toHaveBeenCalledWith('数据分析', 'csrf', signal)
+    wrapper.unmount()
+  })
+
   it('renders dashboard data, empty objects and refreshes the selected range', async () => {
     mocks.api.dashboard.mockResolvedValue({
       counts: {

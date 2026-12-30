@@ -11,6 +11,7 @@ const abilities = {
   manageAdministrators: ['owner'],
   manageTokens: ['owner'],
   manageCatalogSettings: ['owner'],
+  manageAppCategories: ['owner'],
   useSqlTestConsole: ['owner'],
   readSqlOriginal: ['owner'],
   manageFeishuSubjects: ['owner', 'operator'],

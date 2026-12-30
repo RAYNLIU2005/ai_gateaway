@@ -83,6 +83,7 @@
 | --- | --- | --- |
 | 管理员 | `/administrators` | 查询、添加、修改和停用管理员 |
 | 网关应用 | `/gateway-apps` | 登记应用、配置分类和能力、检查飞书应用权限、签发或撤销应用令牌 |
+| App 分类 | `/app-categories` | 查询、创建、重命名和删除网关应用分类 |
 | 执行令牌 | `/execution-tokens` | 查询令牌元数据和撤销令牌 |
 | 飞书主体 | `/feishu-subjects` | 登记、改名、刷新名称和查看跨应用个人映射 |
 | 对象目录 | `/object-catalog` | 查询目录、授权明细和目录排除配置 |
@@ -96,6 +97,8 @@
 管理员详情接口只在拥有相应记录读取权限的会话下返回。SQL 原文需要 `owner` 角色，读取行为会写审计。所有管理列表默认服务端分页。
 
 `POST /api/admin/gateway-apps/{app_id}/check-permissions` 需要 `owner` 会话、同源 `Origin` 和 CSRF，请求体为 `{}`。网关使用该应用已配置的凭据查询当前租户的授权状态，返回 `scopes`，每项包含 `scope_name`、`grant_status`（`1` 已授权，`2` 未授权）和可空的 `scope_type`。缺少凭据或应用未安装均返回 `409`，飞书拒绝凭据返回 `422`，上游查询失败或响应异常返回 `503`。
+
+`GET /api/admin/app-categories` 返回分页分类记录，每项包含 `name`、`app_count` 和时间字段。读取对所有后台角色开放。`POST`、`PATCH /api/admin/app-categories/{name}` 和 `DELETE /api/admin/app-categories/{name}` 需要 `owner` 会话、同源 `Origin` 和 CSRF，并写入审计事件。系统默认分类“未分类”不能重命名或删除，仍被应用使用的分类删除时返回 `409 app_category_in_use`。网关应用创建或修改时必须选择已登记的分类。
 
 ## 探针和文档页
 

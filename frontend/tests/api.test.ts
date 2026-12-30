@@ -74,6 +74,23 @@ describe('管理 API 契约', () => {
     expect(headers.get('X-CSRF-Token')).toBe(me.csrf_token)
   })
 
+  it('编码 App 分类名称，并为分类变更附带 CSRF', async () => {
+    const page = { items: [], total: 0, limit: 100, offset: 0 }
+    const fetch = vi.fn().mockImplementation(() => reply(page))
+    vi.stubGlobal('fetch', fetch)
+    await adminApi.appCategories()
+    await adminApi.createAppCategory({ name: '数据 分析' }, me.csrf_token)
+    await adminApi.renameAppCategory('数据 分析', { name: '报表' }, me.csrf_token)
+    await adminApi.deleteAppCategory('报表', me.csrf_token)
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+      '/api/admin/app-categories?limit=100&offset=0',
+      '/api/admin/app-categories',
+      '/api/admin/app-categories/%E6%95%B0%E6%8D%AE%20%E5%88%86%E6%9E%90',
+      '/api/admin/app-categories/%E6%8A%A5%E8%A1%A8',
+    ])
+    expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('X-CSRF-Token')).toBe(me.csrf_token)
+  })
+
   it('按类型和关键词在服务端筛选主体，并使用联合键改名', async () => {
     const fetch = vi
       .fn()

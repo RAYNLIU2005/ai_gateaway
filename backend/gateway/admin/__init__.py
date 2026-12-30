@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from . import (
     administrators,
+    app_categories,
     approvals,
     apps,
     catalog,
@@ -17,6 +18,7 @@ router = APIRouter(prefix="/api/admin", tags=["administration"])
 router.include_router(administrators.router)
 router.include_router(tokens.router)
 router.include_router(apps.router)
+router.include_router(app_categories.router)
 router.include_router(subjects.router)
 router.include_router(permissions.router)
 router.include_router(regex_rules.router)

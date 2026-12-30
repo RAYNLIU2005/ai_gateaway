@@ -106,9 +106,14 @@ const raw = ref('')
 const copyNotice = ref('')
 const tokenText = ref<HTMLElement>()
 let fresh = ''
+const categories = ref<string[]>(['未分类'])
+let categoryController: AbortController | undefined
 
 const capabilities = Object.keys(appCapabilities) as AppCapability[]
 const statuses: AppStatus[] = ['pending', 'enabled', 'disabled', 'revoked']
+const categoryChoices = computed(() =>
+  Array.from(new Set(['未分类', ...categories.value, form.category].filter(Boolean))),
+)
 const appColumns: Column<GatewayApp>[] = [
   { key: 'display_name', title: '应用名称', value: (app) => app.display_name },
   { key: 'category', title: '分类', value: (app) => app.category },
@@ -174,9 +179,27 @@ watch([selectedAppId, tokenRecordId, legacyTokens], hideSensitive, { flush: 'syn
 watch(() => session.identity.value, hideSensitive, { flush: 'sync' })
 onScopeDispose(() => {
   forget()
+  categoryController?.abort()
   resetPermissionCheck()
   window.removeEventListener('pagehide', hideSensitive)
 })
+async function loadCategories() {
+  categoryController?.abort()
+  const pending = new AbortController()
+  categoryController = pending
+  try {
+    const page = await session.read(
+      () => adminApi.appCategories(100, 0, pending.signal),
+      pending.signal,
+    )
+    if (!pending.signal.aborted)
+      categories.value = Array.from(new Set(['未分类', ...page.items.map((item) => item.name)]))
+  } catch {
+    // Keep the default and current value available when the optional list refresh fails.
+  } finally {
+    if (categoryController === pending) categoryController = undefined
+  }
+}
 function resetPermissionCheck() {
   permissionsController?.abort()
   permissionsController = undefined
@@ -213,6 +236,7 @@ async function checkPermissions(app: GatewayApp) {
   }
 }
 function start(app?: GatewayApp) {
+  void loadCategories()
   forget()
   createdAppId.value = undefined
   appSecret.value = ''
@@ -669,13 +693,32 @@ async function copy() {
       required
     />
     <FieldControl
-      v-model="form.category"
       name="app-category"
       label="应用分类"
-      :maxlength="100"
       hint="用于首页按分类统计 SQL 执行情况。"
       required
-    />
+    >
+      <template #default="{ id, invalid, describedBy }">
+        <select
+          :id="id"
+          v-model="form.category"
+          class="field-select"
+          :aria-invalid="invalid"
+          :aria-describedby="describedBy"
+          required
+        >
+          <option v-for="category in categoryChoices" :key="category" :value="category">
+            {{ category }}
+          </option>
+        </select>
+      </template>
+    </FieldControl>
+    <p v-if="editable" class="-mt-2 text-xs text-muted-foreground">
+      需要新增或重命名分类时，前往
+      <RouterLink class="font-medium underline" :to="{ name: 'app-categories' }"
+        >App 分类管理</RouterLink
+      >。
+    </p>
     <template v-if="appTarget"
       ><FieldControl name="app-status" label="查询状态"
         ><template #default="{ id }"

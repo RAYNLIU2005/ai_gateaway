@@ -15,6 +15,10 @@ const messages: Record<string, string> = {
   directory_unavailable: '目录服务暂时不可用，请稍后重试。',
   directory_user_not_found: 'LDAP 目录中未找到此账号。',
   administrator_exists: '此账号已登记为管理员。',
+  app_category_exists: '此 App 分类已存在。',
+  app_category_not_found: 'App 分类不存在，请刷新分类列表后重试。',
+  app_category_in_use: '此分类仍被应用使用，请先调整应用分类。',
+  app_category_default: '“未分类”是系统默认分类，不能重命名或删除。',
   last_owner: '不能停用或降权最后一位启用的所有者。',
   feishu_name_unavailable: '飞书没有返回可用的用户名，已保留当前名称。',
   feishu_name_source_unavailable:

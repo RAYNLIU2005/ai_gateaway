@@ -67,6 +67,14 @@ class GatewayApp(Base):
     updated_by: Mapped[str]
 
 
+class GatewayAppCategory(UpdatedRow, Base):
+    __tablename__ = "gateway_app_categories"
+    name: Mapped[str] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
+    created_by: Mapped[str | None]
+    updated_by: Mapped[str | None]
+
+
 class FeishuSubject(UpdatedRow, Base):
     __tablename__ = "feishu_subjects"
     subject_type: Mapped[str] = mapped_column(primary_key=True)
