@@ -33,11 +33,17 @@ make check
 
 ### GitLab CI/CD
 
-MR 和分支流水线在 `gl.mom` Runner 上检查提交格式、运行 `make install` 与 `make check`，并分别用 PostgreSQL 16、17 和临时 OpenLDAP 运行集成验收。已有 MR 的分支推送不重复创建流水线。
+合并请求沿用共享的提交邮箱和提交格式检查。推送至受保护的默认分支或推送受保护的 `vX.Y.Z` 标签时，`build-gateway-images` 使用 Buildx 构建 `linux/amd64` 前后端镜像并推送至 Harbor。默认分支使用完整提交 SHA，版本标签使用 `vX.Y.Z`。镜像路径默认为 `${DOCKER_REGISTRY_SERVER}/ai-chat-gateway/{backend,frontend}`，可用 `GATEWAY_IMAGE_REPOSITORY` 指定其他仓库路径。构建生成 `gateway-images.env`，记录本次推送的两个镜像摘要。
 
-验证通过后，可在受保护的默认分支流水线中手动运行 `deploy-gateway-production`。部署检查正式机工作树干净、待发布提交仍是默认分支最新版本后，快进更新 `/opt/docker-compose/ai-chat-gateway`。Compose 共用服务器上的 `.env`，先迁移再启动后端，最后检查正式 HTTPS `/readyz`；CI 本身不持有生产数据库或 LDAP 凭证。生产任务串行执行。
+生产发布由受保护的 `vX.Y.Z` 标签触发。合并到 `master` 后，在合并后的提交上打标签并推送。标签流水线构建成功后，`deploy-gateway-production` 通过 `gl.mom` Runner SSH 登录服务器，校验标签指向本次构建提交、该提交已进入默认分支，然后快进更新干净的服务器工作树 `/opt/docker-compose/ai-chat-gateway`。生产 Compose 按摘要拉取镜像，校验镜像的提交标签后启动服务。迁移和后端共用同一个镜像及服务器上的 `.env`。Compose 等管理库迁移和后端就绪后启动前端，发布任务最后验证正式 HTTPS `/readyz` 返回 `200`。生产任务串行执行。
 
-启用部署前，在 GitLab 配置受保护的 `SSH_PRIVATE_KEY`（文本变量）、`SSH_KNOWN_HOSTS`（文件变量，使用经可信渠道核对的正式 SSH 主机公钥），并为正式机仓库配置只读拉取权限。有不兼容迁移时，先按下文停旧后端并备份后再手动部署。GitLab 项目应启用流水线通过后方可合并，并限制谁可部署 `production`。
+启用 GitLab CD 前需要以下配置。
+
+- `gl.mom` 构建 Runner 需支持 Docker-in-Docker，客户端与服务共享 `/certs/client`。配置受保护的 `DOCKER_REGISTRY_SERVER`（Harbor 主机名）、`DOCKER_REGISTRY_USER` 和 `DOCKER_REGISTRY_PASSWORD`，授予网关镜像仓库推送权限。使用版本标签打包时，在 GitLab 保护 `v*` 标签。
+- 配置受保护的 `SSH_PRIVATE_KEY`（文本变量）和 `SSH_KNOWN_HOSTS`（文件变量，写入经核对的 SSH 主机公钥）。限制 GitLab `production` 环境的部署权限。
+- 在服务器的发布账号下为默认分支工作树配置 Git 只读凭证，并使用只读凭证登录同一 Harbor。按下节配置服务器上的 `.env` 和证书，HTTPS 反代转发至 `127.0.0.1:8010`。
+
+遇到不兼容迁移，先停旧后端并备份管理库，再触发发布。生产任务叠加 [`compose.production.yaml`](compose.production.yaml)，本地从源码构建按下节操作。
 
 ### 真实测试服务
 
@@ -48,7 +54,7 @@ MR 和分支流水线在 `gl.mom` Runner 上检查提交格式、运行 `make in
 make integration
 ```
 
-测试启动器在临时目录、随机回环端口启动两套数据库和生成测试 CA 的 OpenLDAP，结束后清理。原生二进制未在 PATH 时可设置 `PG_BIN`、`SLAPD`、`LDAP_SCHEMA_DIR`。覆盖管理登录、令牌、权限审批、群聊/私聊隔离、拒绝审计、双库角色隔离和查询资源限制。该链路用模拟 Agent 请求；真实飞书消息映射由试点 Agent 维护人联调。CI 在 PostgreSQL 16 和 17 上运行此验收，这不是部署版本限制。部署或升级前，用 `PG_BIN` 指向目标版本的二进制目录运行 `make integration`；如果两库版本不同，两个目标版本都应验证，并在目标部署组合上验证迁移、执行与权限边界。
+测试启动器在临时目录、随机回环端口启动两套数据库和生成测试 CA 的 OpenLDAP，结束后清理。原生二进制未在 PATH 时可设置 `PG_BIN`、`SLAPD`、`LDAP_SCHEMA_DIR`。覆盖管理登录、令牌、权限审批、群聊/私聊隔离、拒绝审计、双库角色隔离和查询资源限制。该链路用模拟 Agent 请求；真实飞书消息映射由试点 Agent 维护人联调。部署或升级前，用 `PG_BIN` 指向目标版本的二进制目录运行 `make integration`；如果两库版本不同，两个目标版本都应验证，并在目标部署组合上验证迁移、执行与权限边界。
 
 ## Docker Compose 部署（外部双库）
 

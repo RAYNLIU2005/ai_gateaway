@@ -1,6 +1,8 @@
 stages:
   - check
   - lint
+  - build
+  - deploy
 
 include:
   - project: "gl.devops/cicd-template"
@@ -8,3 +10,162 @@ include:
     file:
       - "/common/verify-commit-email/.gitlab-ci.yml"
       - "/common/commitlint/.gitlab-ci.yml"
+      - "/common/deploy-to-ssh/.gitlab-ci.yml"
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: &default-branch-push '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+    - if: &version-tag-push '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - when: never
+
+default:
+  tags:
+    - gl.mom
+
+variables:
+  GIT_DEPTH: "0"
+  GATEWAY_IMAGE_REPOSITORY: "ai-chat-gateway"
+
+# Reuse the image already used by commitlint for the shared email check.
+verify-commit-email:
+  image:
+    name: commitlint/commitlint:latest
+    entrypoint: [""]
+
+build-gateway-images:
+  stage: build
+  image: docker:27.3.1-cli
+  services:
+    - name: docker:27.3.1-dind
+      alias: docker
+      variables:
+        HEALTHCHECK_TCP_PORT: "2376"
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: "$DOCKER_TLS_CERTDIR/client"
+  script:
+    - |
+      set -eu
+      : "${DOCKER_REGISTRY_SERVER:?Configure DOCKER_REGISTRY_SERVER in GitLab CI variables}"
+      : "${DOCKER_REGISTRY_USER:?Configure DOCKER_REGISTRY_USER in GitLab CI variables}"
+      : "${DOCKER_REGISTRY_PASSWORD:?Configure DOCKER_REGISTRY_PASSWORD in GitLab CI variables}"
+      case "$GATEWAY_IMAGE_REPOSITORY" in ''|*[!a-z0-9_./-]*) exit 2 ;; esac
+      DOCKER_CONFIG="$(mktemp -d)"
+      export DOCKER_CONFIG
+      trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+      docker info
+      apk add --no-cache jq
+      printf '%s' "$DOCKER_REGISTRY_PASSWORD" | docker login "$DOCKER_REGISTRY_SERVER" \
+        --username "$DOCKER_REGISTRY_USER" --password-stdin
+
+      image_tag="${CI_COMMIT_TAG:-$CI_COMMIT_SHA}"
+      for component in backend frontend; do
+        repository="$DOCKER_REGISTRY_SERVER/$GATEWAY_IMAGE_REPOSITORY/$component"
+        docker buildx build --platform linux/amd64 \
+          --label "org.opencontainers.image.revision=$CI_COMMIT_SHA" \
+          --tag "${repository}:${image_tag}" --push \
+          --metadata-file "$DOCKER_CONFIG/$component.json" "$component"
+        digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$DOCKER_CONFIG/$component.json")
+        name=$(printf '%s' "$component" | tr '[:lower:]' '[:upper:]')
+        printf 'GATEWAY_%s_IMAGE=%s@%s\n' "$name" "$repository" "$digest" >> "$DOCKER_CONFIG/images.env"
+      done
+      cp "$DOCKER_CONFIG/images.env" gateway-images.env
+  artifacts:
+    paths:
+      - gateway-images.env
+    reports:
+      dotenv: gateway-images.env
+    expire_in: 30 days
+  rules:
+    - if: *default-branch-push
+    - if: *version-tag-push
+
+deploy-gateway-production:
+  extends: .deploy-to-ssh
+  stage: deploy
+  needs:
+    - job: build-gateway-images
+      artifacts: true
+  variables:
+    GIT_STRATEGY: none
+    APP_DEPLOY_HOST: "10.100.23.137"
+    APP_DEPLOY_USER: "root"
+  before_script:
+    - ': "${SSH_PRIVATE_KEY:?Configure the protected SSH_PRIVATE_KEY variable}"'
+    - 'test -s "${SSH_KNOWN_HOSTS:?Configure SSH_KNOWN_HOSTS as a protected file variable}"'
+    - eval "$(ssh-agent -s)"
+    - printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add -
+  script:
+    - |
+      set -eu
+      case "$CI_COMMIT_SHA" in ''|*[!0-9a-f]*) exit 2 ;; esac
+      test "${#CI_COMMIT_SHA}" -eq 40
+      case "$CI_DEFAULT_BRANCH" in ''|*[!a-zA-Z0-9._/-]*) exit 2 ;; esac
+      case "${CI_COMMIT_TAG:-}" in ''|*[!v0-9.]*) exit 2 ;; esac
+      printf '%s\n' "$CI_COMMIT_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+      for image in "${GATEWAY_BACKEND_IMAGE:?Missing backend image from build}" \
+                   "${GATEWAY_FRONTEND_IMAGE:?Missing frontend image from build}"; do
+        case "$image" in *[!a-z0-9_./:@-]*) exit 2 ;; esac
+        printf '%s\n' "$image" | grep -Eq '^[^@]+@sha256:[0-9a-f]{64}$'
+      done
+      ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+        -o "UserKnownHostsFile=$SSH_KNOWN_HOSTS" -- "${APP_DEPLOY_USER}@${APP_DEPLOY_HOST}" \
+        "sh -s -- '$CI_DEFAULT_BRANCH' '$CI_COMMIT_SHA' '$CI_COMMIT_TAG' '$GATEWAY_BACKEND_IMAGE' '$GATEWAY_FRONTEND_IMAGE'" <<'REMOTE'
+      set -eu
+      branch="$1"
+      revision="$2"
+      release_tag="$3"
+      cd /opt/docker-compose/ai-chat-gateway
+      server_branch=$(git branch --show-current)
+      worktree_status=$(git status --porcelain)
+      if [ "$server_branch" != "$branch" ] || [ -n "$worktree_status" ]; then
+        echo 'Deployment requires a clean checkout of the default branch.' >&2
+        exit 1
+      fi
+      git fetch --no-tags origin "refs/tags/$release_tag"
+      if [ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$revision" ]; then
+        echo 'The release tag must point to the pipeline commit.' >&2
+        exit 1
+      fi
+      git fetch --no-tags origin "refs/heads/$branch"
+      if ! git merge-base --is-ancestor "$revision" FETCH_HEAD; then
+        echo 'The release commit must be part of the default branch.' >&2
+        exit 1
+      fi
+      if ! git merge-base --is-ancestor HEAD "$revision"; then
+        echo 'The release commit must be a fast-forward of the server checkout.' >&2
+        exit 1
+      fi
+      git merge --ff-only "$revision"
+      test "$(git rev-parse HEAD)" = "$revision"
+      export GATEWAY_BACKEND_IMAGE="$4" GATEWAY_FRONTEND_IMAGE="$5"
+      export GATEWAY_HTTP_PORT=8010
+      gateway_compose() {
+        docker compose --env-file /dev/null -f compose.yaml -f compose.production.yaml "$@"
+      }
+      gateway_compose config --quiet
+      gateway_compose pull
+      for image in "$GATEWAY_BACKEND_IMAGE" "$GATEWAY_FRONTEND_IMAGE"; do
+        image_revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")
+        if [ "$image_revision" != "$revision" ]; then
+          echo 'The pulled images must match the release commit.' >&2
+          exit 1
+        fi
+      done
+      gateway_compose up -d --no-build --pull never --wait --wait-timeout 150
+      gateway_compose ps -a
+      status=$(curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 -o /dev/null \
+        --write-out "%{http_code}" https://ai-chat-gateway.gl-inet.net/readyz)
+      test "$status" = 200
+      REMOTE
+  rules:
+    - if: *version-tag-push
+  resource_group: ai-chat-gateway-production
+  interruptible: false
+  environment:
+    name: production
+    url: https://ai-chat-gateway.gl-inet.net
+    deployment_tier: production
