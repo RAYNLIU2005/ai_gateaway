@@ -2,7 +2,12 @@
 import { ref } from 'vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import type { CatalogGrant, ObjectRef, SubjectType } from '@/lib/contracts'
-import { displayTime, grantSourceLabel } from '@/lib/display'
+import {
+  displayTime,
+  grantSourceLabel,
+  registeredSubjectDisplayName,
+  subjectLabels,
+} from '@/lib/display'
 import { usePage } from '@/lib/use-page'
 
 const props = defineProps<{ object: ObjectRef }>()
@@ -22,7 +27,7 @@ const statusLabels: Record<CatalogGrant['status'], string> = {
   object_unregistered: '对象未登记',
 }
 const columns: Column<CatalogGrant>[] = [
-  { key: 'subject', title: '授权主体', value: (row) => row.subject_name },
+  { key: 'subject', title: '授权主体' },
   { key: 'source', title: '来源', value: grantSourceLabel },
   { key: 'status', title: '状态', value: (row) => statusLabels[row.status] },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
@@ -49,5 +54,17 @@ const columns: Column<CatalogGrant>[] = [
     :source="records"
     :columns="columns"
     :item-key="(row) => row.id"
-  />
+  >
+    <template #cell="{ column, item }">
+      <template v-if="column.key === 'subject'">
+        <div class="whitespace-normal break-all">
+          {{ subjectLabels[item.subject_type] }} · {{ registeredSubjectDisplayName(item) }}
+        </div>
+        <div class="font-mono text-xs whitespace-normal break-all text-muted-foreground">
+          {{ item.subject_id }}
+        </div>
+      </template>
+      <template v-else>{{ column.value?.(item) ?? '—' }}</template>
+    </template>
+  </DataTable>
 </template>
