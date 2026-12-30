@@ -30,6 +30,28 @@ describe('管理 API 契约', () => {
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).has('X-CSRF-Token')).toBe(false)
   })
 
+  it('按应用、会话类型和错误码筛选 SQL 执行记录', async () => {
+    const fetch = vi.fn().mockResolvedValue(reply({ items: [], total: 0, limit: 20, offset: 0 }))
+    vi.stubGlobal('fetch', fetch)
+    await list('sql-requests', {
+      limit: 20,
+      offset: 0,
+      sql_request_filter: {
+        app_id: 'app_fixture',
+        chat_type: 'group',
+        error_code: 'object_not_granted',
+      },
+    })
+    const url = new URL(fetch.mock.calls[0]?.[0], 'https://example.test')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      limit: '20',
+      offset: '0',
+      app_id: 'app_fixture',
+      chat_type: 'group',
+      error_code: 'object_not_granted',
+    })
+  })
+
   it('审计列表在服务端分页和请求 ID 筛选前排除 SQL 执行事件', async () => {
     const fetch = vi.fn().mockResolvedValue(reply({ items: [], total: 0, limit: 20, offset: 20 }))
     vi.stubGlobal('fetch', fetch)

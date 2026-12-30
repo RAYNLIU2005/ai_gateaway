@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from cryptography.fernet import InvalidToken
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from sqlalchemy import Select, case, func, select, text
 
 from .. import schemas as s
@@ -83,11 +83,15 @@ def sql_requests(
     limit: Limit = 25,
     offset: Offset = 0,
     request_id: RequestFilter = None,
+    app_id: str | None = Query(default=None, min_length=1, max_length=128),
+    chat_type: s.ChatType | None = None,
+    error_code: str | None = Query(default=None, min_length=1, max_length=128),
 ):
     require(admin, *RECORD_READ_ROLES)
     query = select(
         SqlRequest.request_id,
         SqlRequest.agent_name,
+        SqlRequest.app_id,
         SqlRequest.chat_type,
         SqlRequest.status,
         SqlRequest.error_code,
@@ -98,6 +102,12 @@ def sql_requests(
     ).order_by(SqlRequest.created_at.desc(), SqlRequest.request_id.desc())
     if request_id is not None:
         query = query.where(SqlRequest.request_id == request_id)
+    if app_id is not None:
+        query = query.where(SqlRequest.app_id == app_id)
+    if chat_type is not None:
+        query = query.where(SqlRequest.chat_type == chat_type)
+    if error_code is not None:
+        query = query.where(SqlRequest.error_code == error_code)
     return list_page(request, query, limit, offset)
 
 

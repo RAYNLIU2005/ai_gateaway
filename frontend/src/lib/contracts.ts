@@ -37,6 +37,7 @@ export interface PageQuery {
   subject_type?: SubjectType
   subject_search?: string
   permission_filter?: PermissionFilter
+  sql_request_filter?: SqlRequestFilter
   object_grants?: ObjectGrantFilter
 }
 interface UpdatedRecord {
@@ -167,6 +168,11 @@ export interface PermissionFilter {
   status?: PermissionStatus
   source?: PermissionSource
 }
+export interface SqlRequestFilter {
+  app_id?: string
+  chat_type?: 'group' | 'p2p'
+  error_code?: string
+}
 export interface Subject {
   subject_type: SubjectType
   app_id: string
@@ -231,6 +237,7 @@ export interface ApprovalDecision {
 export interface SqlRequestSummary extends UpdatedRecord {
   request_id: string
   agent_name: string | null
+  app_id: string | null
   chat_type: string | null
   status: string
   error_code: string | null
@@ -243,7 +250,6 @@ export interface SqlRequest extends SqlRequestSummary {
   truncated: boolean | null
   chat_id: string | null
   sender_open_id: string | null
-  app_id: string | null
   message_id: string | null
   source_id: string | null
   sql_fingerprint: string | null

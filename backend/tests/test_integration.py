@@ -923,6 +923,11 @@ def test_department_pilot(env: Environment, caplog: pytest.LogCaptureFixture) ->
         unsupported = "SELECT * FROM pg_catalog.pg_class"
         denied = pilot.execute(unsupported, expected=422, code="unsupported_sql")
         denied_rid = denied.headers["x-request-id"]
+        filtered_denied = pilot.get(
+            "sql-requests?app_id=cli_pilot&chat_type=group&error_code=unsupported_sql&limit=100"
+        )
+        assert filtered_denied["total"] >= 1
+        assert any(row["request_id"] == denied_rid for row in filtered_denied["items"])
         assert pilot.get(f"sql-requests/{denied_rid}/sql")["sql"] == unsupported
         denied_detail = pilot.get(f"sql-requests/{denied_rid}")
         assert denied_detail["column_count"] is None and denied_detail["truncated"] is None
@@ -1025,6 +1030,7 @@ def test_department_pilot(env: Environment, caplog: pytest.LogCaptureFixture) ->
         assert detail["truncated"] is True and "rows" not in detail
         summaries = pilot.get(f"sql-requests?request_id={rid}")["items"]
         assert len(summaries) == 1 and "sender_open_id" not in summaries[0]
+        assert summaries[0]["app_id"] == "cli_pilot"
         assert "sql_fingerprint" not in summaries[0] and "grant_ids" not in summaries[0]
         audits = pilot.get(f"audit-events?request_id={rid}")["items"]
         assert {event["action"] for event in audits} == {"sql.admitted", "sql.succeeded"}

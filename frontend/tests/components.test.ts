@@ -11,6 +11,7 @@ import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import RecordLink from '@/components/RecordLink.vue'
 import RequestFilter from '@/components/RequestFilter.vue'
+import SqlRequestFilter from '@/components/SqlRequestFilter.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { AdminApiError } from '@/lib/api'
 
@@ -111,6 +112,24 @@ describe('small shared components', () => {
     ])
     await filter.find('button[type="button"]').trigger('click')
     expect(filter.emitted('update:modelValue')?.at(-1)).toEqual([''])
+
+    const sqlFilter = mount(SqlRequestFilter, {
+      props: {
+        modelValue: { request_id: '', app_id: '', chat_type: '', error_code: '' },
+      },
+    })
+    await sqlFilter.find('#sql-app-filter').setValue('app_fixture')
+    await sqlFilter.find('#sql-chat-type-filter').setValue('group')
+    await sqlFilter.find('#sql-error-code-filter').setValue('object_not_granted')
+    await sqlFilter.find('form').trigger('submit')
+    expect(sqlFilter.emitted('update:modelValue')?.at(-1)).toEqual([
+      {
+        request_id: '',
+        app_id: 'app_fixture',
+        chat_type: 'group',
+        error_code: 'object_not_granted',
+      },
+    ])
   })
 })
 

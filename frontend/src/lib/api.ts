@@ -146,6 +146,7 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
   'sql-requests': [
     'request_id',
     'agent_name',
+    'app_id',
     'chat_type',
     'status',
     'error_code',
@@ -216,6 +217,12 @@ export function list<K extends Collection>(
     if (subject_search) params.set('subject_search', subject_search)
     if (status) params.set('status', status)
     if (source) params.set('source', source)
+  }
+  if (collection === 'sql-requests' && query.sql_request_filter) {
+    const { app_id, chat_type, error_code } = query.sql_request_filter
+    if (app_id) params.set('app_id', app_id)
+    if (chat_type) params.set('chat_type', chat_type)
+    if (error_code) params.set('error_code', error_code)
   }
   if (collection === 'object-catalog/grants' && query.object_grants) {
     const { schema, object_name, subject_type, include_inactive } = query.object_grants

@@ -367,6 +367,7 @@ class CatalogGrant(Grant):
 class SqlSummary(UpdatedRecord):
     request_id: str
     agent_name: str | None
+    app_id: str | None
     chat_type: ChatType | None
     status: str
     error_code: str | None
@@ -378,7 +379,6 @@ class SqlSummary(UpdatedRecord):
 class SqlRecord(SqlSummary):
     column_count: int | None
     truncated: bool | None
-    app_id: str | None
     chat_id: str | None
     sender_open_id: str | None
     message_id: str | None

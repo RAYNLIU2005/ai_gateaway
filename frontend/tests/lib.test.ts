@@ -54,6 +54,7 @@ import { AdminApiError } from '@/lib/api'
 import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
 import { useRequestFilter } from '@/lib/use-request-filter'
+import { useSqlRequestFilter } from '@/lib/use-sql-request-filter'
 import { useSqlOriginal } from '@/lib/use-sql-original'
 
 afterEach(() => {
@@ -218,6 +219,33 @@ describe('request filter', () => {
     filter.value = ''
     expect(mocks.replace).toHaveBeenCalledWith({
       query: { category: 'permissions', request_id: undefined },
+    })
+  })
+
+  it('reads and updates SQL request filters while preserving other query values', () => {
+    mocks.route.query = {
+      category: 'sql',
+      request_id: 'old',
+      app_id: 'app_old',
+      chat_type: 'group',
+      error_code: 'old_error',
+    }
+    const filter = useSqlRequestFilter()
+    expect(filter.value).toEqual({
+      request_id: 'old',
+      app_id: 'app_old',
+      chat_type: 'group',
+      error_code: 'old_error',
+    })
+    filter.value = { request_id: '', app_id: 'app_new', chat_type: 'p2p', error_code: '' }
+    expect(mocks.replace).toHaveBeenCalledWith({
+      query: {
+        category: 'sql',
+        request_id: undefined,
+        app_id: 'app_new',
+        chat_type: 'p2p',
+        error_code: undefined,
+      },
     })
   })
 })

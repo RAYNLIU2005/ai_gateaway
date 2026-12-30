@@ -7,18 +7,25 @@ import DataTable, { type Column } from '@/components/DataTable.vue'
 import DetailState from '@/components/DetailState.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import RecordSheet from '@/components/RecordSheet.vue'
-import RequestFilter from '@/components/RequestFilter.vue'
+import SqlRequestFilter from '@/components/SqlRequestFilter.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { SqlRequestSummary } from '@/lib/contracts'
 import { displayTime, statusLabel } from '@/lib/display'
 import { may } from '@/lib/session'
 import { useSqlOriginal } from '@/lib/use-sql-original'
+import { useSqlRequestFilter } from '@/lib/use-sql-request-filter'
 import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
-import { useRequestFilter } from '@/lib/use-request-filter'
 
-const requestId = useRequestFilter()
-const records = usePage('sql-requests', { filter: requestId })
+const filters = useSqlRequestFilter()
+const records = usePage('sql-requests', {
+  filter: () => filters.value.request_id,
+  sqlRequestFilter: () => ({
+    app_id: filters.value.app_id || undefined,
+    chat_type: filters.value.chat_type || undefined,
+    error_code: filters.value.error_code || undefined,
+  }),
+})
 const record = useRecordDetail('sql-requests')
 const { item: selected, isOpen, loading, fault } = record
 const {
@@ -34,7 +41,7 @@ const columns: Column<SqlRequestSummary>[] = [
   { key: 'created_at', title: '发生时间', value: (row) => displayTime(row.created_at) },
   { key: 'status', title: '状态' },
   { key: 'request_id', title: '请求 ID', mono: true, value: (row) => row.request_id },
-  { key: 'agent_name', title: 'Agent', value: (row) => row.agent_name },
+  { key: 'app_id', title: '应用', mono: true, value: (row) => row.app_id },
   { key: 'chat_type', title: '会话类型', value: (row) => chatType(row.chat_type) },
   { key: 'row_count', title: '返回行数', value: (row) => row.row_count },
   { key: 'elapsed_ms', title: '耗时（毫秒）', value: (row) => row.elapsed_ms },
@@ -47,7 +54,7 @@ const fields = computed(() => {
         { label: '请求 ID', value: row.request_id },
         { label: '状态', value: statusLabel(row.status) },
         { label: '发生时间', value: displayTime(row.created_at) },
-        { label: 'Agent', value: row.agent_name },
+        { label: '应用', value: row.app_id },
         { label: '会话类型', value: chatType(row.chat_type) },
         { label: '飞书会话 ID', value: row.chat_id },
         { label: '发起人 Open ID', value: row.sender_open_id },
@@ -66,15 +73,15 @@ const fields = computed(() => {
   <PageTitle
     eyebrow="运行与审计"
     title="SQL 执行记录"
-    description="追溯 Agent 提交的只读执行请求和结果概要。本页不保存或展示结果行。"
+    description="追溯应用提交的只读执行请求和结果概要。本页不保存或展示结果行。"
   />
-  <RequestFilter v-model="requestId" />
+  <SqlRequestFilter v-model="filters" />
   <DataTable
     label="执行请求"
     :empty="
-      requestId
-        ? '未匹配该请求 ID，请核对后重试或清除筛选。'
-        : '可信 Agent 发起执行后，处理记录将显示在这里。'
+      Object.values(filters).some(Boolean)
+        ? '没有符合筛选条件的执行请求，请调整或清除筛选。'
+        : '可信应用发起执行后，处理记录将显示在这里。'
     "
     :source="records"
     :columns="columns"

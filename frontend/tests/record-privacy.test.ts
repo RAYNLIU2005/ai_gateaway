@@ -8,6 +8,7 @@ import { useRecordDetail } from '@/lib/use-record-detail'
 const sqlSummary = {
   request_id: 'req',
   agent_name: 'fixture',
+  app_id: 'app-fixture',
   chat_type: null,
   status: 'success',
   error_code: null,
