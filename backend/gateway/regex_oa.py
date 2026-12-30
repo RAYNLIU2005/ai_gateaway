@@ -8,13 +8,13 @@ from datetime import datetime, timedelta
 
 import psycopg
 from psycopg_pool import PoolTimeout, TooManyRequests
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from .admin.grant_service import system_event
-from .admin.models import FeishuSubject, RegexGrantExclusion, RegexGrantRequest, RegexGrantRule
+from .admin.models import FeishuSubject, RegexGrantRequest, RegexGrantRule
 from .db import Services
 from .feishu_oa import FeishuOAClient
 from .oa_approvals import TERMINAL, poll_instance
@@ -59,34 +59,9 @@ def apply_decision(session: Session, sv: Services, job: RegexGrantRequest) -> Ru
         or session.get(FeishuSubject, (rule.subject_type, rule.subject_id)) is None
     ):
         return None
-    if job.operation == "set_pattern":
-        rule.approved_pattern = job.pattern
-    else:
-        if rule.active_pattern != job.pattern or job.object_name is None:
-            return None
-        excluded = session.scalar(
-            delete(RegexGrantExclusion)
-            .where(
-                RegexGrantExclusion.subject_type == rule.subject_type,
-                RegexGrantExclusion.subject_id == rule.subject_id,
-                RegexGrantExclusion.app_id == rule.app_id,
-                RegexGrantExclusion.schema == rule.schema,
-                RegexGrantExclusion.object_name == job.object_name,
-            )
-            .returning(RegexGrantExclusion.object_name)
-        )
-        if excluded is None:
-            return None
-        session.execute(
-            update(RegexGrantRule)
-            .where(
-                RegexGrantRule.subject_type == rule.subject_type,
-                RegexGrantRule.subject_id == rule.subject_id,
-                RegexGrantRule.app_id == rule.app_id,
-                RegexGrantRule.schema == rule.schema,
-            )
-            .values(last_snapshot_at=None)
-        )
+    if job.operation != "set_pattern":
+        return None
+    rule.approved_pattern = job.pattern
     return scope_of(rule)
 
 

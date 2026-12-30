@@ -46,6 +46,8 @@ const regexOAStatus = (row: RegexApprovalSummary) =>
         : 'approved',
   )
 const regexSource = (row: RegexApprovalSummary) => (row.requested_by ? '管理后台' : 'Agent')
+const regexOperationLabel = (row: Pick<RegexApprovalSummary, 'operation'>) =>
+  row.operation === 'restore' ? '历史排除恢复' : '正则授权'
 const regexColumns: Column<RegexApprovalSummary>[] = [
   { key: 'id', title: '审批 ID', mono: true, value: (row) => row.id },
   { key: 'status', title: '飞书状态', value: regexOAStatus },
@@ -73,10 +75,7 @@ const regexFields = computed(() => {
         { label: '应用 ID', value: row.app_id },
         { label: 'Schema', value: row.schema },
         { label: '对象名正则', value: row.pattern },
-        {
-          label: '操作',
-          value: row.operation === 'restore' ? `解除排除：${row.object_name ?? '—'}` : '正则授权',
-        },
+        { label: '操作', value: regexOperationLabel(row) },
         { label: '申请范围', value: '当前及未来匹配的对象' },
         { label: '申请理由', value: row.reason },
         { label: '后台操作者', value: approvalOperatorName(row) },

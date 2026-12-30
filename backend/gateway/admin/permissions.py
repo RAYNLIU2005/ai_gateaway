@@ -27,7 +27,7 @@ from .common import (
     require,
     services,
 )
-from .grant_service import exclude_automatic, grant_key, grant_objects
+from .grant_service import grant_objects
 from .models import (
     ApprovedObject,
     AuditEvent,
@@ -35,7 +35,6 @@ from .models import (
     FeishuSubject,
     GatewayApp,
     ObjectGrant,
-    RegexGrantExclusion,
     RegexGrantSource,
 )
 from .records import audit_detail, audit_summary_query
@@ -49,7 +48,6 @@ PERMISSION_ACTIONS = (
     "grant.regex_source_removed",
     "regex_rule.activated",
     "regex_rule.disabled",
-    "regex_rule.object_excluded",
     "regex_rule.oa_approved",
 )
 
@@ -75,15 +73,6 @@ def grant_rows():
             .scalar_subquery(),
             text("'[]'::jsonb"),
         ).label("regex_rule_ids"),
-        select(RegexGrantExclusion.object_name)
-        .where(
-            RegexGrantExclusion.subject_type == ObjectGrant.subject_type,
-            RegexGrantExclusion.subject_id == ObjectGrant.subject_id,
-            RegexGrantExclusion.schema == ObjectGrant.schema,
-            RegexGrantExclusion.object_name == ObjectGrant.object_name,
-        )
-        .exists()
-        .label("automatic_excluded"),
     )
 
 
@@ -386,10 +375,7 @@ def revoke_requested_grants(
                 )
             )
             event(session, request, admin, "grant.revoked", row.id, approval_id=row.approval_id)
-        # An automatic or registry retirement is not a completed explicit request.
         row.explicitly_revoked = True
-        if exclude_automatic(session, grant_key(row)):
-            event(session, request, admin, "regex_rule.object_excluded", row.id, key=grant_key(row))
 
 
 @router.post("/feishu-subjects/{subject_type}/{subject_id}/object-grants/revoke", status_code=204)

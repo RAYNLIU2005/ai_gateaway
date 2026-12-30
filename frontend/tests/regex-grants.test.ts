@@ -12,20 +12,13 @@ describe('飞书正则授权', () => {
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({})))
     vi.stubGlobal('fetch', fetch)
     await adminApi.previewRegexGrants(subject, pattern, 25, 'fixture-csrf')
-    await adminApi.createRegexGrantRule(
-      subject,
-      { ...pattern, exclude_objects: ['sales_01'] },
-      'fixture-csrf',
-    )
+    await adminApi.createRegexGrantRule(subject, pattern, 'fixture-csrf')
     const base = '/api/admin/feishu-subjects/group/oc%3Afixture/regex-grant-rules'
     expect(fetch.mock.calls[0]?.[0]).toBe(`${base}/preview?limit=25&offset=25`)
     expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body)).toEqual(pattern)
     expect(fetch.mock.calls[1]?.[0]).toBe(base)
     expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('X-CSRF-Token')).toBe('fixture-csrf')
-    expect(JSON.parse(fetch.mock.calls[1]?.[1]?.body)).toEqual({
-      ...pattern,
-      exclude_objects: ['sales_01'],
-    })
+    expect(JSON.parse(fetch.mock.calls[1]?.[1]?.body)).toEqual(pattern)
   })
 
   it('区分待同步与已生效，并显示人工和正则共同支撑的权限', () => {

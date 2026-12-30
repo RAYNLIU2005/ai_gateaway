@@ -34,7 +34,6 @@ import type {
   RegexGrantOptions,
   RegexGrantRule,
   RegexGrantPreview,
-  RegexGrantExclusion,
   RegexGrantRequest,
   RegexApprovalInput,
   RegexApprovalRecord,
@@ -379,7 +378,7 @@ export const adminApi = {
     ),
   createRegexGrantRule: (
     subject: GrantSubject,
-    body: RegexGrantDraft & { exclude_objects: string[] },
+    body: RegexGrantDraft,
     csrf: string,
     signal?: AbortSignal,
   ) => mutate<RegexGrantRule>('POST', regexPath(subject), csrf, body, signal),
@@ -392,35 +391,10 @@ export const adminApi = {
   ) => mutate<RegexGrantRule>('PATCH', regexPath(subject, id), csrf, { pattern }, signal),
   disableRegexGrantRule: (subject: GrantSubject, id: string, csrf: string, signal?: AbortSignal) =>
     mutate<void>('DELETE', regexPath(subject, id), csrf, undefined, signal),
-  regexGrantExclusions: (subject: GrantSubject, id: string, offset: number, signal?: AbortSignal) =>
-    request<Page<RegexGrantExclusion>>(`${regexPath(subject, id)}/exclusions${regexPage(offset)}`, {
-      signal,
-    }),
   regexGrantRequests: (subject: GrantSubject, id: string, offset: number, signal?: AbortSignal) =>
     request<Page<RegexGrantRequest>>(`${regexPath(subject, id)}/requests${regexPage(offset)}`, {
       signal,
     }),
-  excludeRegexGrant: (
-    subject: GrantSubject,
-    id: string,
-    object_name: string,
-    csrf: string,
-    signal?: AbortSignal,
-  ) => mutate<void>('POST', `${regexPath(subject, id)}/exclude`, csrf, { object_name }, signal),
-  restoreRegexGrant: (
-    subject: GrantSubject,
-    id: string,
-    object_name: string,
-    csrf: string,
-    signal?: AbortSignal,
-  ) =>
-    mutate<RegexGrantRule>(
-      'POST',
-      `${regexPath(subject, id)}/restore`,
-      csrf,
-      { object_name },
-      signal,
-    ),
   createDirectGrants: (
     type: SubjectType,
     id: string,

@@ -316,7 +316,6 @@ class Grant(UpdatedRecord):
     approval_id: str | None
     manual_source: bool
     regex_rule_ids: list[str]
-    automatic_excluded: bool
     created_at: datetime
     revoked_at: datetime | None
 
@@ -503,21 +502,17 @@ class RegexGrantPreviewInput(RegexGrantDraft):
 
 
 class RegexGrantCreate(RegexGrantDraft):
-    exclude_objects: list[PgName] = Field(default_factory=list, max_length=100)
+    pass
 
 
 class RegexGrantChange(Input):
     pattern: RegexObjectPattern
 
 
-class RegexGrantObject(Input):
-    object_name: PgName
-
-
 class RegexGrantPreviewObject(Output):
     object_name: str
     kind: Literal["table", "view"]
-    state: Literal["effective", "will_grant", "excluded"]
+    state: Literal["effective", "will_grant"]
     previously_revoked: bool
 
 
@@ -555,11 +550,6 @@ class RegexGrantRequest(Output):
     oa_error: str | None
     created_at: datetime
     decided_at: datetime | None
-
-
-class RegexGrantExclusion(Output):
-    object_name: str
-    created_at: datetime
 
 
 class RegexApprovalCreate(RegexGrantDraft):

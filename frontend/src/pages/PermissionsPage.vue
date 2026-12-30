@@ -98,7 +98,6 @@ const fields = computed(() => {
         { label: '对象名', value: row.object_name },
         { label: '授权来源', value: grantSourceLabel(row) },
         { label: '规则 ID', value: row.regex_rule_ids?.join('、') },
-        { label: '排除自动授权', value: row.automatic_excluded ? '是' : '否' },
         { label: '授权时间', value: displayTime(row.created_at) },
         { label: '撤销时间', value: displayTime(row.revoked_at) },
         { label: '更新时间', value: displayTime(row.updated_at) },
@@ -114,6 +113,14 @@ function startRevoke(row: Permission) {
   revoking.value = row
   revokeOpen.value = true
 }
+const revokeDescription = computed(() => {
+  const row = revoking.value
+  if (!row) return '撤销后不再使用此授权。'
+  const resync = row.regex_rule_ids.length
+    ? '仍生效的正则规则可能在下一次成功目录同步时重新授权。'
+    : ''
+  return `撤销 ${subjectName(row)} 对 ${objectLabel(row)} 的授权。${resync}后续执行会按新的权限检查；历史记录保留。`
+})
 async function revoke(signal: AbortSignal) {
   const row = revoking.value
   if (!row) return false
@@ -258,11 +265,7 @@ function revoked() {
     v-if="canRevoke"
     v-model:open="revokeOpen"
     title="撤销对象权限"
-    :description="
-      revoking
-        ? `撤销 ${subjectName(revoking)} 对 ${objectLabel(revoking)} 的授权。后续执行会按新的权限检查；历史审批记录保留。`
-        : '撤销后不再使用此授权。'
-    "
+    :description="revokeDescription"
     submit-label="确认撤销"
     destructive
     :submit="revoke"

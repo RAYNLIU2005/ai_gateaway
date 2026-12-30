@@ -10,13 +10,9 @@ from .. import schemas as s
 from ..errors import ApiError
 from ..regex_matcher import object_matcher
 from .models import (
-    SUBJECT_EXCLUSION_SCOPE,
     ApprovedObject,
     AuditEvent,
     ObjectGrant,
-    RegexGrantExclusion,
-    RegexGrantRequest,
-    RegexGrantRule,
     RegexGrantSource,
 )
 
@@ -94,13 +90,6 @@ def grant_objects(
     return GrantChanges(list(session.scalars(statement)), attached)
 
 
-GrantKey = tuple[str, str, str, str]
-
-
-def grant_key(grant: Any) -> GrantKey:
-    return (grant.subject_type, grant.subject_id, grant.schema, grant.object_name)
-
-
 def system_event(session: Session, action: str, resource: str, **details: Any) -> None:
     session.add(
         AuditEvent(actor="system:regex_grants", action=action, resource=resource, details=details)
@@ -141,60 +130,6 @@ def detach_sources(session: Session, *conditions: Any, reason: str) -> None:
     ).scalars()
     for grant_id in orphaned:
         system_event(session, "grant.revoked", grant_id, reason=reason)
-
-
-def exclude_automatic(session: Session, key: GrantKey) -> bool:
-    subject_type, subject_id, schema, object_name = key
-    rules = select(RegexGrantRule.id).where(
-        RegexGrantRule.subject_type == subject_type,
-        RegexGrantRule.subject_id == subject_id,
-        RegexGrantRule.schema == schema,
-    )
-    rule_apps = session.scalars(
-        select(RegexGrantRule.app_id).where(
-            RegexGrantRule.subject_type == subject_type,
-            RegexGrantRule.subject_id == subject_id,
-            RegexGrantRule.schema == schema,
-        )
-    ).all()
-    created = False
-    # A later subject-level rule must respect an explicit revoke even if no rule exists yet.
-    for app_id in {app or SUBJECT_EXCLUSION_SCOPE for app in rule_apps} | {SUBJECT_EXCLUSION_SCOPE}:
-        created = (
-            session.scalar(
-                insert(RegexGrantExclusion)
-                .values(
-                    subject_type=subject_type,
-                    subject_id=subject_id,
-                    app_id=app_id,
-                    schema=schema,
-                    object_name=object_name,
-                )
-                .on_conflict_do_nothing()
-                .returning(RegexGrantExclusion.object_name)
-            )
-            is not None
-        ) or created
-    canceled = session.scalars(
-        update(RegexGrantRequest)
-        .where(
-            RegexGrantRequest.rule_id.in_(rules),
-            RegexGrantRequest.status == "pending",
-            RegexGrantRequest.operation == "restore",
-            RegexGrantRequest.object_name == object_name,
-        )
-        .values(status="canceled", decided_at=func.now(), oa_next_attempt_at=None)
-        .returning(RegexGrantRequest.id)
-    ).all()
-    for request_id in canceled:
-        system_event(session, "regex_rule.oa_canceled", request_id, reason="object_excluded")
-    detach_sources(
-        session,
-        RegexGrantSource.rule_id.in_(rules),
-        RegexGrantSource.object_name == object_name,
-        reason="object_excluded",
-    )
-    return created or bool(canceled)
 
 
 def eligible_objects(session: Session, schema: str, pattern: str) -> list[tuple[str, str]]:

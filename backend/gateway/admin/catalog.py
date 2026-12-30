@@ -27,9 +27,6 @@ WITH grants AS (
     SELECT g.id, g.subject_type, g.subject_id, g.schema, g.object_name,
            g.approval_id, g.manual_source,
            ARRAY(SELECT r.rule_id FROM regex_grant_sources r WHERE r.grant_id=g.id ORDER BY r.rule_id) AS regex_rule_ids,
-           EXISTS (SELECT 1 FROM regex_grant_exclusions e
-                   WHERE (e.subject_type, e.subject_id, e.schema, e.object_name) =
-                         (g.subject_type, g.subject_id, g.schema, g.object_name)) AS automatic_excluded,
            g.created_at, g.revoked_at, g.updated_at, c.name AS subject_name,
            CASE WHEN g.revoked_at IS NOT NULL THEN 'revoked'
                 WHEN NOT %s THEN 'object_unregistered'

@@ -447,7 +447,6 @@ describe('authorization and SQL pages', () => {
       approval_id: null,
       manual_source: true,
       regex_rule_ids: [],
-      automatic_excluded: false,
       created_at: '',
       revoked_at: null,
       updated_at: null,

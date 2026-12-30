@@ -5,7 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import delete, func, literal, literal_column, select, text, true, update
+from sqlalchemy import func, literal, literal_column, select, text, true, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
@@ -30,14 +30,12 @@ from .common import (
     require,
     services,
 )
-from .grant_service import detach_sources, eligible_objects, exclude_automatic
+from .grant_service import detach_sources, eligible_objects
 from .models import (
-    SUBJECT_EXCLUSION_SCOPE,
     AuditEvent,
     ExecutionToken,
     FeishuSubject,
     ObjectGrant,
-    RegexGrantExclusion,
     RegexGrantRequest,
     RegexGrantRule,
     RegexGrantSource,
@@ -67,15 +65,6 @@ def check_scope(request: Request, session: Session, app_id: str | None, schema: 
         apps = apps.where(ExecutionToken.app_id == app_id)
     if not session.scalar(select(apps.exists())):
         raise ApiError(409, "grant_scope_unavailable", "This scope has no active execution token")
-
-
-def rule_scope(model: type[RegexGrantExclusion], rule: RegexGrantRule) -> tuple[Any, ...]:
-    return (
-        model.subject_type == rule.subject_type,
-        model.subject_id == rule.subject_id,
-        model.app_id == (rule.app_id or SUBJECT_EXCLUSION_SCOPE),
-        model.schema == rule.schema,
-    )
 
 
 def get_rule(session: Session, subject_type: str, subject_id: str, rule_id: str) -> RegexGrantRule:
@@ -403,16 +392,6 @@ def preview(
         ).all()
         effective = {row.object_name for row in grant_rows if row.revoked_at is None}
         revoked = {row.object_name for row in grant_rows if row.revoked_at is not None}
-        excluded = set(
-            session.scalars(
-                select(RegexGrantExclusion.object_name).where(
-                    RegexGrantExclusion.subject_type == subject_type,
-                    RegexGrantExclusion.subject_id == subject_id,
-                    RegexGrantExclusion.app_id == (payload.app_id or SUBJECT_EXCLUSION_SCOPE),
-                    RegexGrantExclusion.schema == payload.schema_name,
-                )
-            )
-        )
     return {
         "limit": limit,
         "offset": offset,
@@ -422,11 +401,7 @@ def preview(
                 "object_name": name,
                 "kind": kind,
                 "previously_revoked": name in revoked,
-                "state": "excluded"
-                if name in excluded
-                else "effective"
-                if name in effective
-                else "will_grant",
+                "state": "effective" if name in effective else "will_grant",
             }
             for name, kind in matched[offset : offset + limit]
         ],
@@ -451,12 +426,6 @@ def create(
     with mutation(request, admin) as session:
         check_scope(request, session, None, payload.schema_name)
         rule = new_rule(session, subject_type, subject_id, None, payload.schema_name)
-        session.flush()
-        for name in sorted(set(payload.exclude_objects)):
-            if exclude_automatic(session, (subject_type, subject_id, rule.schema, name)):
-                event(
-                    session, request, admin, "regex_rule.object_excluded", rule.id, object_name=name
-                )
         save_direct(request, session, admin, rule, payload.pattern)
         return serialize_rule(request, session, rule)
 
@@ -536,29 +505,6 @@ def disable(
     return Response(status_code=204)
 
 
-@router.get(BASE + "/{rule_id}/exclusions", response_model=s.Page[s.RegexGrantExclusion])
-def exclusions(
-    subject_type: s.SubjectType,
-    subject_id: SubjectID,
-    rule_id: ID,
-    request: Request,
-    admin: User,
-    limit: Limit = 25,
-    offset: Offset = 0,
-):
-    require(admin, *RECORD_READ_ROLES)
-    with management_session(request) as session:
-        rule = get_rule(session, subject_type, subject_id, rule_id)
-    return list_page(
-        request,
-        select(RegexGrantExclusion.__table__)
-        .where(*rule_scope(RegexGrantExclusion, rule))
-        .order_by(RegexGrantExclusion.object_name),
-        limit,
-        offset,
-    )
-
-
 @router.get(BASE + "/{rule_id}/requests", response_model=s.Page[s.RegexGrantRequest])
 def requests(
     subject_type: s.SubjectType,
@@ -578,74 +524,3 @@ def requests(
         .order_by(RegexGrantRequest.created_at.desc(), RegexGrantRequest.id.desc())
     )
     return list_page(request, query, limit, offset)
-
-
-@router.post(BASE + "/{rule_id}/exclude", status_code=204)
-def exclude(
-    subject_type: s.SubjectType,
-    subject_id: SubjectID,
-    rule_id: ID,
-    payload: s.RegexGrantObject,
-    request: Request,
-    admin: Editor,
-) -> Response:
-    require(admin, "owner", "operator")
-    with mutation(request, admin) as session:
-        rule = get_rule(session, subject_type, subject_id, rule_id)
-        if exclude_automatic(session, (subject_type, subject_id, rule.schema, payload.object_name)):
-            event(
-                session,
-                request,
-                admin,
-                "regex_rule.object_excluded",
-                rule.id,
-                object_name=payload.object_name,
-            )
-    return Response(status_code=204)
-
-
-@router.post(BASE + "/{rule_id}/restore", response_model=s.RegexGrantRule)
-def restore(
-    subject_type: s.SubjectType,
-    subject_id: SubjectID,
-    rule_id: ID,
-    payload: s.RegexGrantObject,
-    request: Request,
-    admin: Editor,
-) -> s.RegexGrantRule:
-    require(admin, "owner")
-    with mutation(request, admin) as session:
-        rule = get_rule(session, subject_type, subject_id, rule_id)
-        check_scope(request, session, rule.app_id, rule.schema)
-        if rule.active_pattern is None:
-            raise ApiError(409, "regex_rule_inactive", "An active rule is required")
-        found(
-            session.scalar(
-                delete(RegexGrantExclusion)
-                .where(
-                    *rule_scope(RegexGrantExclusion, rule),
-                    RegexGrantExclusion.object_name == payload.object_name,
-                )
-                .returning(RegexGrantExclusion.object_name)
-            )
-        )
-        session.execute(
-            update(RegexGrantRule)
-            .where(
-                RegexGrantRule.subject_type == subject_type,
-                RegexGrantRule.subject_id == subject_id,
-                RegexGrantRule.app_id == rule.app_id,
-                RegexGrantRule.schema == rule.schema,
-            )
-            .values(last_snapshot_at=None)
-        )
-        event(
-            session,
-            request,
-            admin,
-            "regex_rule.exclusion_removed_directly",
-            rule.id,
-            object_name=payload.object_name,
-        )
-        reconcile_scope(request, session, rule)
-        return serialize_rule(request, session, rule)

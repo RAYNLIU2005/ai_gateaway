@@ -31,7 +31,6 @@ const grants: GrantedSubjectObject[] = Array.from({ length: 21 }, (_, index) => 
   manual_source: true,
   regex_rule_ids: [],
   approval_id: null,
-  automatic_excluded: false,
   updated_at: null,
   revoked_at: null,
   created_at: '',

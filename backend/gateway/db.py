@@ -161,7 +161,6 @@ MANAGEMENT_RELATIONS = (
     "object_usage_counts",
     "regex_grant_rules",
     "regex_grant_sources",
-    "regex_grant_exclusions",
     "regex_grant_requests",
 )
 # Historical migrations qualify objects (including inside stored function bodies).
@@ -282,7 +281,6 @@ def migrate(
         conn.execute(
             sql.SQL("GRANT INSERT, UPDATE, DELETE ON regex_grant_sources TO {}").format(role)
         )
-        conn.execute(sql.SQL("GRANT INSERT, DELETE ON regex_grant_exclusions TO {}").format(role))
         # Reconcile the ACL even when all schema migrations were already applied.
         conn.execute(sql.SQL("REVOKE UPDATE ON TABLE {}.sql_requests FROM {}").format(schema, role))
         conn.execute(

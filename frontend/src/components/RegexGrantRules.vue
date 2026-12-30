@@ -12,7 +12,6 @@ import type {
   FeishuSubject,
   Page,
   RegexGrantDraft,
-  RegexGrantExclusion,
   RegexGrantOptions,
   RegexGrantPreview,
   RegexGrantRequest,
@@ -24,25 +23,19 @@ import { may, session } from '@/lib/session'
 const props = defineProps<{ subject: FeishuSubject }>()
 const open = defineModel<boolean>('open', { required: true })
 const owner = computed(() => may('manageRegexGrants'))
-const operator = computed(() => may('revokeGrant'))
 const rules = shallowRef<Page<RegexGrantRule> | null>(null)
 const options = shallowRef<RegexGrantOptions | null>(null)
 const preview = shallowRef<Page<RegexGrantPreview> | null>(null)
-const exclusions = shallowRef<Page<RegexGrantExclusion> | null>(null)
 const history = shallowRef<Page<RegexGrantRequest> | null>(null)
 const editor = shallowRef<RegexGrantRule | 'new' | null>(null)
 const details = shallowRef<RegexGrantRule | null>(null)
 const draft = reactive<RegexGrantDraft>({ schema: '', pattern: '' })
-const initialExclusions = ref(new Set<string>())
-const objectName = ref('')
 const busy = ref(false)
 const notice = ref('')
 const error = shallowRef<unknown>(null)
 let pending: AbortController | undefined
 
-type Action =
-  | { kind: 'disable'; rule: RegexGrantRule }
-  | { kind: 'exclude' | 'restore'; rule: RegexGrantRule; object: string }
+type Action = { kind: 'disable'; rule: RegexGrantRule }
 const action = shallowRef<Action | null>(null)
 const actionOpen = ref(false)
 const actions = {
@@ -50,22 +43,13 @@ const actions = {
     title: '停用规则',
     description: '立即撤掉此规则的授权来源并取消待批变更。其他规则和人工来源不受影响。',
   },
-  exclude: {
-    title: '排除自动授权',
-    description: '此对象将不再受该主体和 Schema 下已有的正则规则自动授权。人工授权保持不变。',
-  },
-  restore: {
-    title: '解除排除',
-    description: '解除后，同一范围内生效的规则可以再次自动授权该对象。',
-  },
 }
-const previewLabels = { effective: '已授权', will_grant: '同步后新增', excluded: '已排除' }
+const previewLabels = { effective: '已授权', will_grant: '同步后新增' }
 const appOptions = computed(() => options.value?.apps ?? [])
 const hasToken = (rule: RegexGrantRule) =>
   rule.app_id ? appOptions.value.includes(rule.app_id) : appOptions.value.length > 0
 const schemaOptions = computed(() => options.value?.schemas ?? [])
 const ready = computed(() => Boolean(draft.schema && draft.pattern))
-const validObjectName = computed(() => /^[a-z_][a-z0-9_]{0,62}$/.test(objectName.value))
 
 function reset() {
   pending?.abort()
@@ -77,7 +61,8 @@ function reset() {
   options.value = null
   editor.value = null
   details.value = null
-  preview.value = exclusions.value = history.value = null
+  preview.value = null
+  history.value = null
   actionOpen.value = false
   action.value = null
 }
@@ -109,7 +94,7 @@ async function refresh(offset = rules.value?.offset ?? 0) {
     }
     if (details.value && identity === props.subject) {
       const updated = rules.value.items.find((row) => row.id === details.value?.id)
-      if (updated) await loadDetails(updated, signal)
+      if (updated) await loadDetails(updated, signal, history.value?.offset ?? 0)
       else details.value = null
     }
   })
@@ -126,7 +111,6 @@ watch(
 onScopeDispose(reset)
 watch([() => draft.schema, () => draft.pattern], () => {
   preview.value = null
-  initialExclusions.value.clear()
 })
 
 function start(rule: RegexGrantRule | 'new') {
@@ -135,14 +119,10 @@ function start(rule: RegexGrantRule | 'new') {
   notice.value = ''
   error.value = null
   preview.value = null
-  initialExclusions.value.clear()
   Object.assign(
     draft,
     rule === 'new'
-      ? {
-          schema: '',
-          pattern: '',
-        }
+      ? { schema: '', pattern: '' }
       : {
           schema: rule.schema,
           pattern: rule.active_pattern ?? rule.requested_pattern ?? '',
@@ -163,21 +143,15 @@ async function showPreview(offset = 0) {
   })
 }
 
-function markExclusion(name: string, checked: boolean) {
-  if (checked && initialExclusions.value.size < 100) initialExclusions.value.add(name)
-  else if (!checked) initialExclusions.value.delete(name)
-}
-
 async function submit() {
   const target = editor.value
   if (!target || !preview.value || !ready.value) return
   await run(async (signal) => {
-    const payload = { ...draft, exclude_objects: [...initialExclusions.value] }
     await session.change(
       (csrf) =>
         target === 'new'
-          ? adminApi.createRegexGrantRule(props.subject, payload, csrf, signal)
-          : adminApi.changeRegexGrantRule(props.subject, target.id, payload.pattern, csrf, signal),
+          ? adminApi.createRegexGrantRule(props.subject, draft, csrf, signal)
+          : adminApi.changeRegexGrantRule(props.subject, target.id, draft.pattern, csrf, signal),
       signal,
       'manageRegexGrants',
     )
@@ -188,31 +162,17 @@ async function submit() {
   })
 }
 
-async function loadDetails(
-  rule: RegexGrantRule,
-  signal: AbortSignal,
-  exclusionOffset = 0,
-  historyOffset = 0,
-) {
-  const [excluded, requested] = await Promise.all([
-    session.read(
-      () => adminApi.regexGrantExclusions(props.subject, rule.id, exclusionOffset, signal),
-      signal,
-    ),
-    session.read(
-      () => adminApi.regexGrantRequests(props.subject, rule.id, historyOffset, signal),
-      signal,
-    ),
-  ])
+async function loadDetails(rule: RegexGrantRule, signal: AbortSignal, historyOffset = 0) {
+  history.value = await session.read(
+    () => adminApi.regexGrantRequests(props.subject, rule.id, historyOffset, signal),
+    signal,
+  )
   details.value = rule
-  exclusions.value = excluded
-  history.value = requested
 }
 
-function showDetails(rule: RegexGrantRule, exclusionOffset = 0, historyOffset = 0) {
+function showDetails(rule: RegexGrantRule, historyOffset = 0) {
   editor.value = null
-  if (details.value?.id !== rule.id) objectName.value = ''
-  return run((signal) => loadDetails(rule, signal, exclusionOffset, historyOffset))
+  return run((signal) => loadDetails(rule, signal, historyOffset))
 }
 
 function startAction(target: Action) {
@@ -223,29 +183,15 @@ function startAction(target: Action) {
 async function perform(signal: AbortSignal) {
   const target = action.value
   if (!target) return false
-  const subject = props.subject
-  const id = target.rule.id
   await session.change(
-    (csrf) => {
-      if (target.kind === 'disable')
-        return adminApi.disableRegexGrantRule(subject, id, csrf, signal)
-      if (target.kind === 'exclude')
-        return adminApi.excludeRegexGrant(subject, id, target.object, csrf, signal)
-      return adminApi.restoreRegexGrant(subject, id, target.object, csrf, signal).then(() => {})
-    },
+    (csrf) => adminApi.disableRegexGrantRule(props.subject, target.rule.id, csrf, signal),
     signal,
-    target.kind === 'exclude' ? 'revokeGrant' : 'manageRegexGrants',
+    'manageRegexGrants',
   )
 }
 
 function acted() {
-  notice.value =
-    action.value?.kind === 'restore'
-      ? '已解除排除，目录同步成功后会补齐授权。'
-      : action.value?.kind === 'disable'
-        ? '规则已停用。'
-        : '对象已排除自动授权。'
-  objectName.value = ''
+  notice.value = '规则已停用。'
   action.value = null
   void refresh()
 }
@@ -324,7 +270,7 @@ function acted() {
           />
         </fieldset>
         <p class="text-sm text-muted-foreground">
-          区分大小写，匹配完整对象名。保存后为该主体自动授权当前及未来匹配的对象，不发起 OA。
+          区分大小写，匹配完整对象名。保存后为该主体自动授权全部当前及未来匹配的对象，不发起 OA。
         </p>
         <div class="flex flex-wrap gap-2">
           <Button
@@ -343,8 +289,7 @@ function acted() {
       </form>
       <div v-if="preview" class="grid gap-2">
         <p v-if="editor === 'new' && preview.total" class="text-sm text-muted-foreground">
-          可在提交前排除指定对象。排除适用于同范围的所有规则，保留人工授权。（已选
-          {{ initialExclusions.size }} / 100）
+          保存后将为该主体自动授权全部匹配对象。
         </p>
         <ul
           v-if="preview.items.length"
@@ -354,33 +299,13 @@ function acted() {
           <li
             v-for="item in preview.items"
             :key="item.object_name"
-            class="flex flex-wrap items-center justify-between gap-2 p-2"
+            class="flex flex-wrap items-center gap-2 p-2"
           >
-            <div class="min-w-0">
-              <span class="font-mono break-all">{{ item.object_name }}</span>
-              <span class="ml-2 text-muted-foreground"
-                >{{ kindLabel(item.kind) }} · {{ previewLabels[item.state]
-                }}{{ item.previously_revoked ? ' · 曾撤销' : '' }}</span
-              >
-            </div>
-            <label
-              v-if="editor === 'new' && item.state !== 'excluded'"
-              class="flex items-center gap-2"
+            <span class="font-mono break-all">{{ item.object_name }}</span>
+            <span class="text-muted-foreground"
+              >{{ kindLabel(item.kind) }} · {{ previewLabels[item.state]
+              }}{{ item.previously_revoked ? ' · 曾撤销' : '' }}</span
             >
-              <input
-                type="checkbox"
-                :checked="initialExclusions.has(item.object_name)"
-                :aria-label="`排除 ${item.object_name}`"
-                :disabled="
-                  busy ||
-                  (initialExclusions.size >= 100 && !initialExclusions.has(item.object_name))
-                "
-                @change="
-                  markExclusion(item.object_name, ($event.target as HTMLInputElement).checked)
-                "
-              />
-              排除
-            </label>
           </li>
         </ul>
         <p v-else class="text-sm text-muted-foreground">
@@ -397,7 +322,7 @@ function acted() {
           variant="outline"
           :disabled="busy"
           @click="showDetails(rule)"
-          >排除与审批历史</Button
+          >查看审批历史</Button
         >
         <Button
           v-if="owner && rule.schema_allowed && hasToken(rule)"
@@ -427,71 +352,25 @@ function acted() {
     <section
       v-if="details"
       class="grid min-w-0 gap-3 rounded-lg border p-4 text-sm"
-      aria-label="排除与审批历史"
+      aria-label="审批历史"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h4 class="font-semibold break-all">{{ details.schema }} · 排除与审批历史</h4>
+        <h4 class="font-semibold break-all">{{ details.schema }} · 审批历史</h4>
         <Button size="sm" variant="ghost" @click="details = null">关闭详情</Button>
       </div>
       <p class="break-all text-muted-foreground">规则 ID：{{ details.id }}</p>
-      <form
-        v-if="operator"
-        class="flex flex-wrap items-end gap-2"
-        @submit.prevent="
-          validObjectName && startAction({ kind: 'exclude', rule: details, object: objectName })
-        "
-      >
-        <FieldControl
-          v-model="objectName"
-          name="regex-excluded-object"
-          label="对象名"
-          :maxlength="63"
-          autocomplete="off"
-        />
-        <Button type="submit" size="sm" variant="outline" :disabled="busy || !validObjectName"
-          >排除自动授权</Button
-        >
-      </form>
-      <template v-if="exclusions">
-        <ul
-          v-if="exclusions.items.length"
-          class="divide-y rounded-md border"
-          aria-label="已排除对象"
-        >
-          <li
-            v-for="entry in exclusions.items"
-            :key="entry.object_name"
-            class="flex flex-wrap items-center justify-between gap-2 p-2"
-          >
-            <code class="break-all">{{ entry.object_name }}</code>
-            <Button
-              v-if="owner && details.active_pattern && details.schema_allowed && hasToken(details)"
-              type="button"
-              size="sm"
-              variant="outline"
-              :disabled="busy || details.oa_status === 'pending' || !!details.approved_pattern"
-              @click="startAction({ kind: 'restore', rule: details, object: entry.object_name })"
-              >解除排除</Button
-            >
-          </li>
-        </ul>
-        <p v-else class="text-muted-foreground">没有自动授权排除项。</p>
-        <RegexGrantPagination
-          :page="exclusions"
-          :disabled="busy"
-          @page="(offset) => details && showDetails(details, offset, history?.offset)"
-        />
-      </template>
       <template v-if="history">
         <h5 class="font-medium">飞书 OA 申请</h5>
         <ul v-if="history.items.length" class="divide-y rounded-md border">
           <li v-for="entry in history.items" :key="entry.id" class="grid gap-1 p-2">
             <p>
               版本 {{ entry.generation }} ·
-              {{ entry.operation === 'restore' ? '解除排除' : '规则设置' }} ·
+              {{ entry.operation === 'restore' ? '历史排除恢复' : '规则设置' }} ·
               {{ oaStatusLabel(entry.status) }}
             </p>
-            <code class="break-all">{{ entry.object_name ?? entry.pattern }}</code>
+            <code class="break-all">{{
+              entry.operation === 'restore' ? entry.object_name : entry.pattern
+            }}</code>
             <p class="break-all text-muted-foreground">
               {{ displayTime(entry.created_at)
               }}<template v-if="entry.oa_instance_code"> · {{ entry.oa_instance_code }}</template>
@@ -499,10 +378,11 @@ function acted() {
             <p v-if="entry.oa_error" class="text-destructive">{{ entry.oa_error }}</p>
           </li>
         </ul>
+        <p v-else class="text-muted-foreground">没有飞书 OA 申请记录。</p>
         <RegexGrantPagination
           :page="history"
           :disabled="busy"
-          @page="(offset) => details && showDetails(details, exclusions?.offset, offset)"
+          @page="(offset) => details && showDetails(details, offset)"
         />
       </template>
     </section>
@@ -513,7 +393,7 @@ function acted() {
     :title="actions[action.kind].title"
     :description="actions[action.kind].description"
     :submit-label="actions[action.kind].title"
-    :destructive="action.kind !== 'restore'"
+    destructive
     :submit="perform"
     @saved="acted"
   />

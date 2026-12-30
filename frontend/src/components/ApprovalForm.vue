@@ -314,9 +314,7 @@ async function save(signal: AbortSignal) {
         >。
         <ul v-if="preview.items.length" class="list-inside list-disc break-all">
           <li v-for="item in preview.items" :key="item.object_name">
-            <code>{{ item.object_name }}</code><span v-if="item.state === 'excluded'"
-              >（已排除）</span
-            >
+            <code>{{ item.object_name }}</code>
           </li>
         </ul>
       </div>

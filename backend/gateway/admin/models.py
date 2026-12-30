@@ -184,20 +184,6 @@ class RegexGrantSource(Base):
     grant_id: Mapped[str]
 
 
-# The exclusion primary key cannot contain NULL. Feishu app IDs are nonempty.
-SUBJECT_EXCLUSION_SCOPE = ""
-
-
-class RegexGrantExclusion(Base):
-    __tablename__ = "regex_grant_exclusions"
-    subject_type: Mapped[str] = mapped_column(primary_key=True)
-    subject_id: Mapped[str] = mapped_column(primary_key=True)
-    app_id: Mapped[str] = mapped_column(primary_key=True)
-    schema: Mapped[str] = mapped_column(primary_key=True)
-    object_name: Mapped[str] = mapped_column(primary_key=True)
-    created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
-
-
 class RegexGrantRequest(Base):
     __tablename__ = "regex_grant_requests"
     id: Mapped[str] = mapped_column(primary_key=True)

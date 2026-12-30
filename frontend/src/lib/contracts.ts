@@ -167,7 +167,6 @@ export interface Permission extends Omit<Subject, 'app_id'>, ObjectRef, UpdatedR
   approval_id: Identifier | null
   manual_source: boolean
   regex_rule_ids: string[]
-  automatic_excluded: boolean
   created_at: string
   revoked_at: string | null
 }
@@ -314,7 +313,7 @@ export interface RegexGrantDraft {
 export interface RegexGrantPreview {
   object_name: string
   kind: 'table' | 'view'
-  state: 'effective' | 'will_grant' | 'excluded'
+  state: 'effective' | 'will_grant'
   previously_revoked: boolean
 }
 export type RegexOAStatus = Exclude<OAStatus, 'queued'>
@@ -333,10 +332,6 @@ export interface RegexGrantRule {
   last_sync_error: string | null
   schema_allowed: boolean
   catalog_status: CatalogSync['status']
-}
-export interface RegexGrantExclusion {
-  object_name: string
-  created_at: string
 }
 export interface RegexGrantRequest {
   id: string

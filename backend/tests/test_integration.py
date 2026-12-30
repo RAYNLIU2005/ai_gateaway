@@ -2316,7 +2316,6 @@ def test_manual_revoke_keeps_registry_removal_audit_when_concurrent(env: Environ
             conn.execute(
                 "DELETE FROM approved_objects WHERE schema='registry_fixture' AND object_name='race'"
             )
-            conn.execute("DELETE FROM regex_grant_exclusions WHERE subject_id='revoke-race'")
             conn.execute("DELETE FROM feishu_subjects WHERE subject_id='revoke-race'")
 
 
@@ -3010,8 +3009,8 @@ def test_record_updates_use_database_timestamps_without_relaxing_acl(env: Enviro
 
 
 @pytest.mark.integration
-def test_regex_grant_sources_reconcile_and_respect_explicit_revocation(env: Environment) -> None:
-    from gateway.admin.grant_service import exclude_automatic, grant_objects
+def test_regex_grant_sources_reconcile_all_matching_objects(env: Environment) -> None:
+    from gateway.admin.grant_service import grant_objects
     from gateway.regex_grants import reconcile
     from gateway.schemas import ObjectRef
 
@@ -3113,24 +3112,22 @@ def test_regex_grant_sources_reconcile_and_respect_explicit_revocation(env: Envi
                     approval_id=None,
                 )
                 assert changes.created == [] and len(changes.attached) == 1
-            owner.execute("UPDATE regex_grant_rules SET active_pattern=NULL WHERE id=%s", (rule_a,))
-            owner.execute("UPDATE catalog_sync_state SET status='failed'")
+            owner.execute(
+                "UPDATE object_grants SET revoked_at=now(), explicitly_revoked=true "
+                "WHERE subject_id=%s AND revoked_at IS NULL",
+                (subject,),
+            )
+            owner.execute(
+                "UPDATE regex_grant_rules SET last_snapshot_at=NULL WHERE subject_id=%s", (subject,)
+            )
             owner.commit()
+            assert grants() == (0, 2)
             with Session(engine) as session, session.begin():
                 reconcile(session, settings)
-            assert grants() == (1, 2)
-            with Session(engine) as session, session.begin():
-                exclude_automatic(session, ("group", subject, "pilot", "orders"))
-            assert grants() == (1, 0)  # The independent manual source remains.
-            owner.execute("UPDATE catalog_sync_state SET status='ok', last_success_at=now()")
-            owner.commit()
-            with Session(engine) as session, session.begin():
-                reconcile(session, settings)
-            assert grants() == (1, 0)
+            assert grants() == (1, 2)  # A successful scan reauthorizes every matching object.
         finally:
             engine.dispose()
             owner.execute("DELETE FROM regex_grant_rules WHERE subject_id=%s", (subject,))
-            owner.execute("DELETE FROM regex_grant_exclusions WHERE subject_id=%s", (subject,))
             owner.execute("DELETE FROM object_grants WHERE subject_id=%s", (subject,))
             owner.execute("DELETE FROM feishu_subjects WHERE subject_id=%s", (subject,))
 
@@ -3291,6 +3288,10 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
         assert pilot.get(route)["items"][0]["oa_error"] == "oa_instance_mismatch"
         pilot.execute(context=context, token=token, expected=403)
         stub.corrupt = False
+        management.execute(
+            "UPDATE gateway.catalog_sync_state SET status='ok', last_success_at=now(), "
+            "attempted_rules_revision=(SELECT revision FROM gateway.catalog_settings)"
+        )
         management.execute("""ALTER TABLE gateway.audit_events ADD CONSTRAINT test_regex_audit_failure
                            CHECK (action <> 'grant.regex_source_added') NOT VALID""")
         try:
@@ -3325,31 +3326,14 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
                 if row["object_name"] == "regex_new_orders"
             )
             pilot.delete(f"object-grants/{order_grant['id']}")
-            time.sleep(1.2)
-            pilot.execute(sql, context=context, token=token, expected=403)
-            item = f"{route}/{rule['id']}"
-            pilot.post(f"{item}/restore", {"object_name": "regex_new_orders"}, status=200)
-            pilot.execute(sql, context=context, token=token)
-            pilot.delete(
-                f"object-grants/{order_grant['id']}"
-            )  # Retrying an old explicit revoke is safe.
-            pilot.execute(sql, context=context, token=token)
-            restored_id = next(
-                row["id"]
-                for row in pilot.get(grants)["items"]
-                if row["object_name"] == "regex_new_orders"
-            )
-            business.execute("ALTER TABLE pilot.regex_new_orders RENAME TO regex_unmatched")
-            for _ in range(60):
-                if not any(row["id"] == restored_id for row in pilot.get(grants)["items"]):
+            for _ in range(40):
+                if any(
+                    row["object_name"] == "regex_new_orders" for row in pilot.get(grants)["items"]
+                ):
                     break
                 time.sleep(0.1)
-            assert not any(row["id"] == restored_id for row in pilot.get(grants)["items"])
-            pilot.delete(f"object-grants/{restored_id}")  # A stale UI read must still exclude it.
-            assert any(
-                row["object_name"] == "regex_new_orders"
-                for row in pilot.get(f"{item}/exclusions")["items"]
-            )
+            pilot.execute(sql, context=context, token=token)
+            business.execute("ALTER TABLE pilot.regex_new_orders RENAME TO regex_unmatched")
             business.execute("ALTER TABLE pilot.regex_unmatched RENAME TO regex_new_orders")
             agent_headers = {"Authorization": f"Bearer {token}"}
             request_path = "/api/agent/approvals"
@@ -3412,6 +3396,7 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
             assert (
                 agent_detail["requested_by"] is None and agent_detail["requested_by_name"] is None
             )
+            item = f"{route}/{rule['id']}"
             pilot.delete(item)
             pilot.execute(context=context, token=token, expected=403)
             expected_applicant = newer
@@ -3485,29 +3470,21 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
 
 
 @pytest.mark.integration
-def test_subject_regex_migration_preserves_app_exclusions(env: Environment) -> None:
-    migration = Path(__file__).resolve().parents[1] / "migrations" / "034_subject_regex_grants.sql"
+def test_regex_grant_exclusions_migration_removed_legacy_table(env: Environment) -> None:
     with psycopg.connect(env.migration_dsn) as conn:
-        conn.execute("SET LOCAL search_path = gateway, pg_catalog")
-        conn.execute("INSERT INTO feishu_subjects VALUES ('group', 'legacy-regex', 'Legacy')")
-        conn.execute("""
-            INSERT INTO regex_grant_exclusions (subject_type, subject_id, app_id, schema, object_name)
-            VALUES ('group', 'legacy-regex', 'cli_a', 'pilot', 'orders'),
-                   ('group', 'legacy-regex', 'cli_b', 'pilot', 'orders')
-        """)
-        conn.execute(migration.read_text(encoding="utf-8"))
-        assert conn.execute("""
-            SELECT app_id FROM regex_grant_exclusions
-            WHERE subject_id='legacy-regex' AND schema='pilot' AND object_name='orders'
-            ORDER BY app_id
-        """).fetchall() == [("",), ("cli_a",), ("cli_b",)]
-        conn.rollback()
+        assert conn.execute("SELECT to_regclass('gateway.regex_grant_exclusions')").fetchone() == (
+            None,
+        )
 
 
 @pytest.mark.integration
 def test_owner_regex_rule_does_not_require_oa(env: Environment) -> None:
     settings = replace(
-        env.settings, feishu_oa=None, regex_grant_oa_enabled=False, regex_grant_schemas=("pilot",)
+        env.settings,
+        feishu_oa=None,
+        regex_grant_oa_enabled=False,
+        regex_grant_schemas=("pilot",),
+        catalog_sync_interval_seconds=1,
     )
     app = create_app(settings)
     group = "oc_" + uuid4().hex
@@ -3544,18 +3521,19 @@ def test_owner_regex_rule_does_not_require_oa(env: Environment) -> None:
         assert pilot.get(f"{route}/{rule['id']}/requests")["total"] == 0
         pilot.execute(context=context, token=token)
         pilot.execute(context={**context, "app_id": "cli_regex_other"}, token=other)
-        item = f"{route}/{rule['id']}"
-        obj = {"object_name": "orders"}
-        pilot.post(f"{item}/exclude", obj, status=204)
-        assert pilot.get(f"{item}/exclusions")["items"][0]["object_name"] == "orders"
+        grant = pilot.get(f"feishu-subjects/group/{group}/object-grants")["items"][0]
+        pilot.delete(f"object-grants/{grant['id']}")
+        for _ in range(40):
+            if pilot.get(f"feishu-subjects/group/{group}/object-grants")["items"]:
+                break
+            time.sleep(0.1)
+        pilot.execute(context=context, token=token)
         overlap = pilot.post(route, body, status=201).json()
         pilot.delete(f"{route}/{overlap['id']}")
         assert (
             pilot.post(f"{route}/preview", body, status=200).json()["items"][0]["state"]
-            == "excluded"
+            == "effective"
         )
-        pilot.execute(context=context, token=token, expected=403)
-        pilot.post(f"{item}/restore", obj, status=200)
         pilot.execute(context=context, token=token)
         with pilot.as_role("owner") as headers:
             change = client.patch(

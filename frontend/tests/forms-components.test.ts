@@ -16,13 +16,10 @@ const mocks = vi.hoisted(() => {
       revokeGrant: vi.fn(),
       revokeSubjectGrants: vi.fn(),
       regexGrantRules: vi.fn(),
-      regexGrantExclusions: vi.fn(),
       regexGrantRequests: vi.fn(),
       createRegexGrantRule: vi.fn(),
       changeRegexGrantRule: vi.fn(),
       disableRegexGrantRule: vi.fn(),
-      excludeRegexGrant: vi.fn(),
-      restoreRegexGrant: vi.fn(),
     },
     session: {
       read: vi.fn((operation: () => Promise<unknown>) => Promise.resolve(operation())),
@@ -212,7 +209,6 @@ describe('DirectObjectGrantForm and GrantedSubjectObjects', () => {
       manual_source: true,
       regex_rule_ids: [],
       approval_id: null,
-      automatic_excluded: false,
       updated_at: null,
       revoked_at: null,
       created_at: '',
@@ -231,7 +227,7 @@ describe('DirectObjectGrantForm and GrantedSubjectObjects', () => {
 })
 
 describe('RegexGrantRules', () => {
-  it('loads, previews, edits, excludes and disables regex rules', async () => {
+  it('loads, previews, edits and disables regex rules', async () => {
     const rule = {
       id: 'rule-1',
       subject_type: 'person',
@@ -254,7 +250,6 @@ describe('RegexGrantRules', () => {
       schemas: ['pilot'],
       app_id: 'cli_fixture',
     })
-    mocks.api.regexGrantExclusions.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 })
     mocks.api.regexGrantRequests.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 })
     mocks.api.previewRegexGrants.mockResolvedValue({
       items: [{ object_name: 'orders', state: 'will_grant' }],
@@ -264,7 +259,6 @@ describe('RegexGrantRules', () => {
     })
     mocks.api.createRegexGrantRule.mockResolvedValue(undefined)
     mocks.api.disableRegexGrantRule.mockResolvedValue(undefined)
-    mocks.api.excludeRegexGrant.mockResolvedValue(undefined)
     const wrapper = mount(RegexGrantRules, {
       props: { open: true, subject },
       global: {
@@ -295,19 +289,14 @@ describe('RegexGrantRules', () => {
       schema: 'pilot',
       pattern: '^orders$',
     })
-    vm.markExclusion('orders', true)
     await vm.submit()
     expect(mocks.api.createRegexGrantRule.mock.calls.at(-1)?.[1]).toEqual({
       schema: 'pilot',
       pattern: '^orders$',
-      exclude_objects: ['orders'],
     })
     vm.startAction({ kind: 'disable', rule })
     await vm.perform(new AbortController().signal)
     vm.acted()
-    vm.startAction({ kind: 'exclude', rule, object: 'orders' })
-    await vm.perform(new AbortController().signal)
-    expect(mocks.api.excludeRegexGrant).toHaveBeenCalled()
     await vm.showDetails(rule)
     expect(vm.details.id).toBe('rule-1')
   })

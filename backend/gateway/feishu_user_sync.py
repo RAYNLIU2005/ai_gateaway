@@ -127,17 +127,9 @@ def register_mapping(
              AND current.schema=old.schema
              AND current.object_name=old.object_name AND current.revoked_at IS NULL
             WHERE old.subject_type='person' AND old.subject_id=%s AND old.revoked_at IS NULL
-            UNION ALL
-            SELECT 1
-            FROM regex_grant_exclusions old
-            JOIN regex_grant_exclusions current
-              ON current.subject_type='person' AND current.subject_id=%s
-             AND current.app_id=old.app_id AND current.schema=old.schema
-             AND current.object_name=old.object_name
-            WHERE old.subject_type='person' AND old.subject_id=%s
             LIMIT 1
             """,
-            (identity.union_id, ctx.sender_open_id, identity.union_id, ctx.sender_open_id),
+            (identity.union_id, ctx.sender_open_id),
         ).fetchone()
         if conflict is not None:
             raise ApiError(409, "mapping_identity_conflict", "Existing personal subjects conflict")

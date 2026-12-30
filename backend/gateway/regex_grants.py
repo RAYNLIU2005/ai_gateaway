@@ -10,9 +10,7 @@ from sqlalchemy.orm import Session
 
 from .admin.grant_service import detach_sources, eligible_objects, system_event
 from .admin.models import (
-    SUBJECT_EXCLUSION_SCOPE,
     ObjectGrant,
-    RegexGrantExclusion,
     RegexGrantRule,
     RegexGrantSource,
 )
@@ -24,21 +22,7 @@ BATCH_SIZE = 200
 
 
 def rule_matches(session: Session, rule: RegexGrantRule, pattern: str) -> list[str]:
-    excluded = set(
-        session.scalars(
-            select(RegexGrantExclusion.object_name).where(
-                RegexGrantExclusion.subject_type == rule.subject_type,
-                RegexGrantExclusion.subject_id == rule.subject_id,
-                RegexGrantExclusion.app_id == (rule.app_id or SUBJECT_EXCLUSION_SCOPE),
-                RegexGrantExclusion.schema == rule.schema,
-            )
-        )
-    )
-    return [
-        name
-        for name, _kind in eligible_objects(session, rule.schema, pattern)
-        if name not in excluded
-    ]
+    return [name for name, _kind in eligible_objects(session, rule.schema, pattern)]
 
 
 def accept_sources(

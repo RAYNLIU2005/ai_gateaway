@@ -34,7 +34,6 @@ describe('ObjectGrants', () => {
       manual_source: true,
       approval_id: null,
       regex_rule_ids: ['rule-1'],
-      automatic_excluded: false,
       status: 'effective',
       created_at: '2026-12-24T00:00:00Z',
       updated_at: null,
