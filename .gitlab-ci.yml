@@ -53,16 +53,7 @@ deploy-gateway-production:
     APP_DEPLOY_HOST: "10.100.23.137"
     APP_DEPLOY_USER: "root"
   script:
-    - |
-      ssh "${APP_DEPLOY_USER}@${APP_DEPLOY_HOST}" '
-        set -e
-        cd /opt/docker-compose/ai-chat-gateway
-        test "$(git branch --show-current)" = "master"
-        git pull --ff-only origin master
-        git log -1 --oneline
-
-        ./scripts/trigger-gateway-production.sh
-      '
+    - ./scripts/trigger-gateway-production.sh
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
   resource_group: ai-chat-gateway-production
