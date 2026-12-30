@@ -16,6 +16,23 @@ from .identity import Directory
 from .schemas import ObjectRef
 
 
+def error_detail(exc: Exception) -> str:
+    if isinstance(exc, ApiError):
+        detail = exc.message
+    elif isinstance(exc, psycopg.Error):
+        diagnostic = exc.diag
+        fields = [
+            getattr(diagnostic, name, None)
+            for name in ("message_primary", "message_detail", "message_hint")
+        ]
+        detail = " | ".join(field for field in fields if field) or str(exc)
+        if exc.sqlstate:
+            detail = f"SQLSTATE {exc.sqlstate}: {detail}"
+    else:
+        detail = str(exc)
+    return detail or "No further details available"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="SQL gateway management operations")
     subcommands = parser.add_subparsers(dest="command", required=True)
@@ -102,9 +119,8 @@ def main() -> None:
                 )
         print("Management setup operation succeeded")
     except (ApiError, KeyError, ValueError, psycopg.Error) as exc:
-        # Avoid printing raw driver/validation diagnostics, which can include secrets.
         print(
-            f"Management operation failed ({type(exc).__name__}). Check configuration and privileges.",
+            f"Management operation failed ({type(exc).__name__}): {error_detail(exc)}",
             file=sys.stderr,
         )
         raise SystemExit(1) from None

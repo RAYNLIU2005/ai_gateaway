@@ -217,10 +217,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 config.feishu_tenant_key,
                 config.management_schema,
             )
-            # Fail startup when the business database cannot establish the
-            # read-only pool. A live management connection alone is not enough
-            # to serve SQL execution requests.
-            await business.open(wait=True)
+            # Start the pool without blocking application startup. Readiness
+            # probes verify that the business database can be acquired before
+            # the service is considered healthy.
+            await business.open()
             app.state.services = Services(
                 config,
                 Directory(config),
