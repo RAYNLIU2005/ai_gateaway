@@ -84,13 +84,9 @@ def check_app_permissions(
         if (app.tenant_key, app.source_id) != (settings.feishu_tenant_key, settings.source_id):
             raise ApiError(403, "source_scope_mismatch", "Application is outside the gateway scope")
         ciphertext = app.app_secret_ciphertext
-    secret = (
-        open_app_secret(settings, app_id, ciphertext)
-        if ciphertext is not None
-        else settings.feishu_mapping_secrets.get(app_id)
-    )
-    if secret is None:
+    if ciphertext is None:
         raise ApiError(409, "feishu_credentials_missing", "No credentials for this Feishu app")
+    secret = open_app_secret(settings, app_id, ciphertext)
 
     client = FeishuHTTPClient(app_id, secret, "app_permissions")
     try:

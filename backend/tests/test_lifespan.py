@@ -29,7 +29,6 @@ def test_lifespan_does_not_wait_for_business_pool(monkeypatch):
         Settings,
         SimpleNamespace(
             ldap_plaintext_enabled=False,
-            feishu_mapping_secrets={},
             management_schema="gateway",
             feishu_tenant_key="tenant",
             execution_concurrency=1,

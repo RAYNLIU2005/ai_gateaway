@@ -79,8 +79,6 @@ class Settings:
     regex_grant_schemas: tuple[str, ...] = ()
     regex_grant_oa_enabled: bool = False
     app_registry_required: bool = False
-    feishu_mapping_apps: tuple[str, ...] = ()
-    feishu_mapping_secrets: dict[str, str] = field(default_factory=dict, repr=False)
 
     feishu_app_secret_key: str | None = field(default=None, repr=False)
     feishu_app_secret_cipher: Fernet | None = field(
@@ -98,16 +96,6 @@ class Settings:
         validate_management_schema(self.management_schema)
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", self.feishu_tenant_key):
             raise ValueError("Invalid GATEWAY_FEISHU_TENANT_KEY")
-        if self.feishu_mapping_apps:
-            if len(set(self.feishu_mapping_apps)) != len(self.feishu_mapping_apps) or any(
-                not re.fullmatch(r"cli_[A-Za-z0-9_-]{1,124}", app)
-                for app in self.feishu_mapping_apps
-            ):
-                raise ValueError("Invalid Feishu user mapping application allowlist")
-        if self.feishu_mapping_secrets.keys() != set(self.feishu_mapping_apps) or not all(
-            self.feishu_mapping_secrets.values()
-        ):
-            raise ValueError("Each Feishu mapping app requires its own contact API secret")
         if self.regex_grant_oa_enabled and self.feishu_oa is None:
             raise ValueError("Regex grant OA requires Feishu OA")
         if len(set(self.regex_grant_schemas)) != len(self.regex_grant_schemas) or any(
@@ -245,11 +233,6 @@ class Settings:
                 object_widget_id=require("GATEWAY_FEISHU_APPROVAL_OBJECT_WIDGET_ID"),
                 poll_seconds=number("GATEWAY_FEISHU_OA_POLL_SECONDS", 30),
             )
-        mapping_apps = tuple(
-            value.strip()
-            for value in os.getenv("GATEWAY_FEISHU_MAPPING_APPS", "").split(",")
-            if value.strip()
-        )
         return cls(
             feishu_oa=oa,
             app_registry_required=boolean("GATEWAY_APP_REGISTRY_REQUIRED", "false"),
@@ -260,11 +243,7 @@ class Settings:
                 if value.strip()
             ),
             feishu_tenant_key=require("GATEWAY_FEISHU_TENANT_KEY"),
-            feishu_mapping_apps=mapping_apps,
             feishu_app_secret_key=os.getenv("GATEWAY_FEISHU_APP_SECRET_KEY") or None,
-            feishu_mapping_secrets={
-                app: require(f"GATEWAY_FEISHU_MAPPING_APP_SECRET_{app}") for app in mapping_apps
-            },
             management_dsn=database_dsn("MANAGEMENT"),
             management_schema=os.getenv("GATEWAY_MANAGEMENT_DB_SCHEMA", "public"),
             execution_dsn=database_dsn("EXECUTION"),

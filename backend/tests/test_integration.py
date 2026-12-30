@@ -3771,14 +3771,9 @@ def test_shared_personal_authorization(
     admin_token = secrets.token_urlsafe(32)
     schema = env.settings.management_schema
     assert schema == "gateway"
+    secret_key = Fernet.generate_key().decode()
     with TestClient(
-        create_app(
-            replace(
-                env.settings,
-                feishu_mapping_apps=(primary_app, secondary_app),
-                feishu_mapping_secrets=secrets_by_app,
-            )
-        ),
+        create_app(replace(env.settings, feishu_app_secret_key=secret_key)),
         base_url="http://127.0.0.1:8000",
         client=("127.0.0.19", 50000),
     ) as client:
@@ -3803,10 +3798,30 @@ def test_shared_personal_authorization(
                     ).hexdigest(),
                 ),
             )
+            cipher = Fernet(secret_key)
             for app_id, sid, obj, kind in (
                 (primary_app, primary_id, "orders", "table"),
                 (secondary_app, secondary_id, "order_summary", "view"),
             ):
+                db.execute(
+                    "INSERT INTO gateway.gateway_apps "
+                    "(app_id,tenant_key,display_name,category,source_id,status,"
+                    "enabled_capabilities,created_by,updated_by,app_secret_ciphertext) "
+                    "VALUES (%s,%s,%s,'未分类',%s,'enabled',%s,%s,%s,%s)",
+                    (
+                        app_id,
+                        env.settings.feishu_tenant_key,
+                        app_id,
+                        env.settings.source_id,
+                        ["list_tables", "query_sql", "metadata_read"],
+                        seed_owner,
+                        seed_owner,
+                        cipher.encrypt(
+                            f"{env.settings.feishu_tenant_key}\0{app_id}\0"
+                            f"{secrets_by_app[app_id]}".encode()
+                        ),
+                    ),
+                )
                 token = "qgw_" + secrets.token_urlsafe(32)
                 tokens[app_id] = token
                 db.execute(
@@ -4140,12 +4155,10 @@ def test_gateway_app_registry(env: Environment) -> None:
 @pytest.mark.integration
 def test_gateway_app_permission_check(env: Environment, monkeypatch: pytest.MonkeyPatch) -> None:
     app_id, legacy_id, unconfigured_id = (f"cli_scope_{uuid4().hex[:12]}" for _ in range(3))
-    app_secret, legacy_secret, tenant_token = (secrets.token_urlsafe(32) for _ in range(3))
+    app_secret, tenant_token = (secrets.token_urlsafe(32) for _ in range(2))
     settings = replace(
         env.settings,
         feishu_app_secret_key=Fernet.generate_key().decode(),
-        feishu_mapping_apps=(app_id, legacy_id),
-        feishu_mapping_secrets={app_id: legacy_secret, legacy_id: legacy_secret},
     )
     calls: list[str] = []
     scope_path = "https://open.feishu.cn/open-apis/application/v6/scopes"
@@ -4173,10 +4186,7 @@ def test_gateway_app_permission_check(env: Environment, monkeypatch: pytest.Monk
         )
         assert isinstance(req.data, bytes)
         payload = json.loads(req.data)
-        assert (
-            payload["app_secret"]
-            == {app_id: app_secret, legacy_id: legacy_secret}[payload["app_id"]]
-        )
+        assert payload["app_id"] == app_id and payload["app_secret"] == app_secret
         data = (
             {"code": 10003}
             if auth_rejected
@@ -4220,9 +4230,8 @@ def test_gateway_app_permission_check(env: Environment, monkeypatch: pytest.Monk
         assert pilot.post(check, {}, status=200).json() == {"scopes": scopes}
         assert calls[-1] == scope_path
         assert pilot.get(app_path) == before
-        assert pilot.post(f"gateway-apps/{legacy_id}/check-permissions", {}, status=200).json() == {
-            "scopes": scopes
-        }
+        legacy_failure = pilot.post(f"gateway-apps/{legacy_id}/check-permissions", {}, status=409)
+        assert legacy_failure.json()["error"]["code"] == "feishu_credentials_missing"
 
         scope_response = {
             "code": 0,

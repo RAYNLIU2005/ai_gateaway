@@ -132,7 +132,7 @@ def patch_subject(
 
 def name_source(
     session: Session, request: Request, subject_type: s.SubjectType, subject_id: str
-) -> tuple[str, str, bytes | None]:
+) -> tuple[str, str, bytes]:
     sv = services(request)
     if subject_type == "person":
         source = """SELECT app_id, open_id AS lookup_id, verified_at AS observed_at
@@ -157,7 +157,7 @@ def name_source(
         },
     )
     for row in rows:
-        if row.app_secret_ciphertext is not None or row.app_id in sv.feishu_contacts:
+        if row.app_secret_ciphertext is not None:
             return row.app_id, row.lookup_id, row.app_secret_ciphertext
     raise ApiError(
         409, "feishu_name_source_unavailable", "No connected Feishu app for this subject"
@@ -176,11 +176,7 @@ def refresh_name(
         source = name_source(session, request, subject_type, subject_id)
     app_id, lookup_id, ciphertext = source
     sv = services(request)
-    contact = (
-        FeishuContactClient(app_id, open_app_secret(sv.settings, app_id, ciphertext))
-        if ciphertext is not None
-        else sv.feishu_contacts[app_id]
-    )
+    contact = FeishuContactClient(app_id, open_app_secret(sv.settings, app_id, ciphertext))
     if subject_type == "person":
         identity = contact.lookup(lookup_id, require_name=True)
         if identity.union_id != subject_id:

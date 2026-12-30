@@ -16,7 +16,6 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.pool import NullPool
 
 from .config import Settings, validate_management_schema
-from .feishu_user_sync import FeishuContactClient
 
 if TYPE_CHECKING:
     from .identity import Directory
@@ -61,7 +60,6 @@ class Services:
     execution: ExecutionPool
     execution_slots: asyncio.Semaphore
     management_engine: Engine
-    feishu_contacts: dict[str, FeishuContactClient]
 
 
 def management_options(settings: Settings) -> str:
@@ -112,9 +110,7 @@ def execution_pool(settings: Settings) -> ExecutionPool:
             "connect_timeout": 3,
         },
         name="gateway-business",
-        # Keep one connection established so startup and readiness can detect
-        # an unavailable business database before accepting execution traffic.
-        min_size=1,
+        min_size=0,
         max_size=settings.execution_concurrency,
         max_waiting=settings.execution_concurrency,
         timeout=2,

@@ -250,7 +250,6 @@ def sync_feishu_subject(
     ctx: FeishuContext,
     capability: AppCapability | None,
 ) -> ApiError | None:
-    contact = sv.feishu_contacts.get(ctx.app_id)
     try:
         with sv.management.connection() as conn:
             token = lookup_agent_token(conn, authorization)
@@ -261,7 +260,7 @@ def sync_feishu_subject(
                 (ctx.app_id,),
             ).fetchone()
             ciphertext = credential["app_secret_ciphertext"] if credential else None
-            if ciphertext is None and contact is None:
+            if ciphertext is None:
                 return None
             if capability is not None:
                 check_app(conn, sv.settings, ctx, capability)
@@ -281,10 +280,8 @@ def sync_feishu_subject(
             ).fetchone():
                 return None
         # Release the connection before making outbound HTTP requests.
-        if ciphertext is not None:
-            secret = open_app_secret(sv.settings, ctx.app_id, ciphertext)
-            contact = FeishuContactClient(ctx.app_id, secret)
-        assert contact is not None
+        secret = open_app_secret(sv.settings, ctx.app_id, ciphertext)
+        contact = FeishuContactClient(ctx.app_id, secret)
         identity = contact.lookup(ctx.sender_open_id) if ctx.chat_type == "p2p" else None
         group_identity = contact.lookup_group(ctx.chat_id) if ctx.chat_type == "group" else None
         with sv.management.connection() as conn:
