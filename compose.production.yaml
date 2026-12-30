@@ -1,7 +1,7 @@
 services:
   backend:
-    image: &backend-image ${GATEWAY_BACKEND_IMAGE:?Set the backend image from the build job}
+    image: &backend-image ${GATEWAY_BACKEND_IMAGE:?Set the backend image in .env}
   migration:
     image: *backend-image
   frontend:
-    image: ${GATEWAY_FRONTEND_IMAGE:?Set the frontend image from the build job}
+    image: ${GATEWAY_FRONTEND_IMAGE:?Set the frontend image in .env}

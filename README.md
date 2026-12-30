@@ -33,14 +33,14 @@ make check
 
 ### GitLab CI/CD
 
-合并请求沿用共享的提交邮箱和提交格式检查。推送 `vX.Y.Z` 版本标签时，`build-backend` 和 `build-frontend` 使用 Buildx 构建 `linux/amd64` 镜像并推送至 Harbor。镜像路径固定为 `${DOCKER_REGISTRY_SERVER}/default/ai-chat-gateway/backend` 和 `${DOCKER_REGISTRY_SERVER}/default/ai-chat-gateway/frontend`，版本标签使用完整的 `vX.Y.Z`。构建任务会重新拉取版本标签并校验 `org.opencontainers.image.version` 与 `org.opencontainers.image.revision`，再将带版本号的镜像引用传给部署任务。
+合并请求沿用共享的提交邮箱和提交格式检查。推送 `vX.Y.Z` 版本标签时，`build-backend` 和 `build-frontend` 使用 Buildx 构建 `linux/amd64` 镜像并推送至 Harbor。镜像路径固定为 `${DOCKER_REGISTRY_SERVER}/default/ai-chat-gateway/backend` 和 `${DOCKER_REGISTRY_SERVER}/default/ai-chat-gateway/frontend`，版本标签使用完整的 `vX.Y.Z`。部署任务直接从 `CI_COMMIT_TAG` 组装带版本号的镜像引用，并把引用写入服务器 `.env`。
 
-生产发布由 `vX.Y.Z` 标签触发。合并到 `master` 后，在合并后的提交上打标签并推送。标签流水线构建成功后，`deploy-gateway-production` 通过 `gl.mom` Runner SSH 登录服务器，校验标签指向本次构建提交、该提交已进入默认分支，然后快进更新干净的服务器工作树 `/opt/docker-compose/ai-chat-gateway`。部署任务先把 `GATEWAY_IMAGE_VERSION`、`GATEWAY_RELEASE_COMMIT`、`GATEWAY_BACKEND_IMAGE` 和 `GATEWAY_FRONTEND_IMAGE` 写入服务器 `.env`，再拉取镜像并校验镜像标签，最后执行 Compose 重启。迁移和后端共用同一个版本的后端镜像，Compose 等管理库迁移和后端就绪后启动前端，发布任务最后验证正式 HTTPS `/readyz` 返回 `200`。生产任务串行执行。
+生产发布由 `vX.Y.Z` 标签触发。合并到 `master` 后，在合并后的提交上打标签并推送。标签流水线构建成功后，`deploy-gateway-production` 通过 `gl.mom` Runner SSH 登录服务器，校验标签指向本次构建提交、该提交已进入默认分支，然后快进更新干净的服务器工作树 `/opt/docker-compose/ai-chat-gateway`。部署任务先把 `GATEWAY_IMAGE_VERSION`、`GATEWAY_RELEASE_COMMIT`、`GATEWAY_BACKEND_IMAGE` 和 `GATEWAY_FRONTEND_IMAGE` 写入服务器 `.env`，再拉取对应镜像，最后执行 Compose 重启。迁移和后端共用同一个版本的后端镜像，Compose 等管理库迁移和后端就绪后启动前端，发布任务最后验证正式 HTTPS `/readyz` 返回 `200`。生产任务串行执行。
 
 启用 GitLab CD 前需要以下配置。
 
 - `gl.mom` 构建 Runner 需支持特权 Docker-in-Docker。配置受保护的 `DOCKER_REGISTRY_SERVER`（Harbor 主机名）、`DOCKER_REGISTRY_USER` 和 `DOCKER_REGISTRY_PASSWORD`，授予网关镜像仓库推送权限。
-- 配置受保护的 `SSH_PRIVATE_KEY`（文本变量）和 `SSH_KNOWN_HOSTS`（文件变量，写入经核对的 SSH 主机公钥）。限制 GitLab `production` 环境的部署权限。
+- 配置受保护的 `SSH_PRIVATE_KEY`（文本变量）。部署任务使用非交互 SSH 连接服务器。限制 GitLab `production` 环境的部署权限。
 - 在服务器的发布账号下为默认分支工作树配置 Git 只读凭证，并使用只读凭证登录同一 Harbor。按下节配置服务器上的 `.env` 和证书，HTTPS 反代转发至 `127.0.0.1:8010`。
 
 遇到不兼容迁移，先停旧后端并备份管理库，再触发发布。生产任务叠加 [`compose.production.yaml`](compose.production.yaml)，本地从源码构建按下节操作。

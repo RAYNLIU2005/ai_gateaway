@@ -1,4 +1,7 @@
 FROM node:22-bookworm-slim AS swagger
+
+ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+
 WORKDIR /swagger
 COPY swagger/package.json swagger/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts

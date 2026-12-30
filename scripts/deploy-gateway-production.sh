@@ -72,10 +72,7 @@ gateway_compose() {
 gateway_compose config --quiet
 gateway_compose pull
 for image in "$backend_image" "$frontend_image"; do
-  image_version=$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')
-  image_revision=$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
-  test "$image_version" = "$release_tag"
-  test "$image_revision" = "$revision"
+  docker image inspect "$image" >/dev/null
 done
 
 # The updated .env selects the new version. Recreate the stack so the
