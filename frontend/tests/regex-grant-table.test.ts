@@ -41,3 +41,27 @@ it('以表格展示生效规则、待批表达式、对账状态和操作', asyn
     expect(html).toContain(value)
   }
 })
+
+it('显示所有者直接保存但尚未同步的表达式', async () => {
+  const rule: RegexGrantRule = {
+    id: 'pending-direct',
+    schema: 'reporting',
+    app_id: null,
+    active_pattern: null,
+    active_generation: null,
+    requested_pattern: null,
+    approved_pattern: '^sales_2026_[0-9]{2}$',
+    oa_status: null,
+    oa_error: null,
+    oa_instance_code: null,
+    last_sync_at: null,
+    last_sync_error: null,
+    schema_allowed: true,
+    catalog_status: 'failed',
+  }
+  const html = await renderToString(
+    createSSRApp({ render: () => h(RegexGrantTable, { rules: [rule] }) }),
+  )
+  expect(html).toContain('待同步：')
+  expect(html).toContain('^sales_2026_[0-9]{2}$')
+})

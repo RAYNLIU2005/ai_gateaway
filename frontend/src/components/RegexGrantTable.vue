@@ -43,7 +43,15 @@ defineSlots<{ actions(props: { rule: RegexGrantRule }): unknown }>()
             >
               申请：<code>{{ rule.requested_pattern }}</code>
             </p>
-            <span v-if="!rule.active_pattern && !rule.requested_pattern">—</span>
+            <p
+              v-else-if="!rule.active_pattern && rule.approved_pattern"
+              class="text-muted-foreground"
+            >
+              待同步：<code>{{ rule.approved_pattern }}</code>
+            </p>
+            <span v-if="!rule.active_pattern && !rule.requested_pattern && !rule.approved_pattern"
+              >—</span
+            >
           </TableCell>
           <TableCell>{{ rule.active_generation ?? '—' }}</TableCell>
           <TableCell class="min-w-28 whitespace-normal">
