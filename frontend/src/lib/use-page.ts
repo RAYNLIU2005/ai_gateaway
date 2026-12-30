@@ -18,6 +18,7 @@ import type {
   GrantSubject,
   GrantCatalogFilter,
   Page,
+  PermissionFilter,
   SubjectType,
 } from './contracts'
 import { session } from './session'
@@ -44,6 +45,7 @@ export function usePage<K extends Collection>(
     grantSubject?: MaybeRefOrGetter<GrantSubject | undefined>
     grantCatalog?: MaybeRefOrGetter<GrantCatalogFilter | undefined>
     grantSearch?: MaybeRefOrGetter<string>
+    permissionFilter?: MaybeRefOrGetter<PermissionFilter | undefined>
     subjectType?: MaybeRefOrGetter<SubjectType | undefined>
     subjectSearch?: MaybeRefOrGetter<string>
     enabled?: MaybeRefOrGetter<boolean>
@@ -62,6 +64,7 @@ export function usePage<K extends Collection>(
   const grantSubject = computed(() => toValue(options.grantSubject))
   const grantCatalog = computed(() => toValue(options.grantCatalog))
   const grantSearch = computed(() => toValue(options.grantSearch)?.trim())
+  const permissionFilter = computed(() => toValue(options.permissionFilter))
   const catalogSearch = computed(() => toValue(options.catalogSearch)?.trim())
   const objectGrants = computed(() => toValue(options.objectGrants))
   const subjectType = computed(() => toValue(options.subjectType))
@@ -97,6 +100,7 @@ export function usePage<K extends Collection>(
               grant_subject: grantSubject.value,
               grant_catalog: grantCatalog.value,
               grant_search: grantSearch.value,
+              permission_filter: permissionFilter.value,
               subject_type: subjectType.value,
               subject_search: subjectSearch.value,
               object_grants: objectGrants.value,
@@ -132,6 +136,7 @@ export function usePage<K extends Collection>(
       grantSubject,
       grantCatalog,
       grantSearch,
+      permissionFilter,
       objectGrants,
       subjectType,
       subjectSearch,

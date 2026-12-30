@@ -423,6 +423,19 @@ describe('authorization and SQL pages', () => {
 
     const permissions = mountPage(PermissionsPage)
     const permissionVm = permissions.vm as any
+    permissionVm.subjectKeyword = ' Fixture '
+    permissionVm.subjectType = 'person'
+    permissionVm.status = 'active'
+    permissionVm.source = 'approval'
+    permissionVm.search()
+    expect(permissionVm.filters).toEqual({
+      subject_search: 'Fixture',
+      subject_type: 'person',
+      status: 'active',
+      source: 'approval',
+    })
+    permissionVm.clear()
+    expect(permissionVm.hasFilters).toBe(false)
     const row = {
       id: 'grant',
       subject_type: 'person',

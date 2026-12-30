@@ -1425,6 +1425,14 @@ def test_direct_object_grants(env: Environment) -> None:
             )
         active = grants()
         assert len(active) == 2 and all(g["approval_id"] is None for g in active)
+        filtered = pilot.get(
+            "permissions?subject_type=person&subject_search=Direct%20fixture"
+            "&status=active&source=direct"
+        )
+        assert filtered["total"] == 2 and {row["id"] for row in filtered["items"]} == {
+            row["id"] for row in active
+        }
+        assert pilot.get("permissions?subject_type=group&source=direct")["total"] == 0
         assert pilot.get("approvals")["total"] == approvals
         change = pilot.get("permission-changes")["items"][0]
         assert change["action"] == "grant.direct_created"

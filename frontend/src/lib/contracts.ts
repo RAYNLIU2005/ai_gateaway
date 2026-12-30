@@ -36,6 +36,7 @@ export interface PageQuery {
   grant_search?: string
   subject_type?: SubjectType
   subject_search?: string
+  permission_filter?: PermissionFilter
   object_grants?: ObjectGrantFilter
 }
 interface UpdatedRecord {
@@ -146,6 +147,14 @@ export interface CatalogSync extends UpdatedRecord {
 export interface ObjectGrantFilter extends ObjectRef {
   subject_type?: SubjectType
   include_inactive?: boolean
+}
+export type PermissionStatus = 'active' | 'revoked'
+export type PermissionSource = 'direct' | 'approval' | 'regex'
+export interface PermissionFilter {
+  subject_type?: SubjectType
+  subject_search?: string
+  status?: PermissionStatus
+  source?: PermissionSource
 }
 export interface Subject {
   subject_type: SubjectType

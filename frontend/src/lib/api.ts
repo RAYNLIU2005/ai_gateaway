@@ -209,6 +209,13 @@ export function list<K extends Collection>(
     if (query.subject_type) params.set('subject_type', query.subject_type)
     if (query.subject_search) params.set('search', query.subject_search)
   }
+  if (collection === 'permissions' && query.permission_filter) {
+    const { subject_type, subject_search, status, source } = query.permission_filter
+    if (subject_type) params.set('subject_type', subject_type)
+    if (subject_search) params.set('subject_search', subject_search)
+    if (status) params.set('status', status)
+    if (source) params.set('source', source)
+  }
   if (collection === 'object-catalog/grants' && query.object_grants) {
     const { schema, object_name, subject_type, include_inactive } = query.object_grants
     params.set('schema', schema)

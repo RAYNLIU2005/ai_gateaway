@@ -1,16 +1,23 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
-import { ArrowUpRight, Plus } from '@lucide/vue'
+import { ArrowUpRight, Plus, Search } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
+import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import RecordLink from '@/components/RecordLink.vue'
 import RecordSheet from '@/components/RecordSheet.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
-import type { Permission } from '@/lib/contracts'
+import type {
+  Permission,
+  PermissionFilter,
+  PermissionSource,
+  PermissionStatus,
+  SubjectType,
+} from '@/lib/contracts'
 import {
   displayTime,
   grantSourceLabel,
@@ -23,7 +30,13 @@ import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 import { objectLabel } from '@/lib/validation'
 
-const records = usePage('permissions')
+const subjectKeyword = ref('')
+const subjectType = ref<SubjectType | ''>('')
+const status = ref<PermissionStatus | ''>('')
+const source = ref<PermissionSource | ''>('')
+const filters = shallowRef<PermissionFilter>({})
+const hasFilters = computed(() => Object.values(filters.value).some(Boolean))
+const records = usePage('permissions', { permissionFilter: () => filters.value })
 const canApply = computed(() => may('applyGrant'))
 const canRevoke = computed(() => may('revokeGrant'))
 const selected = shallowRef<Permission | null>(null)
@@ -31,6 +44,15 @@ const revoking = shallowRef<Permission | null>(null)
 const open = ref(false)
 const revokeOpen = ref(false)
 const notice = ref('')
+const statusLabels: Record<PermissionStatus, string> = {
+  active: '有效',
+  revoked: '已撤销',
+}
+const sourceLabels: Record<PermissionSource, string> = {
+  direct: '直接授权',
+  approval: '审批授权',
+  regex: '正则规则',
+}
 const columns: Column<Permission>[] = [
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
   { key: 'subject_name', title: '主体名称' },
@@ -45,6 +67,21 @@ const columns: Column<Permission>[] = [
   { key: 'created_at', title: '授权时间', value: (row) => displayTime(row.created_at) },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
+function search() {
+  filters.value = {
+    subject_search: subjectKeyword.value.trim() || undefined,
+    subject_type: subjectType.value || undefined,
+    status: status.value || undefined,
+    source: source.value || undefined,
+  }
+}
+function clear() {
+  subjectKeyword.value = ''
+  subjectType.value = ''
+  status.value = ''
+  source.value = ''
+  search()
+}
 const fields = computed(() => {
   const row = selected.value
   return row
@@ -115,9 +152,63 @@ function revoked() {
   >
     {{ notice }}
   </p>
+  <form
+    class="data-panel grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end"
+    role="search"
+    aria-label="权限记录筛选"
+    @submit.prevent="search"
+  >
+    <FieldControl
+      v-model="subjectKeyword"
+      name="permission-subject"
+      label="主体"
+      type="search"
+      placeholder="主体名称或 ID"
+      autocomplete="off"
+      :maxlength="128"
+    />
+    <label class="flex flex-col gap-2 text-sm font-medium">
+      主体类型
+      <select v-model="subjectType" name="permission-subject-type" class="field-select">
+        <option value="">全部主体类型</option>
+        <option value="person">私聊用户</option>
+        <option value="group">飞书群</option>
+      </select>
+    </label>
+    <label class="flex flex-col gap-2 text-sm font-medium">
+      状态
+      <select v-model="status" name="permission-status" class="field-select">
+        <option value="">全部状态</option>
+        <option v-for="(label, value) in statusLabels" :key="value" :value="value">
+          {{ label }}
+        </option>
+      </select>
+    </label>
+    <label class="flex flex-col gap-2 text-sm font-medium">
+      授权来源
+      <select v-model="source" name="permission-source" class="field-select">
+        <option value="">全部来源</option>
+        <option v-for="(label, value) in sourceLabels" :key="value" :value="value">
+          {{ label }}
+        </option>
+      </select>
+    </label>
+    <div class="flex flex-wrap items-center gap-2">
+      <Button type="submit" variant="outline"><Search aria-hidden="true" />筛选</Button>
+      <Button
+        type="button"
+        variant="ghost"
+        :disabled="!subjectKeyword && !subjectType && !status && !source && !hasFilters"
+        @click="clear"
+        >清除筛选</Button
+      >
+    </div>
+  </form>
   <DataTable
     label="对象授权"
-    empty="尚无授权记录。授权申请获批后会生成授权记录。"
+    :empty="
+      hasFilters ? '没有符合筛选条件的授权记录。' : '尚无授权记录。授权申请获批后会生成授权记录。'
+    "
     :source="records"
     :columns="columns"
     :item-key="(row) => row.id"

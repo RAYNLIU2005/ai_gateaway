@@ -15,6 +15,8 @@ from pydantic import (
 
 Role = Literal["owner", "operator", "approver", "auditor"]
 SubjectType = Literal["group", "person"]
+PermissionStatus = Literal["active", "revoked"]
+PermissionSource = Literal["direct", "approval", "regex"]
 ChatType = Literal["group", "p2p"]
 IDENTIFIER_PATTERN = r"^[A-Za-z0-9_.:-]{1,128}$"
 Identifier = Annotated[str, StringConstraints(pattern=IDENTIFIER_PATTERN)]

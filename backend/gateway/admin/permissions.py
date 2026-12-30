@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Request, Response
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request, Response
 from sqlalchemy import column, func, or_, select, table, text, tuple_, update
 from sqlalchemy.orm import Session
 
@@ -51,6 +53,8 @@ PERMISSION_ACTIONS = (
     "regex_rule.oa_approved",
 )
 
+PermissionSearch = Annotated[str, Query(max_length=128, pattern=r"^[^\x00]*$")]
+
 router = APIRouter()
 
 
@@ -84,13 +88,59 @@ def grant_rows():
 
 
 @router.get("/permissions", response_model=s.Page[s.PermissionRecord])
-def grants(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+def grants(
+    request: Request,
+    admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    subject_type: s.SubjectType | None = None,
+    subject_search: PermissionSearch = "",
+    status: s.PermissionStatus | None = None,
+    source: s.PermissionSource | None = None,
+):
     require(admin, *RECORD_READ_ROLES)
     query = (
         grant_rows()
         .add_columns(registered_subject_name(ObjectGrant.subject_type, ObjectGrant.subject_id))
         .order_by(ObjectGrant.created_at.desc(), ObjectGrant.id.desc())
     )
+    if subject_type is not None:
+        query = query.where(ObjectGrant.subject_type == subject_type)
+    if term := subject_search.strip():
+        keyword = func.lower(term)
+        query = query.where(
+            or_(
+                func.strpos(func.lower(ObjectGrant.subject_id), keyword) > 0,
+                func.strpos(
+                    func.lower(
+                        select(FeishuSubject.name)
+                        .where(
+                            FeishuSubject.subject_type == ObjectGrant.subject_type,
+                            FeishuSubject.subject_id == ObjectGrant.subject_id,
+                        )
+                        .scalar_subquery()
+                    ),
+                    keyword,
+                )
+                > 0,
+            )
+        )
+    if status == "active":
+        query = query.where(ObjectGrant.revoked_at.is_(None))
+    elif status == "revoked":
+        query = query.where(ObjectGrant.revoked_at.is_not(None))
+    if source == "direct":
+        query = query.where(ObjectGrant.manual_source.is_(True), ObjectGrant.approval_id.is_(None))
+    elif source == "approval":
+        query = query.where(
+            ObjectGrant.manual_source.is_(True), ObjectGrant.approval_id.is_not(None)
+        )
+    elif source == "regex":
+        query = query.where(
+            select(RegexGrantSource.grant_id)
+            .where(RegexGrantSource.grant_id == ObjectGrant.id)
+            .exists()
+        )
     return list_page(request, query, limit, offset)
 
 

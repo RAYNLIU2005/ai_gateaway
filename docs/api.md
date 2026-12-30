@@ -86,7 +86,7 @@
 | 执行令牌 | `/execution-tokens` | 查询令牌元数据和撤销令牌 |
 | 飞书主体 | `/feishu-subjects` | 登记、改名、刷新名称和查看跨应用个人映射 |
 | 对象目录 | `/object-catalog` | 查询目录、授权明细和目录排除配置 |
-| 对象授权 | `/permissions`、`/object-grants` | 查看权限、直接授权、撤销和权限变更记录 |
+| 对象授权 | `/permissions`、`/object-grants` | 查看权限、直接授权、撤销和权限变更记录。`GET /permissions` 支持 `subject_type`、`subject_search`、`status=active|revoked` 和 `source=direct|approval|regex` 筛选 |
 | 审批 | `/approvals`、`/regex-approvals` | 查询审批、发起后台申请和处理历史本地单 |
 | 正则授权 | `/feishu-subjects/{type}/{id}/regex-grant-rules` | 预览、保存、停用和维护对象排除 |
 | SQL 记录 | `/sql-requests` | 查询执行摘要、详情和所有者可读的 SQL 原文 |

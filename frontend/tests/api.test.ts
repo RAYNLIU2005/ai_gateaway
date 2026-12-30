@@ -75,6 +75,30 @@ describe('管理 API 契约', () => {
     expect(fetch.mock.calls[1]?.[0]).toBe('/api/admin/feishu-subjects/person/ou%3Atest')
   })
 
+  it('按主体、状态和授权来源在服务端筛选权限记录', async () => {
+    const fetch = vi.fn().mockResolvedValue(reply({ items: [], total: 0, limit: 20, offset: 0 }))
+    vi.stubGlobal('fetch', fetch)
+    await list('permissions', {
+      limit: 20,
+      offset: 0,
+      permission_filter: {
+        subject_type: 'person',
+        subject_search: '研发 A_%',
+        status: 'active',
+        source: 'approval',
+      },
+    })
+    const url = new URL(fetch.mock.calls[0]?.[0], 'https://example.test')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      limit: '20',
+      offset: '0',
+      subject_type: 'person',
+      subject_search: '研发 A_%',
+      status: 'active',
+      source: 'approval',
+    })
+  })
+
   it('为当前飞书主体提交所选授权 ID 和 CSRF', async () => {
     const fetch = vi.fn().mockResolvedValue(reply(undefined, 204))
     vi.stubGlobal('fetch', fetch)
