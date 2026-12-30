@@ -65,6 +65,7 @@ export type AppCapability = keyof typeof appCapabilities
 export interface GatewayApp {
   app_id: string
   display_name: string
+  category: string
   source_id: string
   status: AppStatus
   enabled_capabilities: AppCapability[]
@@ -73,6 +74,7 @@ export interface GatewayApp {
   last_call_at: string | null
 }
 export type GatewayAppCreate = Pick<GatewayApp, 'app_id' | 'display_name'> & {
+  category: string
   app_secret: string
   enabled_capabilities: AppCapability[]
 }
@@ -81,7 +83,7 @@ export interface GatewayAppCreated extends GatewayApp {
 }
 export type GatewayAppUpdate = Pick<
   GatewayApp,
-  'display_name' | 'status' | 'enabled_capabilities'
+  'display_name' | 'category' | 'status' | 'enabled_capabilities'
 > & { app_secret?: string }
 export interface GatewayAppPermissions {
   scopes: { scope_name: string; grant_status: 1 | 2; scope_type: string | null }[]
@@ -301,6 +303,16 @@ export interface Dashboard {
   }
   pending_approvals: number
   trend: { start: string; total: number }[]
+  categories?: {
+    category: string
+    total: number
+    succeeded: number
+    failed: number
+    denied: number
+    executing: number
+    timed_out: number
+    cancelled: number
+  }[]
   objects: { schema: string; object_name: string; request_count: number }[]
 }
 

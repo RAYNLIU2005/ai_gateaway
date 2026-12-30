@@ -150,6 +150,7 @@ def record_app(
         admin,
         action,
         row.app_id,
+        category=row.category,
         status=row.status,
         capabilities=row.enabled_capabilities,
     )
@@ -174,6 +175,7 @@ def create_app(payload: s.GatewayConnectionCreate, request: Request, admin: Edit
         row = GatewayApp(
             app_id=payload.app_id,
             display_name=payload.display_name,
+            category=payload.category,
             tenant_key=settings.feishu_tenant_key,
             source_id=settings.source_id,
             status="enabled" if payload.enabled_capabilities else "pending",
@@ -213,6 +215,8 @@ def update_app(app_id: s.Identifier, payload: s.GatewayAppUpdate, request: Reque
             row.app_secret_ciphertext = ciphertext
             event(session, request, admin, "app.secret_updated", app_id)
         row.display_name = payload.display_name
+        if payload.category is not None:
+            row.category = payload.category
         row.status = payload.status
         row.enabled_capabilities = sorted(payload.enabled_capabilities)
         row.updated_by = admin.id

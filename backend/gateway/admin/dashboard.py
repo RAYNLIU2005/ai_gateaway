@@ -32,6 +32,22 @@ OBJECT_COUNTS = text("""
     LIMIT :limit
 """)
 
+CATEGORY_COUNTS = text("""
+    SELECT COALESCE(NULLIF(a.category, ''), '未分类') AS category,
+           count(*) AS total,
+           count(*) FILTER (WHERE r.status = 'succeeded') AS succeeded,
+           count(*) FILTER (WHERE r.status = 'failed') AS failed,
+           count(*) FILTER (WHERE r.status = 'denied') AS denied,
+           count(*) FILTER (WHERE r.status = 'executing') AS executing,
+           count(*) FILTER (WHERE r.status = 'timed_out') AS timed_out,
+           count(*) FILTER (WHERE r.status = 'cancelled') AS cancelled
+    FROM sql_requests AS r
+    LEFT JOIN gateway_apps AS a ON a.app_id = r.app_id
+    WHERE r.created_at >= :start AND r.created_at < :end
+    GROUP BY category
+    ORDER BY total DESC, category
+""")
+
 
 @router.get("/dashboard", response_model=s.Dashboard)
 def dashboard(
@@ -55,6 +71,7 @@ def dashboard(
             .all()
         )
         objects = session.execute(OBJECT_COUNTS, {**bounds, "limit": OBJECT_LIMIT}).mappings().all()
+        categories = session.execute(CATEGORY_COUNTS, bounds).mappings().all()
         pending = session.scalar(
             select(func.count())
             .select_from(Approval)
@@ -84,5 +101,6 @@ def dashboard(
         counts=s.DashboardCounts(**counts),
         pending_approvals=pending or 0,
         trend=trend,
+        categories=[s.DashboardCategory.model_validate(dict(row)) for row in categories],
         objects=[s.DashboardObject.model_validate(dict(row)) for row in objects],
     )

@@ -87,6 +87,7 @@ const tokenNotice = ref('')
 const form = reactive({
   app_id: '',
   display_name: '',
+  category: '未分类',
   status: 'pending' as AppStatus,
   enabled_capabilities: [] as AppCapability[],
 })
@@ -110,6 +111,7 @@ const capabilities = Object.keys(appCapabilities) as AppCapability[]
 const statuses: AppStatus[] = ['pending', 'enabled', 'disabled', 'revoked']
 const appColumns: Column<GatewayApp>[] = [
   { key: 'display_name', title: '应用名称', value: (app) => app.display_name },
+  { key: 'category', title: '分类', value: (app) => app.category },
   { key: 'app_id', title: 'App ID', mono: true, value: (app) => app.app_id },
   { key: 'status', title: '查询状态', value: (app) => appStatuses[app.status] },
   {
@@ -219,7 +221,13 @@ function start(app?: GatewayApp) {
     form,
     app
       ? { ...app, enabled_capabilities: [...app.enabled_capabilities] }
-      : { app_id: '', display_name: '', status: 'pending', enabled_capabilities: [] },
+      : {
+          app_id: '',
+          display_name: '',
+          category: '未分类',
+          status: 'pending',
+          enabled_capabilities: [],
+        },
   )
   error.value = ''
   notice.value = ''
@@ -234,7 +242,7 @@ function startToken(app: GatewayApp) {
   tokenOpen.value = true
 }
 async function save(signal: AbortSignal) {
-  const { app_id, display_name, status, enabled_capabilities } = form
+  const { app_id, display_name, category, status, enabled_capabilities } = form
   error.value = ''
   if (!display_name.trim()) error.value = '请填写应用名称。'
   else if (!appTarget.value && !/^cli_[A-Za-z0-9_-]{1,124}$/.test(app_id.trim()))
@@ -252,6 +260,7 @@ async function save(signal: AbortSignal) {
           app.app_id,
           {
             display_name: display_name.trim(),
+            category: category.trim(),
             status,
             enabled_capabilities,
             ...(secret ? { app_secret: secret } : {}),
@@ -270,6 +279,7 @@ async function save(signal: AbortSignal) {
         {
           app_id: app_id.trim(),
           display_name: display_name.trim(),
+          category: category.trim(),
           app_secret: secret,
           enabled_capabilities,
         },
@@ -500,6 +510,10 @@ async function copy() {
       </div>
       <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-3">
         <div>
+          <dt class="text-muted-foreground">应用分类</dt>
+          <dd class="mt-1">{{ selectedApp.category }}</dd>
+        </div>
+        <div>
           <dt class="text-muted-foreground">查询能力</dt>
           <dd class="mt-1">
             {{
@@ -652,6 +666,14 @@ async function copy() {
       name="app-name"
       label="应用名称"
       :maxlength="100"
+      required
+    />
+    <FieldControl
+      v-model="form.category"
+      name="app-category"
+      label="应用分类"
+      :maxlength="100"
+      hint="用于首页按分类统计 SQL 执行情况。"
       required
     />
     <template v-if="appTarget"

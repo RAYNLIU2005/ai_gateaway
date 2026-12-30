@@ -171,6 +171,50 @@ const label = (start: string) => (hourly.value ? start.slice(11, 16) : start.sli
       </div>
     </section>
 
+    <section aria-labelledby="categories-heading" class="rounded-xl border bg-card p-5">
+      <h2 id="categories-heading" class="text-lg font-semibold">App 分类执行统计</h2>
+      <p class="mt-1 text-sm text-muted-foreground">
+        按应用当前分类汇总所选时间范围内的 SQL 请求状态。
+      </p>
+      <table
+        v-if="data.categories?.length"
+        class="mt-4 w-full min-w-[680px] border-collapse text-sm"
+      >
+        <caption class="sr-only">
+          按 App 分类汇总的 SQL 请求状态
+        </caption>
+        <thead class="text-muted-foreground">
+          <tr class="border-b">
+            <th scope="col" class="py-2 text-left font-medium">分类</th>
+            <th scope="col" class="px-2 py-2 text-right font-medium">总请求</th>
+            <th scope="col" class="px-2 py-2 text-right font-medium">成功</th>
+            <th scope="col" class="px-2 py-2 text-right font-medium">失败</th>
+            <th scope="col" class="px-2 py-2 text-right font-medium">拒绝</th>
+            <th scope="col" class="px-2 py-2 text-right font-medium">执行中</th>
+            <th scope="col" class="px-2 py-2 text-right font-medium">超时</th>
+            <th scope="col" class="px-2 py-2 text-right font-medium">取消</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in data.categories" :key="item.category" class="border-b last:border-0">
+            <th scope="row" class="py-2 text-left font-medium">{{ item.category }}</th>
+            <td class="px-2 py-2 text-right font-medium tabular-nums">
+              {{ number.format(item.total) }}
+            </td>
+            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.succeeded) }}</td>
+            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.failed) }}</td>
+            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.denied) }}</td>
+            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.executing) }}</td>
+            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.timed_out) }}</td>
+            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.cancelled) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else class="mt-4 rounded-md border border-dashed p-5 text-sm text-muted-foreground">
+        所选时间范围内没有 SQL 请求。
+      </p>
+    </section>
+
     <section aria-labelledby="objects-heading" class="rounded-xl border bg-card p-5">
       <h2 id="objects-heading" class="text-lg font-semibold">对象请求排行 · 已放行</h2>
       <p class="mt-1 text-sm text-muted-foreground">

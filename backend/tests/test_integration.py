@@ -1513,6 +1513,8 @@ def assert_dashboard(pilot: Pilot, grants: list[dict[str, Any]]) -> None:
     )
     yesterday = midnight - timedelta(days=1)
     grant_ids = [g["id"] for g in grants]
+    category_app_id = f"cli_dashboard_{uuid4().hex[:12]}"
+    category_request_id = uuid4().hex
     samples = [
         ("succeeded", yesterday, [*grant_ids, grant_ids[0]]),
         ("failed", yesterday + timedelta(hours=1), grant_ids[:1]),
@@ -1526,6 +1528,26 @@ def assert_dashboard(pilot: Pilot, grants: list[dict[str, Any]]) -> None:
     with psycopg.connect(pilot.env.migration_dsn) as conn:
         request_ids = [uuid4().hex for _ in samples]
         with conn.cursor() as cursor:
+            admin_row = cursor.execute(
+                "SELECT id FROM gateway.administrators ORDER BY created_at, id LIMIT 1"
+            ).fetchone()
+            assert admin_row is not None
+            admin_id = admin_row[0]
+            cursor.execute(
+                """INSERT INTO gateway.gateway_apps
+                   (app_id, tenant_key, display_name, category, source_id, status,
+                    enabled_capabilities, created_by, updated_by)
+                   VALUES (%s, %s, %s, %s, %s, 'pending', '{}', %s, %s)""",
+                (
+                    category_app_id,
+                    pilot.env.settings.feishu_tenant_key,
+                    "Dashboard category fixture",
+                    "分类联调",
+                    pilot.env.settings.source_id,
+                    admin_id,
+                    admin_id,
+                ),
+            )
             cursor.executemany(
                 "INSERT INTO gateway.sql_requests (request_id, status, created_at, grant_ids) "
                 "VALUES (%s, %s, %s, %s)",
@@ -1533,6 +1555,12 @@ def assert_dashboard(pilot: Pilot, grants: list[dict[str, Any]]) -> None:
                     (rid, status, ts, Jsonb(ids))
                     for rid, (status, ts, ids) in zip(request_ids, samples, strict=True)
                 ],
+            )
+            cursor.execute(
+                "INSERT INTO gateway.sql_requests "
+                "(request_id, app_id, status, created_at, grant_ids) "
+                "VALUES (%s, %s, 'succeeded', %s, %s)",
+                (category_request_id, category_app_id, yesterday + timedelta(hours=2), Jsonb([])),
             )
         conn.commit()
         try:
@@ -1544,16 +1572,38 @@ def assert_dashboard(pilot: Pilot, grants: list[dict[str, Any]]) -> None:
             assert data["timezone"] == "Asia/Hong_Kong"
             assert data["granularity"] == "hour"
             assert data["counts"] == {
-                "total": 6,
-                "succeeded": 1,
+                "total": 7,
+                "succeeded": 2,
                 "failed": 1,
                 "denied": 1,
                 "executing": 1,
                 "timed_out": 1,
                 "cancelled": 1,
             }
-            assert [bucket["total"] for bucket in data["trend"]] == [1, 5] + [0] * 22
+            assert [bucket["total"] for bucket in data["trend"]] == [1, 5, 1] + [0] * 21
             assert datetime.fromisoformat(data["trend"][0]["start"]) == yesterday
+            assert data["categories"] == [
+                {
+                    "category": "未分类",
+                    "total": 6,
+                    "succeeded": 1,
+                    "failed": 1,
+                    "denied": 1,
+                    "executing": 1,
+                    "timed_out": 1,
+                    "cancelled": 1,
+                },
+                {
+                    "category": "分类联调",
+                    "total": 1,
+                    "succeeded": 1,
+                    "failed": 0,
+                    "denied": 0,
+                    "executing": 0,
+                    "timed_out": 0,
+                    "cancelled": 0,
+                },
+            ]
             assert data["objects"] == [
                 {"schema": g["schema"], "object_name": g["object_name"], "request_count": count}
                 for g, count in zip(grants, (2, 1), strict=True)
@@ -1564,13 +1614,15 @@ def assert_dashboard(pilot: Pilot, grants: list[dict[str, Any]]) -> None:
             assert weekly["granularity"] == monthly["granularity"] == "day"
             assert len(weekly["trend"]) == 7 and len(monthly["trend"]) == 30
             assert len(today["trend"]) == 24
-            assert weekly["counts"]["total"] == today["counts"]["total"] + 6
+            assert weekly["counts"]["total"] == today["counts"]["total"] + 7
             assert monthly["counts"]["total"] == weekly["counts"]["total"] + 1
             assert today["pending_approvals"] == data["pending_approvals"]
         finally:
             conn.execute(
-                "DELETE FROM gateway.sql_requests WHERE request_id = ANY(%s)", (request_ids,)
+                "DELETE FROM gateway.sql_requests WHERE request_id = ANY(%s)",
+                ([*request_ids, category_request_id],),
             )
+            conn.execute("DELETE FROM gateway.gateway_apps WHERE app_id=%s", (category_app_id,))
 
 
 @pytest.mark.integration
@@ -3961,10 +4013,12 @@ def test_gateway_app_registry(env: Environment) -> None:
         pilot.owner_csrf = owner["csrf_token"]
 
         created = pilot.post(
-            "gateway-apps", {"app_id": app_id, "display_name": "Coverage app"}
+            "gateway-apps",
+            {"app_id": app_id, "display_name": "Coverage app", "category": "联调"},
         ).json()
         assert created["status"] == "pending"
         assert created["enabled_capabilities"] == []
+        assert created["category"] == "联调"
 
         def update(payload: dict[str, object], status: int = 200):
             with pilot.as_role("owner") as headers:
@@ -3982,11 +4036,13 @@ def test_gateway_app_registry(env: Environment) -> None:
         response = update(
             {
                 "display_name": "Enabled app",
+                "category": "生产查询",
                 "status": "enabled",
                 "enabled_capabilities": ["query_sql", "list_tables"],
             }
         )
         assert response.json()["enabled_capabilities"] == ["list_tables", "query_sql"]
+        assert response.json()["category"] == "生产查询"
 
         listed = pilot.get("gateway-apps")
         record = next(row for row in listed["items"] if row["app_id"] == app_id)

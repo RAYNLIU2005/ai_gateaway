@@ -91,6 +91,7 @@ FeishuAppSecret = Annotated[
 class GatewayAppCreate(Input):
     app_id: Annotated[str, StringConstraints(pattern=r"^cli_[A-Za-z0-9_-]{1,124}$")]
     display_name: Name
+    category: Name = "未分类"
 
 
 class GatewayAppUpdate(Input):
@@ -98,6 +99,7 @@ class GatewayAppUpdate(Input):
         default=None, repr=False, json_schema_extra={"writeOnly": True}
     )
     display_name: Name
+    category: Name | None = None
     status: AppStatus
     enabled_capabilities: Annotated[list[AppCapability], Field(max_length=3)]
 
@@ -105,6 +107,7 @@ class GatewayAppUpdate(Input):
 class GatewayAppRecord(Output):
     app_id: str
     display_name: str
+    category: str
     source_id: str
     status: AppStatus
     enabled_capabilities: list[AppCapability]
@@ -497,12 +500,24 @@ class DashboardObject(BaseModel):
     request_count: int
 
 
+class DashboardCategory(BaseModel):
+    category: str
+    total: int
+    succeeded: int = 0
+    failed: int = 0
+    denied: int = 0
+    executing: int = 0
+    timed_out: int = 0
+    cancelled: int = 0
+
+
 class Dashboard(BaseModel):
     timezone: str
     granularity: DashboardGranularity
     counts: DashboardCounts
     pending_approvals: int
     trend: list[DashboardBucket]
+    categories: list[DashboardCategory]
     objects: list[DashboardObject]
 
 

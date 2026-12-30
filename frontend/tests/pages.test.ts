@@ -343,6 +343,7 @@ describe('administration pages', () => {
       {
         app_id: 'cli_fixture',
         display_name: 'Fixture',
+        category: '未分类',
         app_secret: 'fixture-app-secret',
         enabled_capabilities: ['list_tables'],
       },
@@ -361,7 +362,7 @@ describe('administration pages', () => {
     const wrapper = mountPage(GatewayAppsPage)
     const vm = wrapper.vm as any
     const signal = new AbortController().signal
-    const app = { app_id: 'cli_fixture', display_name: 'Fixture' }
+    const app = { app_id: 'cli_fixture', display_name: 'Fixture', category: '未分类' }
     vm.startDelete({
       type: 'token',
       row: { ...app, id: 'token', name: 'Old', revoked_at: '2026-01-01' },
@@ -382,7 +383,12 @@ describe('administration pages', () => {
     Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
     const wrapper = mountPage(GatewayAppsPage)
     const vm = wrapper.vm as any
-    vm.startToken({ app_id: 'cli_fixture', display_name: 'Fixture App', status: 'pending' })
+    vm.startToken({
+      app_id: 'cli_fixture',
+      display_name: 'Fixture App',
+      category: '未分类',
+      status: 'pending',
+    })
     await vm.issueToken(new AbortController().signal)
     expect(vm.tokenErrors.name).toBeTruthy()
     Object.assign(vm.tokenForm, { name: 'Token', expires_in_days: '30' })

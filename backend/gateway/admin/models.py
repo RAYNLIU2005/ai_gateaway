@@ -57,6 +57,7 @@ class GatewayApp(Base):
     app_id: Mapped[str] = mapped_column(primary_key=True)
     tenant_key: Mapped[str]
     display_name: Mapped[str]
+    category: Mapped[str]
     source_id: Mapped[str]
     status: Mapped[str]
     enabled_capabilities: Mapped[list[str]] = mapped_column(ARRAY(Text()))
