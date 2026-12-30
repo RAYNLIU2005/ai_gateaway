@@ -112,7 +112,9 @@ def execution_pool(settings: Settings) -> ExecutionPool:
             "connect_timeout": 3,
         },
         name="gateway-business",
-        min_size=0,
+        # Keep one connection established so startup and readiness can detect
+        # an unavailable business database before accepting execution traffic.
+        min_size=1,
         max_size=settings.execution_concurrency,
         max_waiting=settings.execution_concurrency,
         timeout=2,

@@ -217,7 +217,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 config.feishu_tenant_key,
                 config.management_schema,
             )
-            await business.open()
+            # Fail startup when the business database cannot establish the
+            # read-only pool. A live management connection alone is not enough
+            # to serve SQL execution requests.
+            await business.open(wait=True)
             app.state.services = Services(
                 config,
                 Directory(config),
@@ -277,15 +280,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/readyz", include_in_schema=False)
-    def ready(request: Request) -> dict[str, bool]:
+    async def ready(request: Request) -> JSONResponse:
         sv = cast(Services, request.app.state.services)
-        with sv.management.connection() as conn:
-            conn.execute(
-                sql.SQL("SELECT version FROM {}.schema_migrations LIMIT 1").format(
-                    sql.Identifier(sv.settings.management_schema)
+        try:
+            with sv.management.connection() as conn:
+                conn.execute(
+                    sql.SQL("SELECT version FROM {}.schema_migrations LIMIT 1").format(
+                        sql.Identifier(sv.settings.management_schema)
+                    )
                 )
-            )
-        return {"ok": True}
+            async with sv.execution.connection() as conn:
+                await conn.execute("SELECT 1")
+        except DATABASE_ERRORS:
+            return JSONResponse({"ok": False}, status_code=503)
+        return JSONResponse({"ok": True})
 
     @app.exception_handler(ApiError)
     async def known_error(request: Request, exc: ApiError) -> JSONResponse:
