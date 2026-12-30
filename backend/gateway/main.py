@@ -217,9 +217,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 config.feishu_tenant_key,
                 config.management_schema,
             )
-            # Start the pool without blocking application startup. Readiness
-            # probes verify that the business database can be acquired before
-            # the service is considered healthy.
+            # Start the business pool without blocking application startup.
             await business.open()
             app.state.services = Services(
                 config,
@@ -280,20 +278,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/readyz", include_in_schema=False)
-    async def ready(request: Request) -> JSONResponse:
+    def ready(request: Request) -> dict[str, bool]:
         sv = cast(Services, request.app.state.services)
-        try:
-            with sv.management.connection() as conn:
-                conn.execute(
-                    sql.SQL("SELECT version FROM {}.schema_migrations LIMIT 1").format(
-                        sql.Identifier(sv.settings.management_schema)
-                    )
+        with sv.management.connection() as conn:
+            conn.execute(
+                sql.SQL("SELECT version FROM {}.schema_migrations LIMIT 1").format(
+                    sql.Identifier(sv.settings.management_schema)
                 )
-            async with sv.execution.connection() as conn:
-                await conn.execute("SELECT 1")
-        except DATABASE_ERRORS:
-            return JSONResponse({"ok": False}, status_code=503)
-        return JSONResponse({"ok": True})
+            )
+        return {"ok": True}
 
     @app.exception_handler(ApiError)
     async def known_error(request: Request, exc: ApiError) -> JSONResponse:
