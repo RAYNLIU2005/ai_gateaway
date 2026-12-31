@@ -235,6 +235,7 @@ export interface ApprovalDecision {
   reason: string
 }
 export interface SqlRequestSummary extends UpdatedRecord {
+  sender_name?: string | null
   request_id: string
   agent_name: string | null
   app_id: string | null
@@ -247,6 +248,7 @@ export interface SqlRequestSummary extends UpdatedRecord {
   created_at: string
 }
 export interface SqlRequest extends SqlRequestSummary {
+  sender_union_id?: string | null
   column_count: number | null
   truncated: boolean | null
   chat_id: string | null
@@ -392,4 +394,14 @@ export interface RegexApprovalSummary
 export interface RegexApprovalRecord extends RegexApprovalSummary {
   oa_applicant_open_id: string
   reason: string | null
+}
+
+export interface GroupParticipant {
+  app_id: string
+  chat_id: string
+  open_id: string
+  union_id: string | null
+  name: string | null
+  first_seen_at: string
+  last_seen_at: string
 }

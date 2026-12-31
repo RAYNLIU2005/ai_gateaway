@@ -69,6 +69,52 @@ async function save() {
   }
 }
 
+const options = shallowRef<Record<string, unknown>>({})
+const optionPatch = ref('{}')
+const optionsError = shallowRef<unknown>()
+const optionsReady = ref(false)
+const optionNotice = ref('')
+async function loadOptions() {
+  if (!may('manageCatalogSettings')) return
+  optionsError.value = null
+  try {
+    options.value = (await session.read(() => adminApi.globalSettings(signal), signal)).options
+    optionsReady.value = true
+  } catch (error) {
+    if (!signal.aborted) optionsError.value = error
+  }
+}
+async function saveOptions() {
+  if (saving.value || !optionsReady.value) return
+  optionNotice.value = ''
+  optionsError.value = null
+  let patch
+  try {
+    patch = JSON.parse(optionPatch.value)
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length)
+      throw new Error()
+  } catch {
+    optionNotice.value = '请填写至少一个键值对，格式为 JSON 对象。'
+    return
+  }
+  saving.value = true
+  try {
+    options.value = (
+      await session.change(
+        (csrf) => adminApi.patchOptions(patch, csrf, signal),
+        signal,
+        'manageCatalogSettings',
+      )
+    ).options
+    optionPatch.value = '{}'
+    optionNotice.value = '扩展配置已保存。'
+  } catch (error) {
+    if (!signal.aborted) optionsError.value = error
+  } finally {
+    saving.value = false
+  }
+}
+onMounted(loadOptions)
 onMounted(load)
 onScopeDispose(() => controller.abort())
 </script>
@@ -76,7 +122,7 @@ onScopeDispose(() => controller.abort())
 <template>
   <PageTitle
     eyebrow="后台配置"
-    title="对象目录配置"
+    title="全局配置"
     description="排除无需在对象目录展示的 Schema。规则会应用于目录和后台扫描；成功同步后撤回仅由正则规则支撑的授权，保留对象登记和人工授权。"
   >
     <template #actions>
@@ -122,5 +168,24 @@ onScopeDispose(() => controller.abort())
       </fieldset>
     </form>
     <p v-if="message" role="status" class="text-sm text-muted-foreground">{{ message }}</p>
+  </section>
+  <section class="data-panel mt-6 max-w-3xl space-y-4 p-4 sm:p-6">
+    <h2 class="font-semibold">扩展配置</h2>
+    <ErrorNotice :error="optionsError" title="扩展配置操作失败" />
+    <Button v-if="!optionsReady && optionsError" @click="loadOptions">重试</Button>
+    <form v-if="optionsReady" class="space-y-4" @submit.prevent="saveOptions">
+      <pre class="max-h-64 overflow-auto rounded-md bg-muted p-3 text-sm">{{
+        JSON.stringify(options, null, 2)
+      }}</pre>
+      <FieldControl
+        v-model="optionPatch"
+        multiline
+        name="options"
+        label="本次变更（JSON）"
+        hint="只填写要修改的键，值为 null 时删除。键名以小写字母开头，支持数字、点、连字符和下划线。禁止填写凭据。"
+      />
+      <Button type="submit" :disabled="saving">保存扩展配置</Button>
+      <p v-if="optionNotice" role="status">{{ optionNotice }}</p>
+    </form>
   </section>
 </template>

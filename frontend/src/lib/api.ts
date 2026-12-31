@@ -23,6 +23,7 @@ import type {
   TokenOptions,
   IssuedToken,
   FeishuSubject,
+  GroupParticipant,
   DirectGrantInput,
   DirectGrantResult,
   SubjectType,
@@ -148,6 +149,7 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
     'agent_name',
     'app_id',
     'app_name',
+    'sender_name',
     'chat_type',
     'status',
     'error_code',
@@ -304,6 +306,15 @@ const regexPath = ({ subject_type, subject_id }: GrantSubject, id?: string) =>
 const regexPage = (offset: number) => `?limit=25&offset=${offset}`
 
 export const adminApi = {
+  globalSettings: (signal: AbortSignal) =>
+    request<{ options: Record<string, unknown> }>('/settings', { signal }),
+  patchOptions: (options: Record<string, unknown>, csrf: string, signal: AbortSignal) =>
+    mutate<{ options: Record<string, unknown> }>('PATCH', '/settings', csrf, { options }, signal),
+  participants: (id: string, offset: number, signal: AbortSignal) =>
+    request<Page<GroupParticipant>>(
+      `/feishu-subjects/group/${part(id)}/participants?limit=25&offset=${offset}`,
+      { signal },
+    ),
   dashboard: (range: DashboardRange, signal?: AbortSignal) =>
     request<Dashboard>(`/dashboard?${new URLSearchParams({ range })}`, { signal }),
   sqlOriginal: (id: Identifier, signal?: AbortSignal) =>

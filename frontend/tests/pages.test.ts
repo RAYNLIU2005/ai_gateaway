@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => {
     api: {
       dashboard: vi.fn(),
       catalogSettings: vi.fn(),
+      globalSettings: vi.fn().mockResolvedValue({ options: {} }),
+      patchOptions: vi.fn(),
       updateCatalogSettings: vi.fn(),
       appCategories: vi.fn(),
       createAppCategory: vi.fn(),

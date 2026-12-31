@@ -9,6 +9,7 @@ export type Role = keyof typeof roleLabels
 
 const abilities = {
   manageAdministrators: ['owner'],
+  readParticipants: ['owner', 'auditor'],
   manageTokens: ['owner'],
   manageCatalogSettings: ['owner'],
   manageAppCategories: ['owner'],

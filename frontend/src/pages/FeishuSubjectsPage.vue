@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { Plus, Search } from '@lucide/vue'
 import { useRoute } from 'vue-router'
 import ActionDialog from '@/components/ActionDialog.vue'
@@ -19,6 +19,8 @@ import type {
   DirectGrantResult,
   FeishuSubject,
   SharedPersonalBinding,
+  GroupParticipant,
+  Page,
   SubjectType,
 } from '@/lib/contracts'
 import {
@@ -39,6 +41,35 @@ const columns: Column<FeishuSubject>[] = [
   { key: 'created_at', title: '创建时间', value: (row) => displayTime(row.created_at) },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
+const group = shallowRef<FeishuSubject>()
+const offset = ref(0)
+function viewParticipants(item: FeishuSubject) {
+  offset.value = 0
+  group.value = item
+}
+const participants = shallowRef<Page<GroupParticipant>>()
+const participantError = shallowRef<unknown>()
+const retry = ref(0)
+watch(session.identity, () => {
+  group.value = undefined
+})
+watch([group, offset, retry], async ([subject, start], _, cleanup) => {
+  participants.value = undefined
+  participantError.value = null
+  if (!subject) return
+  const controller = new AbortController()
+  const signal = controller.signal
+  cleanup(() => controller.abort())
+  try {
+    const result = await session.read(
+      () => adminApi.participants(subject.subject_id, start, signal),
+      signal,
+    )
+    if (!signal.aborted) participants.value = result
+  } catch (error) {
+    if (!signal.aborted) participantError.value = error
+  }
+})
 const shared = useRecordDetail('shared-personal-access')
 const {
   item: sharedAccess,
@@ -237,6 +268,13 @@ function saved() {
     </template>
     <template #actions="{ item }">
       <Button
+        v-if="item.subject_type === 'group' && may('readParticipants')"
+        size="sm"
+        variant="outline"
+        @click="viewParticipants(item)"
+        >群内触发人</Button
+      >
+      <Button
         size="sm"
         variant="outline"
         :aria-label="`查看 ${feishuSubjectDisplayName(item)} 的已授权对象`"
@@ -280,6 +318,41 @@ function saved() {
       >
     </template>
   </DataTable>
+  <RecordSheet
+    :open="!!group"
+    title="群内触发人"
+    :description="(group?.name ?? '') + ' · 仅包含向网关发起过请求的用户，按应用区分。'"
+    @update:open="
+      (value) => {
+        if (!value) group = undefined
+      }
+    "
+  >
+    <DetailState
+      :loading="!participants && !participantError"
+      :error="participantError"
+      @retry="retry++"
+    />
+    <template v-if="participants">
+      <p>共 {{ participants.total }} 条记录</p>
+      <article
+        v-for="person in participants.items"
+        :key="person.app_id + ':' + person.open_id"
+        class="grid gap-1 rounded-lg border p-4 text-sm break-all"
+      >
+        <strong>{{ person.name || '未获取姓名' }}</strong>
+        <span>应用 {{ person.app_id }}</span
+        ><span>Open ID {{ person.open_id }}</span>
+        <span>Union ID {{ person.union_id || '—' }}</span>
+        <span>首次触发 {{ displayTime(person.first_seen_at) }}</span>
+        <span>最近触发 {{ displayTime(person.last_seen_at) }}</span>
+      </article>
+      <div v-if="participants.total > 25" class="flex gap-2">
+        <Button :disabled="offset === 0" @click="offset -= 25">上一页</Button>
+        <Button :disabled="offset + 25 >= participants.total" @click="offset += 25">下一页</Button>
+      </div>
+    </template>
+  </RecordSheet>
   <RecordSheet
     :open="sharedOpen"
     wide
