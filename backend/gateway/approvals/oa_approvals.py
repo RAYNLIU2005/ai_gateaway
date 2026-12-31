@@ -15,21 +15,21 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from . import schemas as s
-from .admin import regex_rules
-from .admin.approval_service import activate_grants, oa_object_snapshot, queue_oa, require_oa_scope
-from .admin.common import ID, found, management_session, services
-from .admin.models import Approval, AuditEvent, FeishuSubject, RegexGrantRequest, RegexGrantRule
-from .config import FeishuOASettings
-from .db import Services
-from .errors import ApiError
-from .execution import (
+from .. import schemas as s
+from ..admin import regex_rules
+from ..admin.common import ID, management_session, services
+from ..config import FeishuOASettings
+from ..db import Services
+from ..errors import ApiError, found
+from ..execution.routes import (
     agent_bearer,
     lookup_agent_token,
     require_agent_scope,
     sync_feishu_subject,
 )
-from .feishu_oa import INSTANCE_ID, FeishuError, FeishuOAClient
+from ..feishu.oa import INSTANCE_ID, FeishuError, FeishuOAClient
+from ..models import Approval, AuditEvent, FeishuSubject, RegexGrantRequest, RegexGrantRule
+from .service import activate_grants, oa_object_snapshot, queue_oa, require_oa_scope
 
 router = APIRouter(prefix="/api/agent/approvals", tags=["agent approvals"])
 log = logging.getLogger("gateway.oa")

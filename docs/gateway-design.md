@@ -21,8 +21,19 @@ AI Chat SQL Gateway 是部门内部试点使用的只读 SQL 网关。可信 Age
 ```text
 ai-chat-gateway/
 ├── backend/
-│   ├── gateway/             # FastAPI、认证、执行、授权、审批、审计
-│   └── migrations/          # 管理库显式 SQL 迁移
+│   ├── gateway/
+│   │   ├── main.py          # FastAPI 入口、路由和后台任务
+│   │   ├── cli.py           # 迁移和运维命令
+│   │   ├── admin/           # 管理 API 路由和管理会话依赖
+│   │   ├── execution/       # Agent SQL 执行、对象发现和执行记录保留
+│   │   ├── approvals/       # OA 申请、轮询和终态对账
+│   │   ├── grants/          # 对象授权、正则匹配和授权同步
+│   │   ├── feishu/          # 飞书鉴权、通讯录、群信息和 OA 客户端
+│   │   ├── db.py            # 管理库与业务库连接、管理库迁移
+│   │   ├── models.py        # 管理库 ORM 模型
+│   │   └── schemas.py       # HTTP 请求与响应模型
+│   ├── migrations/          # 管理库 SQL 迁移
+│   └── tests/               # 后端单元与集成测试
 ├── frontend/                # 管理后台，不提供聊天界面
 ├── skills/                  # 可信 Agent 的接入说明
 ├── docs/                    # 当前系统文档
@@ -100,11 +111,12 @@ flowchart LR
 
 ## 后台与执行模块边界
 
-- `backend/gateway/admin/` 只处理后台协议、会话依赖、角色检查和管理库事务。
-- `backend/gateway/execution.py` 负责 Agent 准入、SQL 策略、业务查询和执行结果限制。
-- `backend/gateway/personal_access.py` 和 `feishu_user_sync.py` 负责群聊或私聊主体解析及跨应用个人映射。
-- `backend/gateway/oa_approvals.py` 和 `regex_oa.py` 负责服务端 OA 提单、轮询和终态对账。
-- `backend/gateway/catalog.py` 只读取业务库的对象元数据并写入管理库快照，不读取业务数据。
+- `backend/gateway/admin/` 提供管理 API、管理会话依赖、角色检查和管理库事务。
+- `backend/gateway/execution/` 负责 Agent 准入、主体解析、SQL 策略、业务查询和结果限制。
+- `backend/gateway/approvals/` 提供 Agent OA 接口，负责对象与正则授权的 OA 提单、轮询和终态对账。
+- `backend/gateway/grants/` 维护管理库中的对象授权，按目录快照同步正则规则命中的对象。
+- `backend/gateway/feishu/` 封装飞书凭据和 API 调用，并同步群聊主体与跨应用个人映射。
+- `backend/gateway/catalog.py` 读取业务库的对象元数据并写入管理库快照。
 - `backend/migrations/` 是管理库结构的唯一变更入口。应用启动不会自动执行迁移。
 
 任何拒绝路径都不能触达业务库。后台页面隐藏按钮只改善使用体验，服务端仍是最终身份和权限判定点。

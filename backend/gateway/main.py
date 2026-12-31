@@ -20,17 +20,8 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import (
-    admin,
-    auth,
-    catalog,
-    execution,
-    oa_approvals,
-    regex_grants,
-    regex_oa,
-    sql_retention,
-    swagger,
-)
+from . import admin, auth, catalog, swagger
+from .approvals import oa_approvals, regex_oa
 from .audit import record
 from .config import Settings
 from .db import (
@@ -41,6 +32,9 @@ from .db import (
     verify_management_tenant,
 )
 from .errors import ApiError
+from .execution import routes as execution
+from .execution import sql_retention
+from .grants import reconciliation
 from .identity import Directory
 from .json_input import unique_json_object
 
@@ -238,7 +232,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         config,
                         management,
                         stop_background,
-                        lambda: regex_grants.refresh(app.state.services),
+                        lambda: reconciliation.refresh(app.state.services),
                     )
                 )
                 start(sql_retention.run(management, stop_background))

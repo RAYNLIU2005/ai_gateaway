@@ -5,19 +5,18 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from .. import schemas as s
-from ..errors import ApiError
+from ..errors import ApiError, found
+from ..models import GatewayApp, GatewayAppCategory
 from .common import (
     Editor,
     Limit,
     Offset,
     User,
     event,
-    found,
     list_page,
     mutation,
     require,
 )
-from .models import GatewayApp, GatewayAppCategory
 
 router = APIRouter(prefix="/app-categories")
 

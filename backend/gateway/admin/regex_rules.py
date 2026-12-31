@@ -9,9 +9,20 @@ from sqlalchemy import func, literal, literal_column, select, text, true, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
-from ..errors import ApiError
-from ..regex_matcher import InvalidPattern, object_matcher
-from .approval_service import OPEN_ID, build_named_form, require_oa_scope
+from ..approvals.service import OPEN_ID, build_named_form, require_oa_scope
+from ..errors import ApiError, found
+from ..grants.matcher import InvalidPattern, object_matcher
+from ..grants.service import detach_sources, eligible_objects
+from ..models import (
+    AuditEvent,
+    ExecutionToken,
+    FeishuSubject,
+    ObjectGrant,
+    RegexGrantRequest,
+    RegexGrantRule,
+    RegexGrantSource,
+    SqlRequest,
+)
 from .common import (
     ID,
     RECORD_READ_ROLES,
@@ -21,7 +32,6 @@ from .common import (
     SubjectID,
     User,
     event,
-    found,
     list_page,
     management_session,
     mutation,
@@ -29,17 +39,6 @@ from .common import (
     registered_subject_name,
     require,
     services,
-)
-from .grant_service import detach_sources, eligible_objects
-from .models import (
-    AuditEvent,
-    ExecutionToken,
-    FeishuSubject,
-    ObjectGrant,
-    RegexGrantRequest,
-    RegexGrantRule,
-    RegexGrantSource,
-    SqlRequest,
 )
 from .permissions import active_apps
 
@@ -431,7 +430,7 @@ def create(
 
 
 def reconcile_scope(request: Request, session: Session, rule: RegexGrantRule) -> None:
-    from ..regex_grants import reconcile, scope_of
+    from ..grants.reconciliation import reconcile, scope_of
 
     reconcile(session, services(request).settings, scope_of(rule))
 

@@ -4,8 +4,9 @@ from fastapi import APIRouter, Request
 from sqlalchemy import select, text
 
 from .. import schemas as s
-from ..errors import ApiError
-from . import approval_service
+from ..approvals import service as approval_service
+from ..errors import ApiError, found
+from ..models import Approval, FeishuSubject
 from .common import (
     ID,
     RECORD_READ_ROLES,
@@ -14,7 +15,6 @@ from .common import (
     Offset,
     User,
     event,
-    found,
     list_page,
     management_session,
     mutation,
@@ -23,7 +23,6 @@ from .common import (
     require,
     services,
 )
-from .models import Approval, FeishuSubject
 
 router = APIRouter()
 

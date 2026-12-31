@@ -4,9 +4,9 @@ from typing import Any
 
 from psycopg import Connection
 
-from .config import Settings
-from .errors import ApiError
-from .schemas import AppCapability, FeishuContext
+from ..config import Settings
+from ..errors import ApiError
+from ..schemas import AppCapability, FeishuContext
 
 
 def check_app(

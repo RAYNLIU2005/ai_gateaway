@@ -13,12 +13,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from .admin.grant_service import system_event
-from .admin.models import FeishuSubject, RegexGrantRequest, RegexGrantRule
-from .db import Services
-from .feishu_oa import FeishuOAClient
+from ..db import Services
+from ..feishu.oa import FeishuOAClient
+from ..grants.reconciliation import SCOPE_LOCK, RuleScope, refresh, scope_of
+from ..grants.service import system_event
+from ..models import FeishuSubject, RegexGrantRequest, RegexGrantRule
 from .oa_approvals import TERMINAL, poll_instance
-from .regex_grants import SCOPE_LOCK, RuleScope, refresh, scope_of
 
 log = logging.getLogger("gateway.regex_oa")
 

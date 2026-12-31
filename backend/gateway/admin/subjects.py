@@ -7,9 +7,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
-from ..errors import ApiError
-from ..feishu_app_secret import open_app_secret
-from ..feishu_user_sync import FeishuContactClient
+from ..errors import ApiError, found
+from ..feishu.app_secret import open_app_secret
+from ..feishu.contacts import FeishuContactClient
+from ..models import FeishuSubject
 from .common import (
     Editor,
     Limit,
@@ -17,14 +18,12 @@ from .common import (
     SubjectID,
     User,
     event,
-    found,
     list_page,
     management_session,
     mutation,
     require,
     services,
 )
-from .models import FeishuSubject
 
 router = APIRouter(prefix="/feishu-subjects")
 SubjectFilter = Annotated[str | None, Query(pattern=s.IDENTIFIER_PATTERN)]

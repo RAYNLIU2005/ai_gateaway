@@ -6,9 +6,9 @@ from typing import Any
 
 from lark_oapi.api.approval.v4 import CreateInstanceResponse, GetInstanceResponse, InstanceCreate
 
-from .config import FeishuOASettings
-from .feishu_http import FeishuError as FeishuError
-from .feishu_http import FeishuHTTPClient
+from ..config import FeishuOASettings
+from .http import FeishuError as FeishuError
+from .http import FeishuHTTPClient
 
 INSTANCE_ID = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}\Z")
 

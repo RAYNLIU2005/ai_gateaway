@@ -5,8 +5,8 @@ from typing import Any
 
 from psycopg import Connection
 
-from .errors import ApiError
-from .schemas import FeishuContext, SubjectType
+from ..errors import ApiError
+from ..schemas import FeishuContext, SubjectType
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,6 +1,6 @@
 import pytest
 
-from gateway.regex_matcher import InvalidPattern, object_matcher
+from gateway.grants.matcher import InvalidPattern, object_matcher
 
 
 def test_matches_entire_object_name_case_sensitively():

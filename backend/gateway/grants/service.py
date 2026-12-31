@@ -8,13 +8,13 @@ from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..errors import ApiError
-from ..regex_matcher import object_matcher
-from .models import (
+from ..models import (
     ApprovedObject,
     AuditEvent,
     ObjectGrant,
     RegexGrantSource,
 )
+from .matcher import object_matcher
 
 
 def ensure_objects(session: Session, refs: list[s.ObjectRef]) -> None:

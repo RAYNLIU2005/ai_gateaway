@@ -8,14 +8,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from .admin.grant_service import detach_sources, eligible_objects, system_event
-from .admin.models import (
+from ..config import Settings
+from ..db import Services
+from ..models import (
     ObjectGrant,
     RegexGrantRule,
     RegexGrantSource,
 )
-from .config import Settings
-from .db import Services
+from .service import detach_sources, eligible_objects, system_event
 
 SCOPE_LOCK = text("SELECT pg_advisory_xact_lock(740617092)")
 BATCH_SIZE = 200

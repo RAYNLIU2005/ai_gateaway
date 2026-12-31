@@ -7,10 +7,9 @@ from sqlalchemy.orm import Session
 
 from .. import schemas as s
 from ..config import FeishuOASettings
-from ..errors import ApiError
-from .common import found
-from .grant_service import ensure_objects, grant_objects
-from .models import Approval, FeishuSubject
+from ..errors import ApiError, found
+from ..grants.service import ensure_objects, grant_objects
+from ..models import Approval, FeishuSubject
 
 OPEN_ID = re.compile(r"ou_[0-9a-fA-F]{32}\Z")
 

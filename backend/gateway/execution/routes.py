@@ -26,14 +26,12 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout, TooManyRequests
 from starlette.concurrency import run_in_threadpool
 
-from .app_registry import check_app
-from .audit import record
-from .db import Services
-from .errors import ApiError
-from .feishu_app_secret import open_app_secret
-from .feishu_user_sync import FeishuContactClient, mapped_union_id, register_group, register_mapping
-from .personal_access import GrantSubject, grant_subject
-from .schemas import (
+from ..audit import record
+from ..db import Services
+from ..errors import ApiError
+from ..feishu.app_secret import open_app_secret
+from ..feishu.contacts import FeishuContactClient, mapped_union_id, register_group, register_mapping
+from ..schemas import (
     AppCapability,
     ApprovedObject,
     AuthorizedObjectsQuery,
@@ -43,6 +41,8 @@ from .schemas import (
     ExecutionResult,
     FeishuContext,
 )
+from .app_registry import check_app
+from .personal_access import GrantSubject, grant_subject
 from .sql_policy import SqlPolicyError, prepare_sql
 
 router = APIRouter(tags=["agent execution"])

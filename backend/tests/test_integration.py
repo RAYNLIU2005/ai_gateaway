@@ -38,10 +38,10 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from gateway import oa_approvals
+from gateway.approvals import oa_approvals
 from gateway.config import FeishuOASettings, Settings
 from gateway.db import management_engine, management_pool, migrate
-from gateway.feishu_oa import FeishuError, FeishuOAClient
+from gateway.feishu.oa import FeishuError, FeishuOAClient
 from gateway.main import create_app
 
 ORIGIN = "http://127.0.0.1:5173"
@@ -3079,8 +3079,8 @@ def test_record_updates_use_database_timestamps_without_relaxing_acl(env: Enviro
 
 @pytest.mark.integration
 def test_regex_grant_sources_reconcile_all_matching_objects(env: Environment) -> None:
-    from gateway.admin.grant_service import grant_objects
-    from gateway.regex_grants import reconcile
+    from gateway.grants.reconciliation import reconcile
+    from gateway.grants.service import grant_objects
     from gateway.schemas import ObjectRef
 
     settings = replace(env.settings, regex_grant_schemas=("pilot",))
@@ -3205,7 +3205,7 @@ def test_regex_grant_sources_reconcile_all_matching_objects(env: Environment) ->
 def test_regex_rule_oa_activates_existing_and_future_objects(
     env: Environment, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gateway import regex_oa
+    from gateway.approvals import regex_oa
 
     oa = FeishuOASettings("cli_regex_oa", "fixture", str(uuid4()), "r", "d", "o")
     applicant = "ou_" + uuid4().hex
@@ -3666,7 +3666,7 @@ def test_default_management_schema_preserves_unrelated_public_acl(env: Environme
     pool.open(wait=True)
     try:
         with management_engine(pool).connect() as conn:
-            from gateway.admin.models import Administrator
+            from gateway.models import Administrator
 
             assert conn.execute(select(Administrator.id)).all() == []
     finally:
@@ -4270,7 +4270,7 @@ def test_gateway_connection_lifecycle(
 ) -> None:
     from gateway.admin import tokens
     from gateway.errors import ApiError
-    from gateway.feishu_user_sync import ContactIdentity, FeishuContactClient, GroupIdentity
+    from gateway.feishu.contacts import ContactIdentity, FeishuContactClient, GroupIdentity
 
     env = database_env
     with psycopg.connect(env.migration_dsn) as db:

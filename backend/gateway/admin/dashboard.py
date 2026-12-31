@@ -5,8 +5,8 @@ from fastapi import APIRouter, Request
 from sqlalchemy import func, select, text
 
 from .. import schemas as s
+from ..models import Approval
 from .common import RECORD_READ_ROLES, User, management_session, require, services
-from .models import Approval
 
 router = APIRouter()
 TIMEZONE = "Asia/Hong_Kong"

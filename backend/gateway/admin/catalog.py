@@ -5,6 +5,7 @@ from psycopg import sql
 from sqlalchemy import text
 
 from .. import schemas as s
+from ..errors import found
 from .common import (
     RECORD_READ_ROLES,
     Editor,
@@ -12,7 +13,6 @@ from .common import (
     Offset,
     User,
     event,
-    found,
     management_session,
     mutation,
     require,

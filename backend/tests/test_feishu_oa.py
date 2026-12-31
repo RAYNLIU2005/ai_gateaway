@@ -7,10 +7,10 @@ from urllib.request import Request
 
 import pytest
 
-from gateway.admin.models import Approval
+from gateway.approvals.oa_approvals import verify_instance
 from gateway.config import FeishuOASettings
-from gateway.feishu_oa import FeishuError, FeishuOAClient
-from gateway.oa_approvals import verify_instance
+from gateway.feishu.oa import FeishuError, FeishuOAClient
+from gateway.models import Approval
 
 CONFIG = FeishuOASettings(
     "cli_fixture",

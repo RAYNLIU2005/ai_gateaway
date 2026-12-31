@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated, Any, TypeVar, cast
+from typing import Annotated, Any, cast
 
 from fastapi import Depends, Path, Query, Request
 from sqlalchemy import Select, func, insert, select, text
@@ -11,8 +11,8 @@ from sqlalchemy.orm import InstrumentedAttribute, Session
 from ..auth import Admin, current_admin, mutating_admin
 from ..db import Services
 from ..errors import ApiError
+from ..models import Administrator, AuditEvent, FeishuSubject
 from ..schemas import IDENTIFIER_PATTERN
-from .models import Administrator, AuditEvent, FeishuSubject
 
 User = Annotated[Admin, Depends(current_admin)]
 Editor = Annotated[Admin, Depends(mutating_admin)]
@@ -24,7 +24,6 @@ Offset = Annotated[int, Query(ge=0, le=100000)]
 RecordFilter = Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")]
 RequestFilter = RecordFilter
 RECORD_READ_ROLES = ("owner", "operator", "approver", "auditor")
-T = TypeVar("T")
 
 
 def services(request: Request) -> Services:
@@ -75,12 +74,6 @@ def event(
         )
         .returning(AuditEvent.id)
     ).scalar_one()
-
-
-def found(row: T | None) -> T:
-    if row is None:
-        raise ApiError(404, "not_found", "Record not found")
-    return row
 
 
 def registered_admin_name(admin_id: InstrumentedAttribute[str | None]):

@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from gateway.errors import ApiError
-from gateway.feishu_user_sync import ContactIdentity, FeishuContactClient, GroupIdentity
+from gateway.feishu.contacts import ContactIdentity, FeishuContactClient, GroupIdentity
 
 
 class Response(io.BytesIO):

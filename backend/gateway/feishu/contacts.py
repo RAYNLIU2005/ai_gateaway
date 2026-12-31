@@ -7,10 +7,10 @@ from typing import Any
 from psycopg import Connection
 from psycopg.errors import UniqueViolation
 
-from .audit import record
-from .errors import ApiError
-from .feishu_http import FeishuError, FeishuHTTPClient
-from .schemas import FeishuContext
+from ..audit import record
+from ..errors import ApiError
+from ..schemas import FeishuContext
+from .http import FeishuError, FeishuHTTPClient
 
 
 @dataclass(frozen=True, slots=True)

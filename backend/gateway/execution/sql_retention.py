@@ -7,7 +7,7 @@ import psycopg
 from psycopg_pool import PoolTimeout, TooManyRequests
 from starlette.concurrency import run_in_threadpool
 
-from .db import ManagementPool
+from ..db import ManagementPool
 
 log = logging.getLogger("gateway.sql_retention")
 

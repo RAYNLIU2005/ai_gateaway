@@ -8,9 +8,10 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
-from ..errors import ApiError
-from ..feishu_app_secret import open_app_secret, seal_app_secret
-from ..feishu_http import FeishuError, FeishuHTTPClient
+from ..errors import ApiError, found
+from ..feishu.app_secret import open_app_secret, seal_app_secret
+from ..feishu.http import FeishuError, FeishuHTTPClient
+from ..models import ExecutionToken, GatewayApp, GatewayAppCategory, SqlRequest
 from .common import (
     ID,
     Editor,
@@ -19,14 +20,12 @@ from .common import (
     RecordFilter,
     User,
     event,
-    found,
     list_page,
     management_session,
     mutation,
     require,
     services,
 )
-from .models import ExecutionToken, GatewayApp, GatewayAppCategory, SqlRequest
 from .tokens import delete_token_record, insert_token, revoke_app_token, token_page
 
 router = APIRouter(prefix="/gateway-apps")

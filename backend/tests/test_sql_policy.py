@@ -1,6 +1,6 @@
 import pytest
 
-from gateway.sql_policy import SqlPolicyError, inspect_sql, prepare_sql
+from gateway.execution.sql_policy import SqlPolicyError, inspect_sql, prepare_sql
 
 
 @pytest.fixture

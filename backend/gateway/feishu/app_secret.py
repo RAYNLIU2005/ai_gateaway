@@ -2,10 +2,10 @@
 
 from cryptography.fernet import InvalidToken
 
-from .config import Settings
-from .errors import ApiError
-from .feishu_http import FeishuError
-from .feishu_user_sync import FeishuContactClient
+from ..config import Settings
+from ..errors import ApiError
+from .contacts import FeishuContactClient
+from .http import FeishuError
 
 
 def seal_app_secret(settings: Settings, app_id: str, secret: str) -> bytes:
