@@ -30,7 +30,14 @@ from ..audit import record
 from ..db import Services
 from ..errors import ApiError
 from ..feishu.app_secret import open_app_secret
-from ..feishu.contacts import FeishuContactClient, mapped_union_id, register_group, register_mapping
+from ..feishu.contacts import (
+    FeishuContactClient,
+    mapped_union_id,
+    observe_participant,
+    register_group,
+    register_mapping,
+    sender_snapshot,
+)
 from ..schemas import (
     AppCapability,
     ApprovedObject,
@@ -97,13 +104,14 @@ def write_admission(
     subject: GrantSubject | None,
 ) -> None:
     token_id = token["id"] if token else None
+    name, union_id = sender_snapshot(conn, ctx) if ctx else (None, None)
     conn.execute(
         """
         INSERT INTO sql_requests (request_id, agent_name, token_id, app_id, tenant_key, chat_type,
-                                  chat_id, sender_open_id, message_id, source_id, sql_fingerprint,
+                                  chat_id, sender_open_id, sender_name, sender_union_id, message_id, source_id, sql_fingerprint,
                                   policy_version, grant_ids, status, error_code, finished_at)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                CASE WHEN %s::boolean THEN now() ELSE NULL END)
+                %s, %s, CASE WHEN %s::boolean THEN now() ELSE NULL END)
         """,
         (
             rid,
@@ -114,6 +122,8 @@ def write_admission(
             ctx.chat_type if ctx else None,
             ctx.chat_id if ctx else None,
             ctx.sender_open_id if ctx else None,
+            name,
+            union_id,
             ctx.message_id if ctx else None,
             source,
             shape,
@@ -260,10 +270,12 @@ def sync_feishu_subject(
                 (ctx.app_id,),
             ).fetchone()
             ciphertext = credential["app_secret_ciphertext"] if credential else None
-            if ciphertext is None:
-                return None
             if capability is not None:
                 check_app(conn, sv.settings, ctx, capability)
+            refresh = ctx.chat_type == "group" and observe_participant(conn, ctx)
+            if ciphertext is None:
+                return None
+            need_group = False
             if ctx.chat_type == "p2p":
                 mapped = mapped_union_id(conn, ctx)
                 if (
@@ -274,16 +286,27 @@ def sync_feishu_subject(
                     ).fetchone()
                 ):
                     return None
-            elif conn.execute(
-                "SELECT 1 FROM feishu_subjects WHERE subject_type='group' AND subject_id=%s",
-                (ctx.chat_id,),
-            ).fetchone():
-                return None
+            else:
+                need_group = (
+                    conn.execute(
+                        "SELECT 1 FROM feishu_subjects WHERE subject_type='group' AND subject_id=%s",
+                        (ctx.chat_id,),
+                    ).fetchone()
+                    is None
+                )
+                if not need_group and not refresh:
+                    return None
         # Release the connection before making outbound HTTP requests.
         secret = open_app_secret(sv.settings, ctx.app_id, ciphertext)
         contact = FeishuContactClient(ctx.app_id, secret)
         identity = contact.lookup(ctx.sender_open_id) if ctx.chat_type == "p2p" else None
-        group_identity = contact.lookup_group(ctx.chat_id) if ctx.chat_type == "group" else None
+        group_identity = contact.lookup_group(ctx.chat_id) if need_group else None
+        if refresh:
+            try:
+                identity = contact.lookup(ctx.sender_open_id)
+            except ApiError:
+                # An unavailable profile must not change group authorization.
+                identity = None
         with sv.management.connection() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(740617092)")
             token = require_agent_scope(lookup_agent_token(conn, authorization), app_id=ctx.app_id)
@@ -301,8 +324,23 @@ def sync_feishu_subject(
                 assert identity is not None
                 register_mapping(conn, ctx, identity, request_id=rid, token_id=token["id"])
             else:
-                assert group_identity is not None
-                register_group(conn, ctx, group_identity, request_id=rid, token_id=token["id"])
+                if group_identity is not None:
+                    register_group(conn, ctx, group_identity, request_id=rid, token_id=token["id"])
+                if refresh:
+                    conn.execute(
+                        """
+                        UPDATE feishu_group_participants SET checked_at=now(),
+                          name=coalesce(%s,name),union_id=coalesce(%s,union_id)
+                        WHERE app_id=%s AND chat_id=%s AND open_id=%s
+                    """,
+                        (
+                            identity.name if identity else None,
+                            identity.union_id if identity else None,
+                            ctx.app_id,
+                            ctx.chat_id,
+                            ctx.sender_open_id,
+                        ),
+                    )
     except ApiError as exc:
         return exc
     return None

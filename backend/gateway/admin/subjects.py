@@ -10,7 +10,7 @@ from .. import schemas as s
 from ..errors import ApiError, found
 from ..feishu.app_secret import open_app_secret
 from ..feishu.contacts import FeishuContactClient
-from ..models import FeishuSubject
+from ..models import FeishuSubject, GroupParticipant
 from .common import (
     Editor,
     Limit,
@@ -206,3 +206,26 @@ def refresh_name(
                 after={"name": name},
             )
     return row
+
+
+@router.get("/group/{chat_id}/participants", response_model=s.Page[s.GroupParticipant])
+def group_participants(
+    request: Request,
+    admin: User,
+    chat_id: SubjectID,
+    app_id: SubjectFilter = None,
+    limit: Limit = 25,
+    offset: Offset = 0,
+):
+    require(admin, "owner", "auditor")
+    query = select(GroupParticipant.__table__).where(GroupParticipant.chat_id == chat_id)
+    if app_id:
+        query = query.where(GroupParticipant.app_id == app_id)
+    return list_page(
+        request,
+        query.order_by(
+            GroupParticipant.last_seen_at.desc(), GroupParticipant.app_id, GroupParticipant.open_id
+        ),
+        limit,
+        offset,
+    )

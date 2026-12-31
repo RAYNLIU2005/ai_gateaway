@@ -366,6 +366,7 @@ class CatalogGrant(Grant):
 
 
 class SqlSummary(UpdatedRecord):
+    sender_name: str | None
     request_id: str
     agent_name: str | None
     app_id: str | None
@@ -379,6 +380,7 @@ class SqlSummary(UpdatedRecord):
 
 
 class SqlRecord(SqlSummary):
+    sender_union_id: str | None
     column_count: int | None
     truncated: bool | None
     chat_id: str | None
@@ -650,3 +652,13 @@ class SettingsPatch(Input):
         if "catalog" in self.options or "\\u0000" in self.model_dump_json():
             raise ValueError("Invalid option")
         return self
+
+
+class GroupParticipant(Output):
+    app_id: str
+    chat_id: str
+    open_id: str
+    union_id: str | None
+    name: str | None
+    first_seen_at: datetime
+    last_seen_at: datetime

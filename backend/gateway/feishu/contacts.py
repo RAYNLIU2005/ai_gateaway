@@ -198,3 +198,42 @@ def register_group(
             "name": identity.name,
         },
     )
+
+
+def observe_participant(conn: Connection[dict[str, Any]], ctx: FeishuContext) -> bool:
+    """Record a trusted interaction independently of personal grants and directory access."""
+    row = conn.execute(
+        """
+        INSERT INTO feishu_group_participants (app_id,chat_id,open_id)
+        VALUES (%s,%s,%s)
+        ON CONFLICT (app_id,chat_id,open_id) DO UPDATE SET
+            last_seen_at=greatest(feishu_group_participants.last_seen_at,now())
+        RETURNING checked_at IS NULL OR checked_at < now() -
+            CASE WHEN union_id IS NULL THEN interval '5 minutes' ELSE interval '1 day' END AS due
+    """,
+        (ctx.app_id, ctx.chat_id, ctx.sender_open_id),
+    ).fetchone()
+    return bool(row and row["due"])
+
+
+def sender_snapshot(
+    conn: Connection[dict[str, Any]], ctx: FeishuContext
+) -> tuple[str | None, str | None]:
+    if ctx.chat_type == "group":
+        row = conn.execute(
+            """
+            SELECT name,union_id FROM feishu_group_participants
+            WHERE app_id=%s AND chat_id=%s AND open_id=%s
+        """,
+            (ctx.app_id, ctx.chat_id, ctx.sender_open_id),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            """
+            SELECT s.name,m.union_id FROM feishu_user_mapping m
+            LEFT JOIN feishu_subjects s ON s.subject_type='person' AND s.subject_id=m.union_id
+            WHERE m.app_id=%s AND m.open_id=%s AND m.disabled_at IS NULL
+        """,
+            (ctx.app_id, ctx.sender_open_id),
+        ).fetchone()
+    return (row["name"], row["union_id"]) if row else (None, None)

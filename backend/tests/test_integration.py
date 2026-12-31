@@ -3905,7 +3905,7 @@ def test_shared_personal_authorization(
 
         denied_discovery(alias, primary_app, 403, "source_scope_mismatch")
         assert discover({**alias, "chat_type": "group"}) == []
-        assert not lookups
+        assert lookups == [secondary_id]
         assert group_lookups == ["oc_shared_fixture"]
         assert shared_items() == []
         denied_discovery(
@@ -3928,7 +3928,7 @@ def test_shared_personal_authorization(
             try:
                 assert discover(alias) == ["order_summary"]
                 assert discover(canonical) == ["order_summary", "orders"]
-                assert lookups == ["ou_no_contact_fixture", secondary_id, primary_id]
+                assert lookups == [secondary_id, "ou_no_contact_fixture", secondary_id, primary_id]
                 assert db.execute(
                     "SELECT name FROM gateway.feishu_subjects "
                     "WHERE subject_type='person' AND subject_id=%s",
@@ -4472,6 +4472,28 @@ def test_gateway_connection_lifecycle(
         pilot.execute(
             context=context, token=first["token"], expected=403, code="object_not_granted"
         )
+        participants = f"feishu-subjects/group/{chat_id}/participants"
+        assert pilot.get(participants)["total"] == 1
+        for _ in range(2):
+            response = pilot.execute(
+                context={**context, "sender_open_id": "ou_other"},
+                token=first["token"],
+                expected=403,
+                code="object_not_granted",
+            )
+            detail = pilot.get("sql-requests/" + response.headers["x-request-id"])
+            assert detail["sender_open_id"] == "ou_other"
+            assert (
+                detail["sender_name"] == "Fixture" and detail["sender_union_id"] == "on_" + app_id
+            )
+        assert pilot.get(participants)["total"] == 2
+        pilot.execute(
+            context={**context, "sender_open_id": "ou_wrong"},
+            token=other["token"],
+            expected=403,
+            code="source_scope_mismatch",
+        )
+        assert pilot.get(participants)["total"] == 2
         person_refresh = f"feishu-subjects/person/on_{app_id}/refresh-name"
         group_refresh = f"feishu-subjects/group/{chat_id}/refresh-name"
         pilot.post(person_refresh, {}, who="approver", status=403)
@@ -4493,6 +4515,16 @@ def test_gateway_connection_lifecycle(
             raise ApiError(422, "feishu_name_unavailable", "Feishu did not return a user name")
 
         monkeypatch.setattr(FeishuContactClient, "lookup", missing_name)
+        pilot.execute(
+            context={**context, "sender_open_id": "ou_missing"},
+            token=first["token"],
+            expected=403,
+            code="object_not_granted",
+        )
+        assert any(
+            p["open_id"] == "ou_missing" and p["name"] is None
+            for p in pilot.get(participants)["items"]
+        )
         assert (
             pilot.post(person_refresh, {}, status=422).json()["error"]["code"]
             == "feishu_name_unavailable"

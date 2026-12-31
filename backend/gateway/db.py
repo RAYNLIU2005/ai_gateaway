@@ -145,6 +145,7 @@ MANAGEMENT_RELATIONS = (
     "gateway_apps",
     "gateway_app_categories",
     "feishu_subjects",
+    "feishu_group_participants",
     "feishu_user_mapping",
     "approved_objects",
     "approvals",
@@ -273,6 +274,11 @@ def migrate(
         )
         conn.execute(sql.SQL("GRANT DELETE ON gateway_apps TO {}").format(role))
         conn.execute(sql.SQL("GRANT DELETE ON gateway_app_categories TO {}").format(role))
+        conn.execute(
+            sql.SQL(
+                "GRANT INSERT, UPDATE (last_seen_at, checked_at, name, union_id) ON feishu_group_participants TO {}"
+            ).format(role)
+        )
         conn.execute(sql.SQL("GRANT INSERT ON feishu_user_mapping TO {}").format(role))
         conn.execute(
             sql.SQL("GRANT INSERT, UPDATE ON regex_grant_rules, regex_grant_requests TO {}").format(

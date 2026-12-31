@@ -143,6 +143,8 @@ class SqlRequest(UpdatedRow, Base):
     chat_type: Mapped[str | None]
     chat_id: Mapped[str | None]
     sender_open_id: Mapped[str | None]
+    sender_name: Mapped[str | None]
+    sender_union_id: Mapped[str | None]
     message_id: Mapped[str | None]
     source_id: Mapped[str | None]
     grant_ids: Mapped[list[str]] = mapped_column(JSONB)
@@ -218,3 +220,14 @@ class RegexGrantRequest(Base):
     oa_attempt: Mapped[int] = mapped_column(server_default=FetchedValue())
     created_at: Mapped[datetime] = mapped_column(server_default=FetchedValue())
     decided_at: Mapped[datetime | None]
+
+
+class GroupParticipant(Base):
+    __tablename__ = "feishu_group_participants"
+    app_id: Mapped[str] = mapped_column(primary_key=True)
+    chat_id: Mapped[str] = mapped_column(primary_key=True)
+    open_id: Mapped[str] = mapped_column(primary_key=True)
+    union_id: Mapped[str | None]
+    name: Mapped[str | None]
+    first_seen_at: Mapped[datetime]
+    last_seen_at: Mapped[datetime]

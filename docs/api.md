@@ -108,3 +108,5 @@
 - `GET /docs` 仅在 Swagger UI 开关启用时提供。
 
 全局配置使用 GET 和 PATCH `/api/admin/settings`。catalog 整组替换目录规则，兼容原 object-catalog/settings。options 按键合并非敏感 JSON 配置，顶层 null 删除键，合计最多 64 KiB。扩展键仅存储，不覆盖环境变量和授权策略。
+
+群聊触发人可通过 GET `/api/admin/feishu-subjects/group/{chat_id}/participants` 分页查看，支持 app_id、limit 和 offset。返回应用、群、Open ID、可空的 Union ID 和姓名、首次及最近一次请求时间。SQL 列表新增 sender_name，详情新增 sender_union_id，原 sender_open_id 保留。姓名及 Union ID 是请求时已知的快照，缺失时为 null。

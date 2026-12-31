@@ -91,6 +91,7 @@ def sql_requests(
         select(
             SqlRequest.request_id,
             SqlRequest.agent_name,
+            SqlRequest.sender_name,
             SqlRequest.app_id,
             GatewayApp.display_name.label("app_name"),
             SqlRequest.chat_type,
