@@ -4468,7 +4468,9 @@ def test_gateway_connection_lifecycle(
                 "INSERT INTO gateway.object_grants (id,subject_type,subject_id,schema,object_name) VALUES (%s,'person',%s,'pilot','orders')",
                 (uuid4().hex, "on_" + app_id),
             )
-        pilot.execute(context=private, token=first["token"])
+        private_sql = pilot.execute(context=private, token=first["token"])
+        private_rid = private_sql.headers["x-request-id"]
+        assert pilot.get("sql-requests/" + private_rid)["sender_union_id"] == "on_" + app_id
         pilot.execute(
             context=context, token=first["token"], expected=403, code="object_not_granted"
         )
@@ -4494,6 +4496,21 @@ def test_gateway_connection_lifecycle(
             code="source_scope_mismatch",
         )
         assert pilot.get(participants)["total"] == 2
+        with pilot.as_role("approver") as headers:
+            assert client.get("/api/admin/" + participants, headers=headers).status_code == 403
+        second_chat = chat_id + "_other"
+        pilot.execute(
+            context={**context, "sender_open_id": "ou_other", "chat_id": second_chat},
+            token=first["token"],
+            expected=403,
+            code="object_not_granted",
+        )
+        assert (
+            pilot.get(f"feishu-subjects/group/{second_chat}/participants")["items"][0]["open_id"]
+            == "ou_other"
+        )
+        assert pilot.get(participants)["total"] == 2
+        assert pilot.get(participants + "?app_id=" + other_id)["total"] == 0
         person_refresh = f"feishu-subjects/person/on_{app_id}/refresh-name"
         group_refresh = f"feishu-subjects/group/{chat_id}/refresh-name"
         pilot.post(person_refresh, {}, who="approver", status=403)
@@ -4531,6 +4548,7 @@ def test_gateway_connection_lifecycle(
         )
         person = pilot.get(f"feishu-subjects?record_id=on_{app_id}")["items"][0]
         assert person["name"] == "Refreshed person"
+        assert pilot.get("sql-requests/" + private_rid)["sender_name"] == "Fixture"
         pilot.execute(context=private, token=first["token"])
         with psycopg.connect(env.migration_dsn) as db:
             assert db.execute(
