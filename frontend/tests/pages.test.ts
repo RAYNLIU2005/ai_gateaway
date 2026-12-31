@@ -18,7 +18,8 @@ const mocks = vi.hoisted(() => {
     api: {
       dashboard: vi.fn(),
       catalogSettings: vi.fn(),
-      globalSettings: vi.fn().mockResolvedValue({ options: {} }),
+      participants: vi.fn(),
+      globalSettings: vi.fn(),
       patchOptions: vi.fn(),
       updateCatalogSettings: vi.fn(),
       appCategories: vi.fn(),
@@ -236,11 +237,16 @@ describe('dashboard and configuration pages', () => {
   it('loads and saves catalog rules, including validation and API failures', async () => {
     const settings = { excluded_schemas: ['public'], excluded_prefixes: ['dev_'], updated_at: null }
     mocks.api.catalogSettings.mockResolvedValue(settings)
+    mocks.api.globalSettings.mockResolvedValue({ options: {} })
     mocks.api.updateCatalogSettings.mockResolvedValue(settings)
     const wrapper = mountPage(CatalogSettingsPage)
     await flushPromises()
     const vm = wrapper.vm as any
     expect(vm.loaded).toBe(true)
+    mocks.api.patchOptions.mockResolvedValueOnce({ options: { sample: true } })
+    vm.optionPatch = '{"sample":true}'
+    await vm.saveOptions()
+    expect(vm.options).toEqual({ sample: true })
     vm.draft.schemas = 'a'.repeat(64)
     await vm.save()
     expect(vm.errors.schemas).toBeTruthy()
@@ -475,6 +481,10 @@ describe('administration pages', () => {
 
     const subjects = mountPage(FeishuSubjectsPage)
     const subjectVm = subjects.vm as any
+    mocks.api.participants.mockResolvedValueOnce({ items: [], total: 0 })
+    subjectVm.viewParticipants({ subject_id: 'oc_demo', subject_type: 'group' })
+    await flushPromises()
+    expect(mocks.api.participants).toHaveBeenCalledWith('oc_demo', 0, expect.any(AbortSignal))
     subjectVm.start(null)
     await subjectVm.save(new AbortController().signal)
     expect(subjectVm.errors.name).toBeTruthy()

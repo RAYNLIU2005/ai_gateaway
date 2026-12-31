@@ -30,6 +30,7 @@ const messages: Record<string, string> = {
   feishu_contact_unavailable: '暂时无法读取飞书用户信息，请稍后重试。',
   mapping_identity_conflict: '飞书返回的身份与已登记主体不一致，已保留当前名称。',
   feishu_credentials_rejected: '飞书未通过凭据校验，请核对 App ID 和 App Secret。',
+  settings_too_large: '扩展配置总量不能超过 64 KiB。',
   feishu_credentials_missing: '此应用尚未配置飞书凭据，请在编辑连接中填写 App Secret。',
   feishu_auth_unavailable: '暂时无法连接飞书校验凭据，请稍后重试。',
   feishu_app_not_installed: '该应用尚未安装到飞书租户，请检查应用的发布和安装状态。',
