@@ -2232,7 +2232,7 @@ def test_catalog_schema_exclusions_apply_to_snapshot_and_scan(env: Environment) 
                 assert initial.json() == {**defaults, "updated_at": None}
                 with psycopg.connect(env.settings.management_dsn) as conn:
                     assert conn.execute(
-                        "UPDATE gateway.catalog_settings SET revision=revision WHERE id=1 "
+                        "UPDATE gateway.settings SET revision=revision WHERE id=1 "
                         "RETURNING updated_at"
                     ).fetchone() == (None,)
                 view = wait_for_catalog(
@@ -2310,7 +2310,7 @@ def test_catalog_schema_exclusions_apply_to_snapshot_and_scan(env: Environment) 
                     assert second.get(settings_path).json() == saved.json()
         finally:
             management.execute("""
-                UPDATE gateway.catalog_settings SET excluded_schemas=ARRAY['public','staging'],
+                UPDATE gateway.settings SET excluded_schemas=ARRAY['public','staging'],
                     excluded_prefixes=ARRAY['dev_'], revision=revision+1 WHERE id=1
                 """)
             business.execute(
@@ -3058,7 +3058,7 @@ def test_record_updates_use_database_timestamps_without_relaxing_acl(env: Enviro
             (request_id,),
         ).fetchone() == (True,)
         with pytest.raises(InsufficientPrivilege):
-            conn.execute("UPDATE gateway.catalog_settings SET updated_at=now() WHERE id=1")
+            conn.execute("UPDATE gateway.settings SET updated_at=now() WHERE id=1")
         assert conn.execute(
             "UPDATE gateway.catalog_sync_state SET last_attempt_at=clock_timestamp() WHERE id=1 "
             "RETURNING updated_at IS NOT NULL"
@@ -3101,7 +3101,7 @@ def test_regex_grant_sources_reconcile_all_matching_objects(env: Environment) ->
                 (rule, subject),
             )
         owner.execute("""UPDATE catalog_sync_state SET status='ok', last_success_at=now(),
-                   attempted_rules_revision=(SELECT revision FROM catalog_settings)""")
+                   attempted_rules_revision=(SELECT revision FROM settings)""")
         owner.commit()
         engine = management_engine(pool)
 
@@ -3359,7 +3359,7 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
         stub.corrupt = False
         management.execute(
             "UPDATE gateway.catalog_sync_state SET status='ok', last_success_at=now(), "
-            "attempted_rules_revision=(SELECT revision FROM gateway.catalog_settings)"
+            "attempted_rules_revision=(SELECT revision FROM gateway.settings)"
         )
         management.execute("""ALTER TABLE gateway.audit_events ADD CONSTRAINT test_regex_audit_failure
                            CHECK (action <> 'grant.regex_source_added') NOT VALID""")
@@ -4566,3 +4566,29 @@ def test_gateway_connection_lifecycle(
         pilot.execute(
             context=private, token=second["token"], expected=401, code="invalid_execution_token"
         )
+
+
+@pytest.mark.integration
+def test_global_settings(env: Environment) -> None:
+    path = "/api/admin/settings"
+    with TestClient(create_app(env.settings), client=("127.0.0.46", 50000)) as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+        with pilot.as_role("owner") as headers:
+            before = client.get(path, headers=headers).json()
+            options = {"ui.sample": {"active": True, "values": [1, "two"]}}
+            result = client.patch(path, headers=headers, json={"options": options})
+            assert result.status_code == 200, result.text
+            assert result.json()["options"]["ui.sample"] == options["ui.sample"]
+            assert result.json()["catalog"] == before["catalog"]
+            assert (
+                client.patch(path, headers=headers, json={"options": {"catalog": 1}}).status_code
+                == 422
+            )
+            assert (
+                client.patch(path, headers=headers, json={"options": {"ui.sample": None}}).json()[
+                    "options"
+                ]
+                == before["options"]
+            )

@@ -170,7 +170,7 @@ def object_grants(
 
 
 CATALOG_SETTINGS = text(
-    "SELECT excluded_schemas, excluded_prefixes, updated_at FROM catalog_settings WHERE id=1"
+    "SELECT excluded_schemas, excluded_prefixes, updated_at FROM settings WHERE id=1"
 )
 
 
@@ -192,7 +192,7 @@ def update_catalog_settings(payload: s.CatalogSettingsUpdate, request: Request, 
             result = (
                 session.execute(
                     text("""
-                UPDATE catalog_settings SET excluded_schemas=:excluded_schemas,
+                UPDATE settings SET excluded_schemas=:excluded_schemas,
                     excluded_prefixes=:excluded_prefixes, revision=revision+1 WHERE id=1
                 RETURNING excluded_schemas, excluded_prefixes, updated_at
                 """),

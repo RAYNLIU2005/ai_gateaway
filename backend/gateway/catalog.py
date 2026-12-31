@@ -61,7 +61,7 @@ def sync_if_due(settings: Settings, management: ManagementPool) -> None:
         rules = conn.execute(
             """
             SELECT excluded_schemas, excluded_prefixes, revision
-            FROM catalog_settings JOIN catalog_sync_state USING (id)
+            FROM settings JOIN catalog_sync_state USING (id)
             WHERE id=1 AND (
                 attempted_rules_revision <> revision OR last_attempt_at IS NULL OR
                 last_attempt_at <= clock_timestamp() - make_interval(secs => %s)

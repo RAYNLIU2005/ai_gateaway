@@ -169,7 +169,7 @@ def reconcile(session: Session, settings: Settings, scope: RuleScope | None = No
         text("""
           SELECT last_success_at,
                  last_success_at >= statement_timestamp() - make_interval(secs => :interval) AS fresh
-          FROM catalog_sync_state JOIN catalog_settings USING (id)
+          FROM catalog_sync_state JOIN settings USING (id)
           WHERE status='ok' AND last_success_at IS NOT NULL AND attempted_rules_revision=revision
         """),
         {"interval": settings.catalog_sync_interval_seconds},

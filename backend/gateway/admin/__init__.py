@@ -10,6 +10,7 @@ from . import (
     permissions,
     records,
     regex_rules,
+    settings,
     subjects,
     tokens,
 )
@@ -26,3 +27,4 @@ router.include_router(catalog.router)
 router.include_router(approvals.router)
 router.include_router(records.router)
 router.include_router(dashboard.router)
+router.include_router(settings.router)

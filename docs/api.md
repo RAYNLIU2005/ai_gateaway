@@ -106,3 +106,5 @@
 - `GET /readyz` 检查管理库连接和迁移表，不验证业务查询权限。
 - `GET /openapi.json` 始终是接口契约入口。
 - `GET /docs` 仅在 Swagger UI 开关启用时提供。
+
+全局配置使用 GET 和 PATCH `/api/admin/settings`。catalog 整组替换目录规则，兼容原 object-catalog/settings。options 按键合并非敏感 JSON 配置，顶层 null 删除键，合计最多 64 KiB。扩展键仅存储，不覆盖环境变量和授权策略。

@@ -155,7 +155,7 @@ MANAGEMENT_RELATIONS = (
     "catalog_objects",
     "object_catalog",
     "catalog_sync_state",
-    "catalog_settings",
+    "settings",
     "direct_grant_catalog",
     "object_usage_counts",
     "regex_grant_rules",
@@ -310,8 +310,8 @@ def migrate(
         )
         conn.execute(
             sql.SQL(
-                "GRANT UPDATE (excluded_schemas, excluded_prefixes, revision) "
-                "ON catalog_settings TO {}"
+                "GRANT UPDATE (excluded_schemas, excluded_prefixes, revision, options) "
+                "ON settings TO {}"
             ).format(role)
         )
         conn.execute(
