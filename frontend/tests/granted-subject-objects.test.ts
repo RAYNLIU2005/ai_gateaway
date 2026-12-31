@@ -62,6 +62,9 @@ it('searches across pages, resets pagination and selection, and clears the searc
   const form = wrapper.get('form[role="search"]')
   try {
     await flushPromises()
+    const pageSize = wrapper.get('select')
+    expect(pageSize.element.value).toBe('20')
+    expect(Array.from(pageSize.element.options, ({ value }) => value)).toEqual(['20', '50', '100'])
     expect(wrapper.text()).not.toContain('orders')
     await input.setValue('  PILOT.orders  ')
     await form.trigger('submit')
@@ -81,18 +84,27 @@ it('searches across pages, resets pagination and selection, and clears the searc
     await wrapper.get('[aria-label="全选本页授权"]').trigger('click')
     expect(button('批量移除（1）').element).toHaveProperty('disabled', false)
 
+    await pageSize.setValue('50')
+    await flushPromises()
+    expect(fetch.mock.lastCall?.[0]).toBe(`${path}?limit=50&offset=0`)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(grants.length)
+    expect(button('批量移除（0）').element).toHaveProperty('disabled', true)
+
     await input.setValue('not_found')
     await form.trigger('submit')
     await flushPromises()
-    expect(fetch.mock.lastCall?.[0]).toBe(`${path}?limit=20&offset=0&search=not_found`)
-    expect(button('批量移除（0）').element).toHaveProperty('disabled', true)
+    expect(fetch.mock.lastCall?.[0]).toBe(`${path}?limit=50&offset=0&search=not_found`)
     expect(wrapper.text()).toContain('没有匹配的已授权对象')
+
+    await pageSize.setValue('100')
+    await flushPromises()
+    expect(fetch.mock.lastCall?.[0]).toBe(`${path}?limit=100&offset=0&search=not_found`)
 
     await wrapper.setProps({ open: false })
     await wrapper.setProps({ open: true })
     await flushPromises()
     expect(input.element).toHaveProperty('value', '')
-    expect(fetch.mock.lastCall?.[0]).toBe(`${path}?limit=20&offset=0`)
+    expect(fetch.mock.lastCall?.[0]).toBe(`${path}?limit=100&offset=0`)
   } finally {
     wrapper.unmount()
   }

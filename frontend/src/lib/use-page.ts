@@ -6,6 +6,7 @@ import {
   toValue,
   watch,
   type MaybeRefOrGetter,
+  type Ref,
   type ShallowRef,
 } from 'vue'
 import { list } from './api'
@@ -28,6 +29,7 @@ export type PageSource<T, P extends Page<T> = Page<T>> = {
   page: Readonly<{ value: P | null }>
   loading: Readonly<{ value: boolean }>
   fault: Readonly<{ value: unknown }>
+  pageSize?: Ref<number>
   previous: () => void
   next: () => void
   reload: () => Promise<void>
@@ -73,7 +75,8 @@ export function usePage<K extends Collection>(
   const subjectType = computed(() => toValue(options.subjectType))
   const subjectSearch = computed(() => toValue(options.subjectSearch)?.trim())
   const enabled = computed(() => toValue(options.enabled) ?? true)
-  const limit = computed(() => toValue(options.limit) ?? 20)
+  const pageSize = ref(20)
+  const limit = computed(() => toValue(options.limit) ?? pageSize.value)
   let controller: AbortController | undefined
   let offset = 0
 
@@ -158,6 +161,7 @@ export function usePage<K extends Collection>(
     page,
     loading,
     fault,
+    pageSize: options.limit === undefined ? pageSize : undefined,
     reload: () => load(),
     previous: () => {
       if (page.value) void load(Math.max(0, offset - page.value.limit))

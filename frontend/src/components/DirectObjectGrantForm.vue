@@ -30,8 +30,6 @@ const emit = defineEmits<{ saved: [result: DirectGrantResult] }>()
 const selection = shallowRef(new Map<string, CatalogObject>())
 const searchInput = ref('')
 const schemaInput = ref('')
-const pageSizes = [10, 20, 50, 100]
-const pageSize = ref(10)
 const status = ref<CatalogGrantStatus>('all')
 const filters = shallowRef({ schema: '', search: '' })
 const confirmed = ref(false)
@@ -39,7 +37,6 @@ const savedResult = shallowRef<DirectGrantResult>()
 const catalog = usePage('subject-object-catalog', {
   grantSubject: () => props.subject,
   grantCatalog: () => ({ grant_status: status.value }),
-  limit: pageSize,
   catalogSearch: () => filters.value.search,
   catalogSchema: () => filters.value.schema,
   enabled: open,
@@ -243,12 +240,6 @@ function saved() {
               <option value="all">全部</option>
               <option value="ungranted">未授权</option>
               <option value="granted">已授权</option>
-            </select>
-          </label>
-          <label class="flex items-center gap-2 text-sm text-muted-foreground">
-            每页显示数量
-            <select v-model.number="pageSize" class="field-select h-8 w-auto py-0">
-              <option v-for="size in pageSizes" :key="size" :value="size">{{ size }} 条</option>
             </select>
           </label>
         </template>

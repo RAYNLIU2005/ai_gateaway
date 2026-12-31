@@ -32,7 +32,8 @@ const props = defineProps<{
   resizable?: boolean
   centerActions?: boolean
 }>()
-const { page, loading, fault } = props.source
+const { page, loading, fault, pageSize } = props.source
+const pageSizes = [20, 50, 100]
 const slots = defineSlots<{
   toolbar?: () => unknown
   cell?: (props: { column: Column<T>; item: T }) => unknown
@@ -83,6 +84,15 @@ function endResize(event: PointerEvent) {
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <slot name="toolbar" />
+        <label
+          v-if="pageSize !== undefined"
+          class="flex items-center gap-2 text-sm text-muted-foreground"
+        >
+          每页显示数量
+          <select v-model.number="pageSize" class="field-select h-8 w-auto py-0">
+            <option v-for="size in pageSizes" :key="size" :value="size">{{ size }} 条</option>
+          </select>
+        </label>
         <Button
           type="button"
           variant="outline"
