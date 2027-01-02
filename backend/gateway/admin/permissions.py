@@ -166,6 +166,9 @@ def permission_changes(
         query = query.where(
             or_(
                 AuditEvent.resource.in_(keys),
+                (AuditEvent.resource == subject_id)
+                & (AuditEvent.details["subject_type"].astext == subject_type)
+                & AuditEvent.action.in_(("grant.direct_created", "grant.direct_source_added")),
                 (AuditEvent.details["subject_type"].astext == subject_type)
                 & (AuditEvent.details["subject_id"].astext == subject_id),
             )
@@ -371,6 +374,7 @@ def create_direct_grants(
                     action,
                     subject_id,
                     subject_type=subject_type,
+                    subject_id=subject_id,
                     grant_ids=ids,
                 )
         audit_event_id = None
