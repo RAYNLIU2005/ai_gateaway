@@ -66,24 +66,19 @@ const fields = computed(() => {
   <PageTitle
     eyebrow="审计中心"
     :title="permissionHistory ? '权限变更' : '操作审计'"
-    description="查看管理操作、权限变更及其他非 SQL 执行事件。SQL 执行请前往「SQL 执行记录」。"
-  />
-  <nav class="flex flex-wrap gap-2" aria-label="审计记录类型">
-    <Button as-child :variant="permissionHistory ? 'outline' : 'secondary'">
-      <RouterLink
-        :to="{ name: 'audit-events' }"
-        :aria-current-value="permissionHistory ? 'false' : 'page'"
-        >审计事件</RouterLink
-      >
-    </Button>
-    <Button as-child :variant="permissionHistory ? 'secondary' : 'outline'">
-      <RouterLink
-        :to="{ name: 'permission-history' }"
-        :aria-current-value="permissionHistory ? 'page' : 'false'"
-        >权限变更</RouterLink
-      >
-    </Button>
-  </nav>
+    :description="
+      permissionHistory ? '追溯对象授权及规则来源的变化。' : '记录管理操作与 SQL 原文读取行为。'
+    "
+  >
+    <template #actions
+      ><Button as-child variant="outline"
+        ><RouterLink :to="{ name: permissionHistory ? 'audit-events' : 'permission-history' }">{{
+          permissionHistory ? '操作审计' : '权限变更'
+        }}</RouterLink></Button
+      ></template
+    >
+  </PageTitle>
+
   <RouterLink
     class="console-link"
     v-if="permissionHistory && route.query.subject_id"

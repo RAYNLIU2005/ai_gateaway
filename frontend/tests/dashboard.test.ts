@@ -7,23 +7,14 @@ import { dashboardRanges, successRate } from '@/lib/dashboard'
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('在刷新按钮旁提供时间下拉框，默认选中最近 7 天', async () => {
+it('按原型显示时间分段按钮，默认近 7 天并明确统计时区', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})))
   const html = await renderToString(createSSRApp(DashboardPage))
-  const select = html.match(/<select\b[^>]*>[\s\S]*?<\/select>/)?.[0]
-  expect(select).toBeDefined()
-  expect(select).toContain('aria-label="统计时间范围"')
-  expect(select).toMatch(/<option[^>]*value="last_7_days"[^>]*selected[^>]*>最近 7 天<\/option>/)
-  for (const { value, label } of dashboardRanges) {
-    expect(select).toMatch(new RegExp(`<option[^>]*value="${value}"[^>]*>${label}</option>`))
-  }
-})
-
-it('首页说明不单独标注统计时区', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})))
-  const html = await renderToString(createSSRApp(DashboardPage))
-  expect(html).toContain('查看 SQL 请求趋势、对象使用量和当前待审批数量。')
-  expect(html).not.toMatch(/香港时间|北京时间|UTC\+8/)
+  expect(html).toContain('aria-label="统计时间范围"')
+  expect(html).toMatch(/aria-pressed="true"[^>]*>近 7 天<\/button>/)
+  expect(html).toContain('近 3 天')
+  expect(html).toContain('北京时间')
+  expect(html).not.toContain('<select')
 })
 
 it('按所选时间读取同源统计，并可取消过时的请求', async () => {
@@ -42,12 +33,7 @@ it('按所选时间读取同源统计，并可取消过时的请求', async () =
       }),
     )
   }
-  expect(dashboardRanges.map(({ value }) => value)).toEqual([
-    'today',
-    'yesterday',
-    'last_7_days',
-    'last_30_days',
-  ])
+  expect(dashboardRanges.map(({ value }) => value)).toEqual(['today', 'last_3_days', 'last_7_days'])
 })
 
 it('成功率只按已结束的请求计算，无已结束请求时不显示零百分比', () => {

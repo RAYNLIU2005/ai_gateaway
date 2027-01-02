@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import type { CatalogObject } from '@/lib/contracts'
 import { displayTime, kindLabel } from '@/lib/display'
 import { catalogObjectKey } from '@/lib/object-catalog'
-import { session } from '@/lib/session'
+import { may, session } from '@/lib/session'
 import { usePage } from '@/lib/use-page'
 
 const schema = ref('')
@@ -76,8 +76,14 @@ const columns: Column<CatalogObject>[] = [
   <PageTitle
     eyebrow="访问管理"
     title="数据对象"
-    description="后台定时同步业务库的表和视图。发现对象不会自动登记或授权，只有已登记对象可用于申请授权。"
-  />
+    :description="`最近成功同步 ${displayTime(sync?.last_success_at)} · 发现与登记均不自动授权`"
+  >
+    <template v-if="may('manageCatalogSettings')" #actions
+      ><Button as-child variant="outline"
+        ><RouterLink :to="{ name: 'catalog-settings' }">目录设置</RouterLink></Button
+      ></template
+    >
+  </PageTitle>
   <form
     class="data-panel grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)_auto] lg:items-end"
     role="search"

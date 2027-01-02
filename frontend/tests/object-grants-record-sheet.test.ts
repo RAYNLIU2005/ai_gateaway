@@ -130,7 +130,7 @@ describe('RecordSheet', () => {
     expect(wrapper.text()).toContain('"key": "value"')
     expect(wrapper.text()).toContain('Body')
     expect(wrapper.text()).toContain('Close')
-    expect(wrapper.find('.sm\\:max-w-4xl').exists()).toBe(true)
+    expect(wrapper.find('[class*="max-w-[590px]"]').exists()).toBe(true)
   })
 
   it('renders without optional fields', () => {

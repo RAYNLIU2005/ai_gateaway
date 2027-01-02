@@ -103,6 +103,7 @@ def sql_requests(
         "timed_out",
         "cancelled",
         "exception",
+        "execution_error",
         "admitted",
     ]
     | None = None,
@@ -156,6 +157,8 @@ def sql_requests(
         query = query.where(SqlRequest.created_at < ended_at)
     if status == "exception":
         query = query.where(SqlRequest.status.in_(("denied", "timed_out", "failed", "cancelled")))
+    elif status == "execution_error":
+        query = query.where(SqlRequest.status.in_(("timed_out", "failed", "cancelled")))
     elif status == "admitted":
         query = query.where(SqlRequest.status != "denied")
     elif status:

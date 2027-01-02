@@ -28,6 +28,7 @@ import {
   type ExecutionToken,
   type GatewayApp,
   type GatewayAppPermissions,
+  type SqlRequestSummary,
 } from '@/lib/contracts'
 import { displayTime } from '@/lib/display'
 import { may, session } from '@/lib/session'
@@ -54,8 +55,29 @@ function openDetail() {
   else detail.close()
 }
 watch([selectedAppId, () => session.identity.value], openDetail, { immediate: true })
+const appTab = ref<'overview' | 'requests' | 'tokens' | 'feishu'>('overview')
+watch(
+  [selectedAppId, tokenRecordId, () => route.hash],
+  () => {
+    appTab.value = tokenRecordId.value || route.hash === '#app-tokens' ? 'tokens' : 'overview'
+  },
+  { immediate: true },
+)
+const requests = usePage('sql-requests', {
+  enabled: () => !!selectedAppId.value && appTab.value === 'requests',
+  sqlRequestFilter: () => ({ app_id: selectedAppId.value }),
+})
+const requestColumns: Column<SqlRequestSummary>[] = [
+  { key: 'created_at', title: '时间', value: (row) => displayTime(row.created_at) },
+  { key: 'subject_name', title: '授权主体', value: (row) => row.subject_name || row.subject_key },
+  { key: 'status', title: '状态' },
+  { key: 'elapsed_ms', title: '耗时（ms）', value: (row) => row.elapsed_ms },
+]
 const tokens = usePage('execution-tokens', {
-  enabled: () => !!selectedAppId.value || !!tokenRecordId.value || legacyTokens.value,
+  enabled: () =>
+    (!!selectedAppId.value && appTab.value === 'tokens') ||
+    !!tokenRecordId.value ||
+    legacyTokens.value,
   recordId: tokenRecordId,
   tokenAppId: selectedAppId,
 })
@@ -64,7 +86,7 @@ const canIssue = (app: GatewayApp) => editable.value && ['enabled', 'pending'].i
 const connectionLink = (appId: string, recordId?: string) => ({
   name: 'gateway-apps',
   query: { app_id: appId, ...(recordId ? { record_id: recordId } : {}) },
-  hash: '#app-tokens',
+  ...(recordId ? { hash: '#app-tokens' } : {}),
 })
 const tokenApp = shallowRef<GatewayApp>()
 const appOpen = ref(false)
@@ -352,6 +374,7 @@ function showIssuedToken() {
   revealOpen.value = !!raw.value
 }
 function tokenIssued() {
+  appTab.value = 'tokens'
   showIssuedToken()
   tokenNotice.value = raw.value ? '执行令牌已签发。' : '签发完成，请刷新令牌列表确认状态。'
   void tokens.reload()
@@ -428,13 +451,31 @@ async function copy() {
 <template>
   <PageTitle
     eyebrow="应用接入"
-    title="应用连接"
-    description="在同一条应用连接中管理飞书应用配置、查询能力和执行令牌。"
+    :title="selectedApp?.display_name ?? '应用连接'"
+    :description="selectedApp?.app_id ?? '管理可信应用、调用能力与执行令牌。'"
   >
-    <template v-if="editable" #actions>
-      <Button as-child variant="outline"
-        ><RouterLink :to="{ name: 'app-categories' }">管理分类</RouterLink></Button
-      ><Button @click="start()"><Plus aria-hidden="true" />创建连接</Button>
+    <template v-if="selectedApp || editable" #actions>
+      <template v-if="selectedApp">
+        <Button variant="outline" as-child
+          ><RouterLink :to="{ name: 'gateway-apps' }">返回应用列表</RouterLink></Button
+        >
+        <Button
+          v-if="editable && selectedApp.status !== 'revoked'"
+          variant="outline"
+          @click="start(selectedApp)"
+          >编辑连接</Button
+        >
+        <Button v-if="editable" as-child
+          ><RouterLink :to="{ name: 'sql-test', query: { app_id: selectedApp.app_id } }"
+            >联调验证</RouterLink
+          ></Button
+        >
+      </template>
+      <template v-else>
+        <Button as-child variant="outline"
+          ><RouterLink :to="{ name: 'app-categories' }">管理分类</RouterLink></Button
+        ><Button @click="start()"><Plus aria-hidden="true" />创建连接</Button>
+      </template>
     </template>
   </PageTitle>
   <p v-if="notice" role="status" class="rounded-lg border bg-accent p-3 text-sm">
@@ -511,64 +552,26 @@ async function copy() {
         >返回应用连接列表</RouterLink
       >
     </div>
-    <div v-if="selectedApp" class="border-b px-4 py-4 sm:px-5">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            应用连接详情
-          </p>
-          <h2 class="mt-1 text-lg font-semibold">{{ selectedApp.display_name }}</h2>
-          <p class="mt-1 font-mono text-xs text-muted-foreground">
-            App ID {{ selectedApp.app_id }}
-          </p>
-          <nav class="console-tabs mt-3">
-            <RouterLink class="console-link" :to="{ name: 'gateway-apps' }"
-              >返回应用列表</RouterLink
-            >
-            <RouterLink
-              class="console-link"
-              :to="{ name: 'sql-requests', query: { app_id: selectedApp.app_id } }"
-              >执行记录</RouterLink
-            >
-            <RouterLink
-              v-if="editable"
-              class="console-link"
-              :to="{ name: 'sql-test', query: { app_id: selectedApp.app_id } }"
-              >联调验证</RouterLink
-            >
-          </nav>
-        </div>
-        <div class="flex flex-wrap items-center gap-2 text-sm">
-          <span class="font-medium">{{ appStatuses[selectedApp.status] }}</span>
-          <span class="rounded-full bg-secondary px-2 py-1 text-muted-foreground">
-            {{ selectedApp.active_tokens }} 条未过期且未撤销的令牌
-          </span>
-          <Button
-            v-if="editable"
-            size="sm"
-            variant="outline"
-            @click="checkPermissions(selectedApp)"
-          >
-            检查权限
-          </Button>
-          <Button
-            v-if="editable && selectedApp.status !== 'revoked'"
-            size="sm"
-            variant="outline"
-            @click="start(selectedApp)"
-          >
-            编辑连接
-          </Button>
-          <Button
-            v-if="canIssue(selectedApp)"
-            size="sm"
-            variant="outline"
-            @click="startToken(selectedApp)"
-          >
-            <KeyRound aria-hidden="true" />签发令牌
-          </Button>
-        </div>
-      </div>
+    <nav v-if="selectedApp" class="console-tabs px-4" aria-label="应用详情">
+      <Button :aria-pressed="appTab === 'overview'" variant="ghost" @click="appTab = 'overview'"
+        >连接概览</Button
+      >
+      <Button :aria-pressed="appTab === 'requests'" variant="ghost" @click="appTab = 'requests'"
+        >执行记录</Button
+      >
+      <Button :aria-pressed="appTab === 'tokens'" variant="ghost" @click="appTab = 'tokens'"
+        >执行令牌</Button
+      >
+      <Button
+        v-if="editable"
+        :aria-pressed="appTab === 'feishu'"
+        variant="ghost"
+        @click="appTab = 'feishu'"
+        >飞书权限</Button
+      >
+    </nav>
+    <div v-if="selectedApp && appTab === 'overview'" class="p-4 sm:p-5">
+      <h2 class="font-semibold">应用信息</h2>
       <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-3">
         <div>
           <dt class="text-muted-foreground">应用分类</dt>
@@ -587,13 +590,39 @@ async function copy() {
           <dd class="mt-1">{{ displayTime(selectedApp.last_call_at) }}</dd>
         </div>
         <div>
-          <dt class="text-muted-foreground">令牌列表</dt>
-          <dd class="mt-1">只展示令牌元数据，明文只在签发后显示一次</dd>
+          <dt class="text-muted-foreground">连接状态</dt>
+          <dd class="mt-1">{{ appStatuses[selectedApp.status] }}</dd>
         </div>
       </dl>
     </div>
     <DataTable
-      v-if="selectedApp || (!selectedAppId && (tokenRecordId || legacyTokens))"
+      v-if="selectedApp && appTab === 'requests'"
+      label="应用执行记录"
+      empty="尚无此应用的执行记录。"
+      :source="requests"
+      :columns="requestColumns"
+      :item-key="(row) => row.request_id"
+    >
+      <template #cell="{ column, item }">
+        <StatusBadge v-if="column.key === 'status'" :value="item.status" />
+        <template v-else>{{ column.value?.(item) ?? '—' }}</template>
+      </template>
+      <template #actions="{ item }">
+        <RouterLink
+          class="console-link"
+          :to="{ name: 'sql-requests', query: { request_id: item.request_id } }"
+          >详情</RouterLink
+        >
+      </template>
+    </DataTable>
+    <div v-if="selectedApp && appTab === 'feishu' && editable" class="space-y-3 p-4 sm:p-5">
+      <h2 class="font-semibold">飞书 API 权限</h2>
+      <Button variant="outline" @click="checkPermissions(selectedApp)">检查权限</Button>
+    </div>
+    <DataTable
+      v-if="
+        (selectedApp && appTab === 'tokens') || (!selectedAppId && (tokenRecordId || legacyTokens))
+      "
       :label="tokenRecordId ? '审计关联令牌' : selectedApp ? '连接令牌' : '历史令牌入口'"
       :empty="tokenRecordId ? '没有找到该令牌记录。' : '尚无令牌记录。'"
       :source="tokens"
@@ -604,10 +633,16 @@ async function copy() {
         <RouterLink
           v-if="tokenRecordId && selectedApp"
           class="text-sm underline"
-          :to="connectionLink(selectedApp.app_id)"
+          :to="{ ...connectionLink(selectedApp.app_id), hash: '#app-tokens' }"
           >查看此连接的所有令牌</RouterLink
         >
-        <RouterLink v-else class="text-sm underline" :to="{ name: 'gateway-apps' }"
+        <Button
+          v-if="selectedApp && canIssue(selectedApp)"
+          size="sm"
+          @click="startToken(selectedApp)"
+          ><KeyRound aria-hidden="true" />签发令牌</Button
+        >
+        <RouterLink v-if="!selectedApp" class="text-sm underline" :to="{ name: 'gateway-apps' }"
           >收起详情</RouterLink
         >
       </template>
@@ -642,12 +677,6 @@ async function copy() {
       </template>
     </DataTable>
   </section>
-  <p
-    v-else
-    class="rounded-lg border border-dashed bg-muted/20 px-4 py-6 text-sm text-muted-foreground"
-  >
-    点击应用名称查看连接详情及其执行令牌。
-  </p>
   <Dialog v-model:open="permissionsOpen">
     <DialogContent class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>

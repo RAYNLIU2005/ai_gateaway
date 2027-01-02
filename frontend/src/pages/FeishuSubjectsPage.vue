@@ -123,6 +123,10 @@ const form = reactive(initial())
 const errors = ref<FieldErrors>({})
 const notice = ref('')
 
+function selectType(value: SubjectType | '') {
+  filter.value = value
+  search()
+}
 function search() {
   appliedKeyword.value = keyword.value.trim()
 }
@@ -210,10 +214,10 @@ function saved() {
   <PageTitle
     eyebrow="访问管理"
     title="群与个人"
-    description="统一登记飞书群和个人。登记主体不会授予对象访问权限。"
+    description="登记身份后，仍需单独授予数据访问权限。"
   >
     <template v-if="writable" #actions>
-      <Button @click="start(null)"><Plus aria-hidden="true" />登记飞书主体</Button>
+      <Button @click="start(null)"><Plus aria-hidden="true" />登记主体</Button>
     </template>
   </PageTitle>
   <p
@@ -223,40 +227,44 @@ function saved() {
   >
     {{ notice }}
   </p>
+  <nav v-if="!recordId" class="console-tabs" aria-label="主体类型">
+    <Button
+      v-for="option in [
+        { value: '', label: '全部' },
+        { value: 'group', label: '飞书群' },
+        { value: 'person', label: '个人' },
+      ] as const"
+      :key="option.value"
+      :aria-pressed="filter === option.value"
+      variant="ghost"
+      @click="selectType(option.value)"
+      >{{ option.label }}</Button
+    >
+  </nav>
   <form
     v-if="!recordId"
-    class="data-panel grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] lg:items-end"
+    class="data-panel grid gap-2 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end"
     role="search"
     aria-label="飞书主体检索"
     @submit.prevent="search"
   >
-    <FieldControl name="subject-type-filter" label="主体类型">
-      <template #default="{ id }">
-        <select :id="id" v-model="filter" class="field-select">
-          <option value="">全部</option>
-          <option v-for="(label, value) in subjectLabels" :key="value" :value="value">
-            {{ label }}
-          </option>
-        </select>
-      </template>
-    </FieldControl>
     <FieldControl
       v-model="keyword"
       name="subject-keyword"
       label="关键词"
       type="search"
-      placeholder="用户名、群聊名称或飞书主体 ID"
+      placeholder="名称或主体 ID"
       autocomplete="off"
       :maxlength="128"
     />
     <div class="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1">
-      <Button type="submit" variant="outline"><Search aria-hidden="true" />搜索</Button>
+      <Button type="submit"><Search aria-hidden="true" />搜索</Button>
       <Button
         type="button"
         variant="ghost"
         :disabled="!keyword && !appliedKeyword"
         @click="clearKeyword"
-        >清除关键词</Button
+        >重置</Button
       >
     </div>
   </form>

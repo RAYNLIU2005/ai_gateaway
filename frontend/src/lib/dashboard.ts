@@ -2,9 +2,8 @@ import type { Dashboard, DashboardRange } from './contracts'
 
 export const dashboardRanges = [
   { value: 'today', label: '今天' },
-  { value: 'yesterday', label: '昨天' },
-  { value: 'last_7_days', label: '最近 7 天' },
-  { value: 'last_30_days', label: '最近 30 天' },
+  { value: 'last_3_days', label: '近 3 天' },
+  { value: 'last_7_days', label: '近 7 天' },
 ] as const satisfies readonly { value: DashboardRange; label: string }[]
 
 export function successRate({

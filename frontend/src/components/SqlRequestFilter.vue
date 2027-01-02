@@ -78,14 +78,14 @@ function clear() {
 </script>
 
 <template>
-  <div class="space-y-2 rounded-xl border bg-card p-4 shadow-xs">
+  <div class="space-y-2">
     <form
-      class="grid gap-3 sm:grid-cols-2 xl:grid-cols-5 lg:items-end"
+      class="flex flex-wrap items-end gap-2"
       role="search"
       aria-label="SQL 执行记录筛选"
       @submit.prevent="apply"
     >
-      <div class="grid min-w-0 gap-2">
+      <div class="grid min-w-[145px] gap-1">
         <Label for="sql-request-id-filter">请求 ID</Label>
         <Input
           id="sql-request-id-filter"
@@ -96,7 +96,7 @@ function clear() {
           :aria-describedby="error ? 'sql-request-filter-error' : undefined"
         />
       </div>
-      <div class="grid min-w-0 gap-2">
+      <div class="grid min-w-[145px] gap-1">
         <Label for="sql-app-filter">应用</Label>
         <select
           id="sql-app-filter"
@@ -116,7 +116,7 @@ function clear() {
           </option>
         </select>
       </div>
-      <div class="grid min-w-0 gap-2">
+      <div class="grid min-w-[145px] gap-1">
         <Label for="sql-chat-type-filter">会话类型</Label>
         <select
           id="sql-chat-type-filter"
@@ -128,7 +128,7 @@ function clear() {
           <option value="p2p">私聊</option>
         </select>
       </div>
-      <div class="grid min-w-0 gap-2">
+      <div class="grid min-w-[145px] gap-1">
         <Label for="sql-error-code-filter">错误码</Label>
         <Input
           id="sql-error-code-filter"
@@ -150,6 +150,7 @@ function clear() {
               denied: '拒绝',
               executing: '执行中',
               exception: '全部异常',
+              execution_error: '失败 / 超时 / 取消',
               admitted: '已放行',
             }"
             :key="k"
@@ -159,29 +160,21 @@ function clear() {
           </option>
         </select></label
       >
+      <div class="flex flex-wrap items-center gap-2">
+        <Button type="submit"><Search aria-hidden="true" />查询</Button>
+        <Button type="button" variant="outline" @click="clear"><X aria-hidden="true" />清空</Button>
+      </div>
       <details
-        class="col-span-full"
+        class="w-full"
         :open="Object.keys(advanced).some((k) => model[k as keyof typeof advanced])"
       >
-        <summary class="cursor-pointer text-sm text-primary">
-          更多筛选 · 时间、对象、身份与分类
-        </summary>
+        <summary class="cursor-pointer text-sm text-primary">更多筛选</summary>
         <div class="mt-3 grid gap-3 md:grid-cols-3">
           <label v-for="(label, key) in advanced" :key="key" class="grid gap-2 text-sm"
             >{{ label }}<Input v-model.trim="extra[key]"
           /></label>
         </div>
       </details>
-      <div class="flex flex-wrap items-center gap-2">
-        <Button type="submit" variant="outline"><Search aria-hidden="true" />筛选</Button>
-        <Button
-          v-if="requestId || appId || chatType || errorCode || Object.values(model).some(Boolean)"
-          type="button"
-          variant="ghost"
-          @click="clear"
-          ><X aria-hidden="true" />清除</Button
-        >
-      </div>
     </form>
     <p v-if="error" id="sql-request-filter-error" role="alert" class="text-xs text-destructive">
       {{ error }}

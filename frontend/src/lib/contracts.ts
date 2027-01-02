@@ -22,6 +22,7 @@ export interface Page<T> {
   limit: number
   offset: number
 }
+export type ApprovalView = 'all' | 'pending' | 'synced' | 'rejected' | 'sync_error'
 export interface PageQuery {
   limit: number
   offset: number
@@ -29,6 +30,7 @@ export interface PageQuery {
   record_id?: string
   token_app_id?: string
   pending?: boolean
+  approval_view?: ApprovalView
   catalog_search?: string
   catalog_schema?: string
   catalog_kind?: CatalogObject['kind']
@@ -300,6 +302,8 @@ export interface Collections {
   permissions: Permission
   approvals: ApprovalSummary
   'regex-approvals': RegexApprovalSummary
+  'regex-grant-rules': RegexGrantRule &
+    Pick<Subject, 'subject_type' | 'subject_id' | 'subject_name'>
   'sql-requests': SqlRequestSummary
   'audit-events': AuditEventSummary
   'permission-changes': AuditEventSummary
@@ -318,7 +322,7 @@ export interface Details {
 }
 export type DetailCollection = keyof Details
 
-export type DashboardRange = 'today' | 'yesterday' | 'last_7_days' | 'last_30_days'
+export type DashboardRange = 'today' | 'yesterday' | 'last_3_days' | 'last_7_days' | 'last_30_days'
 
 export interface Dashboard {
   start?: string

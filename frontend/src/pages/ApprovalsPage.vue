@@ -34,7 +34,21 @@ import { useRecordDetail } from '@/lib/use-record-detail'
 import { limits, objectLabel, requiredFields, type FieldErrors } from '@/lib/validation'
 
 const route = useRoute()
-const pendingOnly = ref(route.query.pending === '1')
+const approvalViews = {
+  all: '全部申请',
+  pending: '待处理',
+  synced: '已同步',
+  rejected: '已拒绝',
+  sync_error: '同步异常',
+} as const
+const approvalView = ref<keyof typeof approvalViews>('all')
+watch(
+  () => route.query.pending,
+  (value) => {
+    approvalView.value = value === '1' ? 'pending' : 'all'
+  },
+  { immediate: true },
+)
 const selectedSubject = computed(() =>
   typeof route.query.subject_id === 'string' ? route.query.subject_id : '',
 )
@@ -46,7 +60,7 @@ const subjectScope = {
       : route.query.subject_type === 'group'
         ? 'group'
         : undefined,
-  pending: pendingOnly,
+  approvalView,
 }
 const mode = ref<'objects' | 'regex'>('objects')
 const records = usePage('approvals', {
@@ -59,13 +73,7 @@ const regexRecords = usePage('regex-approvals', {
 })
 const regexRecord = useRecordDetail('regex-approvals')
 const regexOAStatus = (row: RegexApprovalSummary) =>
-  oaStatusLabel(
-    row.status === 'pending' && !row.oa_instance_code
-      ? 'queued'
-      : row.status === 'pending'
-        ? 'pending'
-        : 'approved',
-  )
+  oaStatusLabel(row.status === 'pending' && !row.oa_instance_code ? 'queued' : row.status)
 const regexSource = (row: RegexApprovalSummary) => (row.requested_by ? '管理后台' : 'Agent')
 const regexOperationLabel = (row: Pick<RegexApprovalSummary, 'operation'>) =>
   row.operation === 'restore' ? '历史排除恢复' : '正则授权'
@@ -242,32 +250,25 @@ function decided() {
   <PageTitle
     eyebrow="访问管理"
     title="审批中心"
-    description="申请和审批的是群或私聊用户的对象访问权限，而不是单条 SQL。只有服务端批准并写入授权后，权限才可用于执行。"
+    description="飞书处理 OA 审批，网关同步结果并写入授权。"
   >
     <template v-if="canApply" #actions
-      ><Button @click="startApply"><Plus aria-hidden="true" />发起授权申请</Button></template
+      ><Button @click="startApply"><Plus aria-hidden="true" />发起个人申请</Button></template
     >
   </PageTitle>
-  <div class="flex flex-wrap items-center gap-3">
-    <label class="text-sm"><input v-model="pendingOnly" type="checkbox" /> 只看待审批</label
-    ><RouterLink v-if="selectedSubject" class="console-link" :to="{ name: 'approvals' }"
+  <nav class="console-tabs" aria-label="审批状态">
+    <Button
+      v-for="(label, key) in approvalViews"
+      :key="key"
+      :variant="approvalView === key ? 'default' : 'ghost'"
+      :aria-pressed="approvalView === key"
+      @click="approvalView = key"
+      >{{ label }}</Button
+    >
+    <RouterLink v-if="selectedSubject" class="console-link" :to="{ name: 'approvals' }"
       >清除主体筛选 ×</RouterLink
     >
-  </div>
-  <details class="rounded-lg border bg-card px-4 py-3 text-sm">
-    <summary class="cursor-pointer font-medium">Agent 接入：飞书 OA API</summary>
-    <div class="mt-3 space-y-2 text-muted-foreground">
-      <p>
-        <code>POST /api/agent/approvals</code> — 提交授权申请，返回申请 ID。传
-        <code>objects</code> 或 <code>regex</code>，二选一。
-      </p>
-      <p><code>GET /api/agent/approvals/{id}</code> — 用同一执行令牌查询进度。</p>
-      <p>
-        由可信 Agent
-        携带执行令牌、已核验的飞书上下文、授权范围和理由调用，不通过浏览器。提交成功只表示已登记；飞书通过后，网关会自动核验并开通权限。
-      </p>
-    </div>
-  </details>
+  </nav>
   <p
     v-if="notice"
     role="status"

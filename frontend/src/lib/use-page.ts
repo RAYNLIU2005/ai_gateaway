@@ -11,6 +11,7 @@ import {
 } from 'vue'
 import { list } from './api'
 import type {
+  ApprovalView,
   CatalogObject,
   Collection,
   CollectionPage,
@@ -43,6 +44,7 @@ export function usePage<K extends Collection>(
     recordId?: MaybeRefOrGetter<string | undefined>
     tokenAppId?: MaybeRefOrGetter<string | undefined>
     pending?: MaybeRefOrGetter<boolean>
+    approvalView?: MaybeRefOrGetter<ApprovalView>
     catalogSearch?: MaybeRefOrGetter<string>
     catalogSchema?: MaybeRefOrGetter<string>
     catalogKind?: MaybeRefOrGetter<CatalogObject['kind'] | undefined>
@@ -71,6 +73,7 @@ export function usePage<K extends Collection>(
   const grantSearch = computed(() => toValue(options.grantSearch)?.trim())
   const permissionFilter = computed(() => toValue(options.permissionFilter))
   const sqlRequestFilter = computed(() => toValue(options.sqlRequestFilter))
+  const approvalView = computed(() => toValue(options.approvalView))
   const pendingOnly = computed(() => toValue(options.pending))
   const catalogSearch = computed(() => toValue(options.catalogSearch)?.trim())
   const objectGrants = computed(() => toValue(options.objectGrants))
@@ -103,6 +106,7 @@ export function usePage<K extends Collection>(
               record_id: recordId.value || undefined,
               token_app_id: tokenAppId.value,
               pending: pendingOnly.value,
+              approval_view: approvalView.value,
               catalog_search: catalogSearch.value,
               catalog_schema: catalogSchema.value,
               catalog_kind: catalogKind.value,
@@ -141,6 +145,7 @@ export function usePage<K extends Collection>(
       recordId,
       tokenAppId,
       pendingOnly,
+      approvalView,
       catalogSearch,
       catalogSchema,
       catalogKind,

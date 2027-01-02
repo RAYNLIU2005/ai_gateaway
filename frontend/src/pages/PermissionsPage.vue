@@ -12,6 +12,7 @@ import RecordSheet from '@/components/RecordSheet.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
 import type {
+  Collections,
   Permission,
   PermissionFilter,
   PermissionSource,
@@ -21,6 +22,7 @@ import type {
 import {
   displayTime,
   grantSourceLabel,
+  regexRuleStatus,
   registeredSubjectDisplayName,
   subjectLabels,
   subjectName,
@@ -32,11 +34,35 @@ import { objectLabel } from '@/lib/validation'
 
 const subjectKeyword = ref('')
 const subjectType = ref<SubjectType | ''>('')
+const permissionView = ref<'active' | 'sources' | 'rules'>('active')
 const status = ref<PermissionStatus | ''>('')
 const source = ref<PermissionSource | ''>('')
-const filters = shallowRef<PermissionFilter>({})
-const hasFilters = computed(() => Object.values(filters.value).some(Boolean))
-const records = usePage('permissions', { permissionFilter: () => filters.value })
+const filters = shallowRef<PermissionFilter>({ status: 'active' })
+const hasFilters = computed(
+  () =>
+    !!(
+      filters.value.subject_search ||
+      filters.value.subject_type ||
+      filters.value.source ||
+      (permissionView.value === 'sources' && filters.value.status)
+    ),
+)
+const records = usePage('permissions', {
+  enabled: () => permissionView.value !== 'rules',
+  permissionFilter: () => filters.value,
+})
+const rules = usePage('regex-grant-rules', { enabled: () => permissionView.value === 'rules' })
+const ruleColumns: Column<Collections['regex-grant-rules']>[] = [
+  { key: 'subject_name', title: '授权主体' },
+  { key: 'schema', title: 'Schema', mono: true, value: (row) => row.schema },
+  {
+    key: 'pattern',
+    title: '匹配表达式',
+    mono: true,
+    value: (row) => row.active_pattern ?? row.approved_pattern ?? row.requested_pattern,
+  },
+  { key: 'status', title: '状态', value: regexRuleStatus },
+]
 const canApply = computed(() => may('applyGrant'))
 const canRevoke = computed(() => may('revokeGrant'))
 const selected = shallowRef<Permission | null>(null)
@@ -67,15 +93,16 @@ const columns: Column<Permission>[] = [
   { key: 'created_at', title: '授权时间', value: (row) => displayTime(row.created_at) },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
-function selectStatus(value: PermissionStatus | '') {
-  status.value = value
+function selectView(value: typeof permissionView.value) {
+  permissionView.value = value
+  status.value = ''
   search()
 }
 function search() {
   filters.value = {
     subject_search: subjectKeyword.value.trim() || undefined,
     subject_type: subjectType.value || undefined,
-    status: status.value || undefined,
+    status: permissionView.value === 'active' ? 'active' : status.value || undefined,
     source: source.value || undefined,
   }
 }
@@ -179,14 +206,39 @@ function revoked() {
   >
     {{ notice }}
   </p>
-  <nav class="console-tabs">
-    <Button :variant="status === 'active' ? 'default' : 'ghost'" @click="selectStatus('active')"
-      >有效权限</Button
-    ><Button :variant="status === '' ? 'default' : 'ghost'" @click="selectStatus('')"
-      >全部来源与历史</Button
+  <nav class="console-tabs" aria-label="权限视图">
+    <Button
+      v-for="(label, key) in {
+        active: '有效权限',
+        sources: '授权来源',
+        rules: '正则规则',
+      } as const"
+      :key="key"
+      :aria-pressed="permissionView === key"
+      variant="ghost"
+      @click="selectView(key)"
+      >{{ label }}</Button
     >
   </nav>
+  <DataTable
+    v-if="permissionView === 'rules'"
+    label="正则规则"
+    empty="尚无正则授权规则。"
+    :source="rules"
+    :columns="ruleColumns"
+    :item-key="(row) => row.id"
+  >
+    <template #cell="{ column, item }">
+      <RecordLink
+        v-if="column.key === 'subject_name'"
+        :to="permissionSubjectLink(item)"
+        :text="registeredSubjectDisplayName(item)"
+      />
+      <template v-else>{{ column.value?.(item) ?? '—' }}</template>
+    </template>
+  </DataTable>
   <form
+    v-if="permissionView !== 'rules'"
     class="data-panel grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end"
     role="search"
     aria-label="权限记录筛选"
@@ -209,7 +261,7 @@ function revoked() {
         <option value="group">飞书群</option>
       </select>
     </label>
-    <label class="flex flex-col gap-2 text-sm font-medium">
+    <label v-if="permissionView === 'sources'" class="flex flex-col gap-2 text-sm font-medium">
       状态
       <select v-model="status" name="permission-status" class="field-select">
         <option value="">全部状态</option>
@@ -239,7 +291,8 @@ function revoked() {
     </div>
   </form>
   <DataTable
-    label="对象授权"
+    v-if="permissionView !== 'rules'"
+    :label="permissionView === 'active' ? '有效对象权限' : '授权来源'"
     :empty="
       hasFilters ? '没有符合筛选条件的授权记录。' : '尚无授权记录。授权申请获批后会生成授权记录。'
     "

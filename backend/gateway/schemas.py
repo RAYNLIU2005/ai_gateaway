@@ -314,6 +314,7 @@ class DecisionCreate(Input):
     reason: Reason
 
 
+ApprovalView = Literal["pending", "synced", "rejected", "sync_error"]
 OAStatus = Literal["queued", "pending", "approved", "rejected", "canceled", "deleted", "blocked"]
 
 
@@ -501,7 +502,7 @@ class ExecutionResult(Output):
     truncated: bool
 
 
-DashboardRange = Literal["today", "yesterday", "last_7_days", "last_30_days"]
+DashboardRange = Literal["today", "yesterday", "last_3_days", "last_7_days", "last_30_days"]
 DashboardGranularity = Literal["hour", "day"]
 
 
@@ -605,6 +606,12 @@ class RegexGrantRule(Output):
     last_sync_error: str | None
     schema_allowed: bool
     catalog_status: Literal["pending", "ok", "failed"]
+
+
+class RegexGrantRuleSummary(RegexGrantRule):
+    subject_type: SubjectType
+    subject_id: str
+    subject_name: str | None = None
 
 
 class RegexGrantRequest(Output):

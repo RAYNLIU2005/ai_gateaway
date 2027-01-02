@@ -3,11 +3,10 @@ defineProps<{ eyebrow: string; title: string; description: string }>()
 </script>
 
 <template>
-  <section class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-    <div class="min-w-0 space-y-1.5">
-      <p class="eyebrow"><span aria-hidden="true"></span>{{ eyebrow }}</p>
-      <h1 class="text-3xl font-bold tracking-tight sm:text-4xl">{{ title }}</h1>
-      <p class="max-w-3xl text-sm leading-relaxed text-muted-foreground">{{ description }}</p>
+  <section class="console-page-title">
+    <div class="min-w-0">
+      <h1 class="text-[22px] font-bold tracking-[-.5px] min-[851px]:text-[25px]">{{ title }}</h1>
+      <p class="mt-1 max-w-3xl text-[13px] text-[#6b7a91]">{{ description }}</p>
     </div>
     <div v-if="$slots.actions" class="flex shrink-0 flex-wrap items-center gap-2">
       <slot name="actions" />

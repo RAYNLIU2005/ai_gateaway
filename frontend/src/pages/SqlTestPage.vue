@@ -199,31 +199,12 @@ function lookUp() {
     description="选择已登记的网关 App，使用 Agent 已核验的飞书上下文通过原有只读接口真实查询，再按请求 ID 核对运行记录。"
   />
   <Card>
-    <CardHeader><CardTitle>1. 准备并执行测试请求</CardTitle></CardHeader>
+    <CardHeader><CardTitle>准备并执行测试请求</CardTitle></CardHeader>
     <CardContent class="space-y-4">
       <form novalidate @submit.prevent="prepare('full')">
-        <fieldset :disabled="running" class="min-w-0 space-y-4">
-          <FieldControl
-            v-model="sql"
-            name="test-sql"
-            label="SQL"
-            multiline
-            required
-            placeholder="SELECT id FROM example.orders WHERE id >= $1 LIMIT 10"
-            :error="errors.sql"
-            hint="用已有授权的 schema.表名或视图名替换示例。实际只读规则和权限由执行接口校验。"
-          />
-          <FieldControl
-            v-model="parameters"
-            name="test-parameters"
-            label="参数（JSON）"
-            multiline
-            placeholder="[1]"
-            :error="errors.parameters"
-            hint="顺序对应 $1、$2 等占位符；没有参数时可留空。"
-          />
+        <fieldset :disabled="running" class="grid min-w-0 items-start gap-4 xl:grid-cols-2">
           <fieldset class="min-w-0 space-y-3 rounded-lg border p-4">
-            <legend class="px-2 text-sm font-medium">飞书参数</legend>
+            <legend class="px-2 text-sm font-medium">1 · 选择调用上下文</legend>
             <p class="text-sm text-muted-foreground">
               生成完整报文或运行时必填。请从 Agent
               已核验的飞书事件取得上下文。后台不会校验飞书身份，也不会对接飞书。
@@ -288,27 +269,49 @@ function lookUp() {
               </FieldControl>
             </div>
           </fieldset>
-          <div class="flex flex-wrap items-center gap-2">
-            <Button type="submit">生成完整联调请求</Button>
-            <Button type="button" variant="secondary" @click="prepare('sql')"
-              >仅生成 SQL 草稿</Button
-            >
-            <Button v-if="draft" type="button" variant="outline" @click="copyDraft"
-              >复制草稿</Button
-            >
-            <p v-if="copyMessage" role="status" class="text-sm text-muted-foreground">
-              {{ copyMessage }}
-            </p>
+          <div class="min-w-0 space-y-4 rounded-lg border p-4">
+            <h3 class="text-sm font-semibold">2 · 填写 SQL 并验证</h3>
+            <FieldControl
+              v-model="sql"
+              name="test-sql"
+              label="SQL"
+              multiline
+              required
+              placeholder="SELECT id FROM example.orders WHERE id >= $1 LIMIT 10"
+              :error="errors.sql"
+              hint="用已有授权的 schema.表名或视图名替换示例。实际只读规则和权限由执行接口校验。"
+            />
+            <FieldControl
+              v-model="parameters"
+              name="test-parameters"
+              label="参数（JSON）"
+              multiline
+              placeholder="[1]"
+              :error="errors.parameters"
+              hint="顺序对应 $1、$2 等占位符；没有参数时可留空。"
+            />
+            <div class="flex flex-wrap items-center gap-2">
+              <Button type="submit">生成完整联调请求</Button>
+              <Button type="button" variant="secondary" @click="prepare('sql')"
+                >仅生成 SQL 草稿</Button
+              >
+              <Button v-if="draft" type="button" variant="outline" @click="copyDraft"
+                >复制草稿</Button
+              >
+              <p v-if="copyMessage" role="status" class="text-sm text-muted-foreground">
+                {{ copyMessage }}
+              </p>
+            </div>
+            <section class="space-y-3 border-t pt-4" aria-labelledby="sql-execution-title">
+              <h3 id="sql-execution-title" class="text-sm font-medium">实际执行</h3>
+              <p class="text-sm text-muted-foreground">
+                执行令牌由后台按所选 App 自动获取，页面不会要求输入令牌。
+              </p>
+              <Button type="button" :disabled="running" @click="run">
+                {{ running ? '正在执行…' : '实际执行 SQL' }}
+              </Button>
+            </section>
           </div>
-          <section class="space-y-3 border-t pt-4" aria-labelledby="sql-execution-title">
-            <h3 id="sql-execution-title" class="text-sm font-medium">实际执行</h3>
-            <p class="text-sm text-muted-foreground">
-              执行令牌由后台按所选 App 自动获取，页面不会要求输入令牌。
-            </p>
-            <Button type="button" :disabled="running" @click="run">
-              {{ running ? '正在执行…' : '实际执行 SQL' }}
-            </Button>
-          </section>
         </fieldset>
       </form>
       <div v-if="draft" class="min-w-0 space-y-2">
@@ -380,7 +383,7 @@ function lookUp() {
     </CardContent>
   </Card>
   <Card>
-    <CardHeader><CardTitle>2. 核对实际运行记录</CardTitle></CardHeader>
+    <CardHeader><CardTitle>3 · 核对实际运行记录</CardTitle></CardHeader>
     <CardContent class="space-y-4">
       <form novalidate class="flex flex-wrap items-start gap-2" @submit.prevent="lookUp">
         <div class="min-w-48 max-w-sm flex-1">

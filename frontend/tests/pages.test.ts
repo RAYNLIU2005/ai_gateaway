@@ -80,10 +80,13 @@ vi.mock('@/components/ui/sidebar', () => {
     useSidebar: () => ({ setOpenMobile: vi.fn() }),
   }
 })
-vi.mock('@/lib/session', () => ({
-  session: { ...mocks.session, identity: mocks.identity },
-  may: vi.fn(() => true),
-}))
+vi.mock('@/lib/session', async () => {
+  const { ref } = await import('vue')
+  return {
+    session: { ...mocks.session, identity: ref(mocks.identity.value) },
+    may: vi.fn(() => true),
+  }
+})
 vi.mock('@/lib/api', () => ({ adminApi: mocks.api }))
 vi.mock('@/lib/use-page', () => ({
   usePage: vi.fn(() => {
@@ -342,6 +345,9 @@ describe('administration pages', () => {
     await flushPromises()
     const buttons = () => wrapper.findAll('button')
     await buttons()
+      .find((button) => button.text() === '飞书权限')!
+      .trigger('click')
+    await buttons()
       .find((button) => button.text() === '检查权限')!
       .trigger('click')
     await flushPromises()
@@ -413,7 +419,7 @@ describe('administration pages', () => {
     await vm.deleteRecord(signal)
     expect(mocks.api.deleteToken).toHaveBeenCalledWith(app.app_id, 'token', 'csrf', signal)
     vm.recordDeleted()
-    expect(mocks.records[1]?.reload).toHaveBeenCalled()
+    expect(mocks.records[2]?.reload).toHaveBeenCalled()
     vm.startDelete({ type: 'app', row: app })
     await vm.deleteRecord(signal)
     expect(mocks.api.deleteApp).toHaveBeenCalledWith(app.app_id, 'csrf', signal)
@@ -628,7 +634,7 @@ describe('shell and login pages', () => {
     expect(mocks.session.logout).toHaveBeenCalled()
     expect(mocks.router.replace).toHaveBeenCalledWith({ name: 'login' })
     const sidebar = mountPage(AppSidebar)
-    expect(sidebar.text()).toContain('数据访问网关')
+    expect(sidebar.text()).toContain('Gateway')
     expect(sidebar.text()).toContain('SQL 执行记录')
   })
 

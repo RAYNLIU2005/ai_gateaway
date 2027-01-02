@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { nextTick, onScopeDispose, reactive, ref, shallowRef } from 'vue'
-import { Database, LoaderCircle, LockKeyhole, ShieldCheck } from '@lucide/vue'
+import { Database, LoaderCircle } from '@lucide/vue'
 import { useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import ErrorNotice from '@/components/ErrorNotice.vue'
 import FieldControl from '@/components/FieldControl.vue'
 import { session } from '@/lib/session'
@@ -58,58 +58,43 @@ async function login() {
 
 <template>
   <main class="login-background grid min-h-svh place-items-center px-4 py-10">
-    <div class="grid w-full max-w-4xl gap-8 lg:grid-cols-[1fr_24rem] lg:items-center lg:gap-12">
-      <section class="space-y-4 px-1 text-blue-50 sm:px-0 text-center lg:text-left">
-        <div class="brand-icon mx-auto lg:mx-0"><Database class="size-5" aria-hidden="true" /></div>
-        <p class="text-xs font-semibold tracking-widest text-blue-200">管理控制台</p>
-        <h1 class="text-4xl font-bold tracking-tight sm:text-5xl">数据访问网关</h1>
-        <p class="text-sm leading-relaxed text-blue-100/80">
-          集中管理只读数据访问授权、审批及执行审计。
-        </p>
-      </section>
-      <Card class="border-white/20 shadow-2xl">
-        <CardHeader>
-          <CardTitle class="flex items-center gap-2 text-xl"
-            ><LockKeyhole class="size-5 text-primary" aria-hidden="true" />管理员登录</CardTitle
+    <Card class="console-login-card">
+      <div class="mb-6 flex items-center gap-[11px] text-[21px] font-bold tracking-[-.6px]">
+        <span class="brand-icon"><Database class="size-5" aria-hidden="true" /></span>Gateway
+      </div>
+      <h1 class="text-[25px] font-bold tracking-[-.5px]">管理员登录</h1>
+      <p class="mt-1 text-[13px] text-muted-foreground">使用已开通后台权限的企业目录账号。</p>
+      <form ref="form" novalidate class="mt-4 space-y-4" @submit.prevent="login">
+        <ErrorNotice
+          :error="failure || startupError"
+          :title="failure ? '登录失败' : '无法校验当前会话'"
+        />
+        <fieldset :disabled="busy" class="grid gap-3">
+          <FieldControl
+            v-model="fields.username"
+            name="login-username"
+            label="LDAP 账号"
+            autocomplete="username"
+            :error="errors.username"
+            required
+          />
+          <FieldControl
+            v-model="fields.password"
+            name="login-password"
+            label="密码"
+            type="password"
+            autocomplete="current-password"
+            :error="errors.password"
+            required
+          />
+          <p class="console-note">仅限授权管理员访问。账号由 OpenLDAP 验证。</p>
+          <Button class="w-full" type="submit"
+            ><LoaderCircle v-if="busy" class="animate-spin" aria-hidden="true" />{{
+              busy ? '正在验证…' : '进入控制台'
+            }}</Button
           >
-          <CardDescription>使用已开通后台权限的 OpenLDAP 账号。</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form ref="form" novalidate class="space-y-4" @submit.prevent="login">
-            <ErrorNotice
-              :error="failure || startupError"
-              :title="failure ? '登录失败' : '无法校验当前会话'"
-            />
-            <fieldset :disabled="busy" class="grid gap-4">
-              <FieldControl
-                v-model="fields.username"
-                name="login-username"
-                label="LDAP 账号"
-                autocomplete="username"
-                :error="errors.username"
-                required
-              />
-              <FieldControl
-                v-model="fields.password"
-                name="login-password"
-                label="密码"
-                type="password"
-                autocomplete="current-password"
-                :error="errors.password"
-                required
-              />
-              <Button class="w-full" type="submit"
-                ><LoaderCircle v-if="busy" class="animate-spin" aria-hidden="true" />{{
-                  busy ? '正在验证…' : '登录'
-                }}</Button
-              >
-            </fieldset>
-          </form>
-          <p class="mt-4 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-            <ShieldCheck class="size-3.5" aria-hidden="true" />仅限授权管理员访问
-          </p>
-        </CardContent>
-      </Card>
-    </div>
+        </fieldset>
+      </form>
+    </Card>
   </main>
 </template>

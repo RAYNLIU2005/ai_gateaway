@@ -21,18 +21,21 @@ const open = defineModel<boolean>('open', { required: true })
 
 <template>
   <Sheet v-model:open="open">
-    <SheetContent class="w-full overflow-y-auto" :class="wide ? 'sm:max-w-4xl' : 'sm:max-w-xl'">
-      <SheetHeader class="border-b pr-12"
+    <SheetContent
+      class="w-full overflow-y-auto"
+      :class="wide ? 'sm:max-w-[590px]' : 'sm:max-w-[530px]'"
+    >
+      <SheetHeader class="px-6 pt-6 pr-12"
         ><SheetTitle>{{ title }}</SheetTitle
         ><SheetDescription>{{ description }}</SheetDescription></SheetHeader
       >
       <div class="grid min-w-0 gap-5 px-4 pb-6 sm:px-6">
         <slot />
-        <dl v-if="fields?.length" class="divide-y rounded-lg border">
+        <dl v-if="fields?.length" class="grid gap-3">
           <div
             v-for="field in fields"
             :key="field.label"
-            class="grid gap-2 p-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)] sm:px-4"
+            class="grid grid-cols-[minmax(80px,108px)_minmax(0,1fr)] gap-3 text-[13px]"
           >
             <dt class="font-medium text-muted-foreground">{{ field.label }}</dt>
             <dd class="whitespace-pre-wrap break-all">

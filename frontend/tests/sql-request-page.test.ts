@@ -50,7 +50,7 @@ it('执行列表和详情保留发生时间与耗时，不显示更新时间', a
   const html = await renderToString(createSSRApp(SqlRequestsPage).use(router))
   const header = html.match(/<thead\b[^>]*>[\s\S]*?<\/thead>/)?.[0]
   expect(header).toContain('发生时间')
-  expect(header).toContain('耗时（毫秒）')
+  expect(header).toContain('耗时')
   expect(html).toContain('<dt>发生时间</dt>')
   expect(html).toContain('<dt>耗时（毫秒）</dt>')
   expect(html).not.toContain('更新时间')

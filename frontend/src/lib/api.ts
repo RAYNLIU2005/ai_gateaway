@@ -162,6 +162,18 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
   ],
   'audit-events': auditSummary,
   'permission-changes': auditSummary,
+  'regex-grant-rules': [
+    'id',
+    'subject_type',
+    'subject_id',
+    'subject_name',
+    'schema',
+    'active_pattern',
+    'approved_pattern',
+    'requested_pattern',
+    'oa_status',
+    'schema_allowed',
+  ],
   'regex-approvals': [
     'id',
     'rule_id',
@@ -223,6 +235,12 @@ export function list<K extends Collection>(
     if (query.subject_type) params.set('subject_type', query.subject_type)
     if (query.pending) params.set('pending', 'true')
   }
+  if (
+    (collection === 'approvals' || collection === 'regex-approvals') &&
+    query.approval_view &&
+    query.approval_view !== 'all'
+  )
+    params.set('view', query.approval_view)
   if (collection === 'feishu-subjects') {
     if (query.subject_type) params.set('subject_type', query.subject_type)
     if (query.subject_search) params.set('search', query.subject_search)

@@ -28,29 +28,38 @@ const visibleNavigation = computed(() =>
 </script>
 
 <template>
-  <Sidebar>
-    <SidebarHeader class="px-4 pt-6 pb-4">
+  <Sidebar collapsible="offcanvas">
+    <SidebarHeader class="px-[14px] pt-[21px] pb-0">
       <RouterLink
         :to="{ name: 'dashboard' }"
-        class="flex items-center gap-3 rounded-lg px-2 py-1"
+        class="flex items-center gap-[11px] rounded-lg px-[9px] text-[21px] font-bold tracking-[-.6px] text-white"
         @click="setOpenMobile(false)"
       >
         <span class="brand-icon"><Database class="size-5" aria-hidden="true" /></span>
-        <span class="min-w-0">
-          <span class="block truncate font-semibold tracking-wide text-white">数据访问网关</span>
-          <span class="block pt-0.5 text-xs text-blue-100/70">管理控制台</span>
-        </span>
+        <span class="min-w-0"> Gateway </span>
       </RouterLink>
     </SidebarHeader>
     <SidebarContent>
       <nav aria-label="管理后台导航">
-        <SidebarGroup v-for="section in visibleNavigation" :key="section.label" class="px-4 py-2">
-          <SidebarGroupLabel class="text-xs tracking-wider text-blue-100/70">{{
-            section.label
-          }}</SidebarGroupLabel>
-          <SidebarMenu>
+        <SidebarGroup
+          v-for="section in visibleNavigation"
+          :key="section.label"
+          class="px-[14px] py-0"
+        >
+          <SidebarGroupLabel
+            class="mt-[17px] mb-[6px] h-auto px-[14px] text-[11px] tracking-[1.4px] text-[#91a7c1]"
+            >{{ section.label }}</SidebarGroupLabel
+          >
+          <SidebarMenu class="gap-0.5">
             <SidebarMenuItem v-for="link in section.links" :key="link.name">
-              <SidebarMenuButton as-child :is-active="link.name === route.name" class="h-9 gap-2.5">
+              <SidebarMenuButton
+                as-child
+                :is-active="
+                  link.name === route.name ||
+                  (route.name === 'app-categories' && link.name === 'gateway-apps')
+                "
+                class="h-[42px] gap-3 rounded-lg px-[14px] text-sm"
+              >
                 <RouterLink :to="{ name: link.name }" @click="setOpenMobile(false)">
                   <component :is="link.icon" aria-hidden="true" />{{ link.label }}
                 </RouterLink>

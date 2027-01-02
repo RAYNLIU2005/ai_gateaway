@@ -5,7 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Query, Request, Response
-from sqlalchemy import func, literal, literal_column, select, text, true, update
+from sqlalchemy import func, literal, literal_column, or_, select, text, true, update
 from sqlalchemy.orm import Session
 
 from .. import schemas as s
@@ -297,6 +297,7 @@ def approvals(
     subject_id: str | None = Query(None, min_length=1, max_length=256),
     subject_type: s.SubjectType | None = None,
     pending: bool = False,
+    view: s.ApprovalView | None = None,
 ):
     require(admin, *RECORD_READ_ROLES)
     query = approval_rows()
@@ -306,6 +307,21 @@ def approvals(
         query = query.where(RegexGrantRule.subject_type == subject_type)
     if pending:
         query = query.where(RegexGrantRequest.status == "pending")
+    if view:
+        has_error = or_(
+            RegexGrantRequest.status == "blocked", RegexGrantRequest.oa_error.is_not(None)
+        )
+        if view == "pending":
+            query = query.where(RegexGrantRequest.status == "pending", has_error.is_not(True))
+        elif view == "synced":
+            query = query.where(RegexGrantRequest.status == "approved")
+        elif view == "rejected":
+            query = query.where(
+                RegexGrantRequest.status.in_(("rejected", "canceled", "deleted")),
+                has_error.is_not(True),
+            )
+        else:
+            query = query.where(has_error)
     return list_page(
         request,
         query.order_by(RegexGrantRequest.created_at.desc(), RegexGrantRequest.id.desc()),
@@ -356,6 +372,20 @@ def options(request: Request, admin: User) -> s.RegexGrantOptions:
         else None
     )
     return s.RegexGrantOptions(app_id=app_id, apps=apps, schemas=list(settings.regex_grant_schemas))
+
+
+@router.get("/regex-grant-rules", response_model=s.Page[s.RegexGrantRuleSummary])
+def all_rules(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+    require(admin, *RECORD_READ_ROLES)
+    query = rule_rows(request).add_columns(
+        registered_subject_name(RegexGrantRule.subject_type, RegexGrantRule.subject_id)
+    )
+    return list_page(
+        request,
+        query.order_by(RegexGrantRule.created_at.desc(), RegexGrantRule.id.desc()),
+        limit,
+        offset,
+    )
 
 
 @router.get(BASE, response_model=s.Page[s.RegexGrantRule])

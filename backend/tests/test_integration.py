@@ -1623,9 +1623,14 @@ def assert_dashboard(pilot: Pilot, grants: list[dict[str, Any]]) -> None:
             ]
             assert data["objects"] == [
                 {"schema": g["schema"], "object_name": g["object_name"], "request_count": count}
-                for g, count in zip(grants, (2, 1), strict=True)
+                for g, count in sorted(
+                    zip(grants, (1, 1), strict=True),
+                    key=lambda x: (x[0]["schema"], x[0]["object_name"]),
+                )
             ]
             today = pilot.get("dashboard?range=today")
+            three_days = pilot.get("dashboard?range=last_3_days")
+            assert len(three_days["trend"]) == 3
             weekly = pilot.get("dashboard")
             monthly = pilot.get("dashboard?range=last_30_days")
             assert weekly["granularity"] == monthly["granularity"] == "day"
@@ -1639,6 +1644,7 @@ def assert_dashboard(pilot: Pilot, grants: list[dict[str, Any]]) -> None:
             )
             assert pilot.get("sql-requests" + window + "&status=denied")["total"] == 1
             assert pilot.get("sql-requests" + window + "&status=exception")["total"] == 4
+            assert pilot.get("sql-requests" + window + "&status=execution_error")["total"] == 3
             assert pilot.get("sql-requests" + window + "&status=admitted")["total"] == 6
             assert (
                 pilot.get(
@@ -2520,6 +2526,12 @@ def test_admin_approval_uses_registered_person_for_oa(
             ).fetchone() == (env.settings.feishu_tenant_key,)
         assert row["oa_status"] == "queued" and row["oa_applicant_open_id"] == person_open_id
         assert row["status"] == "pending" and row["oa_instance_code"] is None
+        listing_url = f"approvals?subject_id={person}"
+        assert [row["id"] for row in pilot.get(listing_url + "&view=pending")["items"]] == [
+            entry_id
+        ]
+        assert pilot.get(listing_url + "&view=synced")["total"] == 0
+        assert pilot.get(listing_url + "&view=sync_error")["total"] == 0
         audits = pilot.get(f"audit-events?request_id={created.headers['x-request-id']}")["items"]
         assert [(event["action"], event["actor"], event["resource"]) for event in audits] == [
             ("oa.requested", f"administrator:{owner['id']}", entry_id)
@@ -2607,7 +2619,8 @@ def test_admin_approval_uses_registered_person_for_oa(
         row = pilot.get(f"approvals/{entry_id}")
         assert row["oa_status"] == row["status"] == "approved"
         assert row["updated_at"] > submitted_at
-        listing = pilot.get("approvals")["items"]
+        assert pilot.get(listing_url + "&view=pending")["total"] == 0
+        listing = pilot.get(listing_url + "&view=synced")["items"]
         assert (
             next(item for item in listing if item["id"] == entry_id)["updated_at"]
             == row["updated_at"]

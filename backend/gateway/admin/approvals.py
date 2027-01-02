@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 
 from .. import schemas as s
 from ..approvals import service as approval_service
@@ -36,6 +36,7 @@ def approvals(
     subject_id: str | None = Query(None, min_length=1, max_length=256),
     subject_type: s.SubjectType | None = None,
     pending: bool = False,
+    view: s.ApprovalView | None = None,
 ):
     require(admin, *RECORD_READ_ROLES)
     query = select(
@@ -58,6 +59,18 @@ def approvals(
         query = query.where(Approval.subject_type == subject_type)
     if pending:
         query = query.where(Approval.status == "pending")
+    if view:
+        has_error = or_(Approval.oa_status == "blocked", Approval.oa_error.is_not(None))
+        if view == "pending":
+            query = query.where(Approval.status == "pending", has_error.is_not(True))
+        elif view == "synced":
+            query = query.where(Approval.status == "approved")
+        elif view == "rejected":
+            query = query.where(
+                Approval.status.in_(("rejected", "canceled", "deleted")), has_error.is_not(True)
+            )
+        else:
+            query = query.where(has_error)
     return list_page(request, query, limit, offset)
 
 

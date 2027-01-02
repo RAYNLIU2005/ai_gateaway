@@ -60,7 +60,7 @@ OBJECT_COUNTS = text("""
     FROM sql_requests AS r
     CROSS JOIN LATERAL jsonb_array_elements_text(r.grant_ids) AS refs(grant_id)
     JOIN object_grants AS g ON g.id = refs.grant_id
-    WHERE r.created_at >= :start AND r.created_at < :end AND r.status <> 'denied'
+    WHERE r.created_at >= :start AND r.created_at < :end AND r.status = 'succeeded'
     GROUP BY g.schema, g.object_name
     ORDER BY request_count DESC, g.schema, g.object_name
     LIMIT :limit
@@ -90,7 +90,7 @@ def dashboard(
     require(admin, *RECORD_READ_ROLES)
     now = datetime.now(ZONE)
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    days_back = {"today": 0, "yesterday": 1, "last_7_days": 6, "last_30_days": 29}
+    days_back = {"today": 0, "yesterday": 1, "last_3_days": 2, "last_7_days": 6, "last_30_days": 29}
     start = today - timedelta(days=days_back[range])
     end = today if range == "yesterday" else today + timedelta(days=1)
     granularity: s.DashboardGranularity = "hour" if range in ("today", "yesterday") else "day"

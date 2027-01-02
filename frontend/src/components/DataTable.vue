@@ -35,6 +35,7 @@ const props = defineProps<{
 const { page, loading, fault, pageSize } = props.source
 const pageSizes = [20, 50, 100]
 const slots = defineSlots<{
+  filters?: () => unknown
   toolbar?: () => unknown
   cell?: (props: { column: Column<T>; item: T }) => unknown
   actionsHeader?: () => unknown
@@ -72,7 +73,8 @@ function endResize(event: PointerEvent) {
 </script>
 
 <template>
-  <section class="data-panel" :aria-label="label" :aria-busy="loading">
+  <section class="data-panel console-list" :aria-label="label" :aria-busy="loading">
+    <div v-if="$slots.filters" class="console-list-filters"><slot name="filters" /></div>
     <div class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5">
       <div class="flex items-center gap-2">
         <h2 class="font-semibold">{{ label }}</h2>

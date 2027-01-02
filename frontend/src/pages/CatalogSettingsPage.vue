@@ -114,6 +114,7 @@ async function saveOptions() {
     saving.value = false
   }
 }
+const tab = ref<'catalog' | 'extensions'>('catalog')
 onMounted(loadOptions)
 onMounted(load)
 onScopeDispose(() => controller.abort())
@@ -131,7 +132,22 @@ onScopeDispose(() => controller.abort())
       >
     </template>
   </PageTitle>
+  <nav class="console-tabs" aria-label="设置分类">
+    <Button
+      :variant="tab === 'catalog' ? 'default' : 'ghost'"
+      :aria-pressed="tab === 'catalog'"
+      @click="tab = 'catalog'"
+      >对象目录</Button
+    >
+    <Button
+      :variant="tab === 'extensions' ? 'default' : 'ghost'"
+      :aria-pressed="tab === 'extensions'"
+      @click="tab = 'extensions'"
+      >扩展配置</Button
+    >
+  </nav>
   <section
+    v-show="tab === 'catalog'"
     class="data-panel max-w-3xl space-y-4 p-4 sm:p-6"
     aria-label="Schema 排除规则"
     :aria-busy="loading || saving"
@@ -169,7 +185,7 @@ onScopeDispose(() => controller.abort())
     </form>
     <p v-if="message" role="status" class="text-sm text-muted-foreground">{{ message }}</p>
   </section>
-  <section class="data-panel mt-6 max-w-3xl space-y-4 p-4 sm:p-6">
+  <section v-show="tab === 'extensions'" class="data-panel max-w-3xl space-y-4 p-4 sm:p-6">
     <h2 class="font-semibold">扩展配置</h2>
     <ErrorNotice :error="optionsError" title="扩展配置操作失败" />
     <Button v-if="!optionsReady && optionsError" @click="loadOptions">重试</Button>

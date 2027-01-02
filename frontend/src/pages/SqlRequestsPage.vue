@@ -61,8 +61,6 @@ const chatType = (value: string | null) =>
   value === 'group' ? '群聊' : ['p2p', 'person', 'private'].includes(value ?? '') ? '私聊' : value
 const columns: Column<SqlRequestSummary>[] = [
   { key: 'created_at', title: '发生时间', value: (row) => displayTime(row.created_at) },
-  { key: 'status', title: '状态' },
-
   {
     key: 'app_name',
     title: '执行应用',
@@ -73,11 +71,19 @@ const columns: Column<SqlRequestSummary>[] = [
     title: '授权主体',
     value: (r) => r.subject_name || (r.subject_key ? '未登记' : '未记录'),
   },
-  { key: 'sender_name', title: '触发人', value: (row) => row.sender_name ?? null },
-  { key: 'chat_type', title: '会话类型', value: (row) => chatType(row.chat_type) },
+  { key: 'sender_name', title: '触发用户', value: (row) => row.sender_name ?? null },
+  { key: 'status', title: '状态' },
+  {
+    key: 'error_code',
+    title: '原因',
+    value: (row) => (row.error_code ? diagnosis(row.error_code) : '—'),
+  },
+  {
+    key: 'elapsed_ms',
+    title: '耗时',
+    value: (row) => (row.elapsed_ms == null ? null : `${row.elapsed_ms} ms`),
+  },
   { key: 'row_count', title: '返回行数', value: (row) => row.row_count },
-  { key: 'elapsed_ms', title: '耗时（毫秒）', value: (row) => row.elapsed_ms },
-  { key: 'error_code', title: '错误码', mono: true, value: (row) => row.error_code },
 ]
 const fields = computed(() => {
   const row = selected.value
@@ -120,9 +126,8 @@ const fields = computed(() => {
   <PageTitle
     eyebrow="运行监控"
     title="SQL 执行记录"
-    description="追溯应用提交的只读执行请求和结果概要。本页不保存或展示结果行。"
+    description="应用发起请求，群聊按群授权，私聊按个人授权。"
   />
-  <SqlRequestFilter v-model="filters" :applications="applications.page.value?.items ?? []" />
   <DataTable
     label="执行请求"
     :empty="
@@ -134,6 +139,9 @@ const fields = computed(() => {
     :columns="columns"
     :item-key="(row) => row.request_id"
   >
+    <template #filters
+      ><SqlRequestFilter v-model="filters" :applications="applications.page.value?.items ?? []"
+    /></template>
     <template #cell="{ column, item }"
       ><StatusBadge v-if="column.key === 'status'" :value="item.status" /><RouterLink
         v-else-if="column.key === 'app_name' && item.app_name && item.app_id"
@@ -161,13 +169,14 @@ const fields = computed(() => {
         variant="ghost"
         :aria-label="`查看请求 ${item.request_id} 的详情`"
         @click="record.open(item.request_id)"
-        >查看详情</Button
+        >详情 →</Button
       ></template
     >
   </DataTable>
   <RecordSheet
     :open="isOpen"
-    title="SQL 请求详情"
+    :title="selected ? `请求详情 · ${selected.request_id}` : '请求详情'"
+    wide
     description="查看执行元数据、结果概要与 SQL 指纹。"
     :fields="fields"
     @update:open="(value) => !value && record.close()"
@@ -210,6 +219,13 @@ const fields = computed(() => {
           >
         </div>
       </div>
+      <section v-if="selected" class="space-y-2 rounded-lg border p-3 text-sm">
+        <h3 class="font-medium">校验过程</h3>
+        <p v-if="selected.error_code">
+          已记录的错误码：<code>{{ selected.error_code }}</code>
+        </p>
+        <p class="text-muted-foreground">当前记录未提供逐步校验明细。</p>
+      </section>
       <section
         v-if="selected && may('readSqlOriginal')"
         class="grid min-w-0 gap-2 rounded-lg border p-3"

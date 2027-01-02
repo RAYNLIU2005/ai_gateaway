@@ -96,6 +96,10 @@
 
 管理员详情接口只在拥有相应记录读取权限的会话下返回。SQL 原文需要 `owner` 角色，读取行为会写审计。所有管理列表默认服务端分页。
 
+审批列表支持 `view=pending|synced|rejected|sync_error`，按网关处理状态和 OA 同步错误在分页前筛选。`GET /api/admin/regex-grant-rules` 返回跨主体的分页规则列表，使用与主体规则列表相同的管理读取权限。
+
+SQL 请求列表的 `status=execution_error` 汇总 `failed`、`timed_out`、`cancelled`。`status=exception` 还包括 `denied`。
+
 `POST /api/admin/gateway-apps/{app_id}/check-permissions` 需要 `owner` 会话、同源 `Origin` 和 CSRF，请求体为 `{}`。网关使用该应用已配置的凭据查询当前租户的授权状态，返回 `scopes`，每项包含 `scope_name`、`grant_status`（`1` 已授权，`2` 未授权）和可空的 `scope_type`。缺少凭据或应用未安装均返回 `409`，飞书拒绝凭据返回 `422`，上游查询失败或响应异常返回 `503`。
 
 `GET /api/admin/app-categories` 返回分页分类记录，每项包含 `name`、`app_count` 和时间字段。读取对所有后台角色开放。`POST`、`PATCH /api/admin/app-categories/{name}` 和 `DELETE /api/admin/app-categories/{name}` 需要 `owner` 会话、同源 `Origin` 和 CSRF，并写入审计事件。系统默认分类“未分类”不能重命名或删除，仍被应用使用的分类删除时返回 `409 app_category_in_use`。网关应用创建或修改时必须选择已登记的分类。
@@ -113,7 +117,7 @@
 
 ### 控制台统计与诊断
 
-管理端 dashboard 返回 start、end（含起点、不含终点）、median_ms、p95_ms（仅统计有耗时的请求）及 usage。应用按请求 app_id，群和个人按有令牌的会话主体，触发人按有令牌的 union_id 快照聚合，每维最多十项，未知身份不参与身份排名。对象统计仍按已放行请求去重。
+管理端 dashboard 返回 start、end（含起点、不含终点）、median_ms、p95_ms（仅统计有耗时的请求）及 usage。应用按请求 app_id，群和个人按有令牌的会话主体，触发人按有令牌的 union_id 快照聚合，每维最多十项，未知身份不参与身份排名。对象排行按执行成功请求去重。`range` 接受 `today`、`yesterday`、`last_3_days`、`last_7_days` 和 `last_30_days`，默认 `last_7_days`。
 
 SQL 列表支持 started_at / ended_at（带时区）、status（六种原状态、exception 表示拒绝/失败/超时/取消、admitted 表示非拒绝）、subject_key（配合 chat_type）、sender_key（union_id）、object_ref（schema.name）、category、exact_app=true（app_id 严格匹配）。列表 subject_key、subject_name 使用请求身份键和当前目录名。详情 referenced_objects 只列可从 grant_ids 还原的对象，identity_source 为 snapshot、audit 或 unknown。历史私聊仅详情可使用同请求同令牌唯一审计 union_id 补显，不计入快照筛选。
 

@@ -1,18 +1,27 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { ArrowUpRight, RefreshCw } from '@lucide/vue'
+import {
+  Activity,
+  AlertTriangle,
+  ChartColumn,
+  ClipboardCheck,
+  Gauge,
+  RefreshCw,
+  ShieldCheck,
+} from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 import PageTitle from '@/components/PageTitle.vue'
 import ErrorNotice from '@/components/ErrorNotice.vue'
 import { Button } from '@/components/ui/button'
+import StatusBadge from '@/components/StatusBadge.vue'
 import { adminApi } from '@/lib/api'
 import { dashboardRanges, successRate } from '@/lib/dashboard'
 import type { Dashboard, DashboardRange } from '@/lib/contracts'
 import { usePage } from '@/lib/use-page'
-import { displayTime, statusLabel } from '@/lib/display'
+import { displayTime } from '@/lib/display'
 import { session } from '@/lib/session'
 
-defineProps<{ analytics?: boolean }>()
+const props = defineProps<{ analytics?: boolean }>()
 const range = ref<DashboardRange>('last_7_days')
 const refresh = ref(0)
 const data = shallowRef<Dashboard | null>(null)
@@ -55,16 +64,11 @@ const recent = usePage('sql-requests', {
 function drill(extra: Record<string, string> = {}) {
   return { name: 'sql-requests', query: { ...windowFilter.value, ...extra } }
 }
-const dimensions = {
-  app: '执行应用',
-  group: '授权群聊',
-  person: '私聊主体',
-  sender: '触发用户',
-} as const
-function ranked(d: keyof typeof dimensions) {
+type Dimension = 'app' | 'group' | 'person' | 'sender'
+function ranked(d: Dimension) {
   return data.value?.usage?.filter((x) => x.dimension === d) ?? []
 }
-function rankQuery(d: keyof typeof dimensions, key: string): Record<string, string> {
+function rankQuery(d: Dimension, key: string): Record<string, string> {
   if (d === 'app') return { app_id: key }
   if (d === 'sender') return { sender_key: key }
   return { subject_key: key, chat_type: d === 'group' ? 'group' : 'p2p' }
@@ -77,26 +81,129 @@ function bucketEnd(start: string) {
     ),
   ).toISOString()
 }
-const metrics = computed(() => {
-  const counts = data.value?.counts
-  return counts
-    ? {
-        succeeded: counts.succeeded,
-        denied: counts.denied,
-        failed: counts.failed,
-        timed_out: counts.timed_out,
-        cancelled: counts.cancelled,
-        executing: counts.executing,
-      }
-    : null
+const points = computed(() => {
+  const buckets = data.value?.trend ?? []
+  const max = Math.max(4, Math.ceil(peak.value / 4) * 4)
+  return buckets.map((b, i) => ({
+    ...b,
+    x: 55 + (i * 520) / Math.max(1, buckets.length - 1),
+    y: 190 - (b.total * 158) / max,
+  }))
 })
+const line = computed(() => points.value.map((b) => `${b.x},${b.y}`).join(' '))
+const area = computed(() =>
+  points.value.length ? `55,190 ${line.value} ${points.value.at(-1)?.x},190` : '',
+)
+const updatedAt = computed(() =>
+  data.value?.end ? `${displayTime(data.value.end)} 更新 · 北京时间` : '统计时间 · 北京时间',
+)
+const failureCount = computed(() =>
+  data.value
+    ? data.value.counts.failed + data.value.counts.timed_out + data.value.counts.cancelled
+    : 0,
+)
 const resultRing = computed(() => {
-  const c = data.value?.counts
-  if (!c?.total) return '#edf1f7'
-  const a = (c.succeeded / c.total) * 100,
-    b = a + (c.denied / c.total) * 100,
-    d = b + (c.executing / c.total) * 100
-  return 'conic-gradient(#316ff0 0 ' + a + '%,#ecab3e 0 ' + b + '%,#a5b4cb 0 ' + d + '%,#ed6272 0)'
+  const counts = data.value?.counts
+  if (!counts?.total) return '#e9eef6'
+  const success = (counts.succeeded / counts.total) * 100
+  const denied = success + (counts.denied / counts.total) * 100
+  const failed = denied + (failureCount.value / counts.total) * 100
+  return `conic-gradient(#316ff0 0 ${success}%, #e5a53b ${success}% ${denied}%, #d54a62 ${denied}% ${failed}%, #e9eef6 ${failed}% 100%)`
+})
+const cards = computed(() => {
+  const d = data.value
+  if (!d) return []
+  return props.analytics
+    ? [
+        {
+          label: '请求量',
+          value: number.format(d.counts.total),
+          hint: '查看明细',
+          icon: Activity,
+          to: drill(),
+        },
+        {
+          label: '中位耗时',
+          value: d.median_ms == null ? '—' : `${number.format(d.median_ms)} ms`,
+          hint: '已记录耗时的请求',
+          icon: Gauge,
+          to: drill(),
+        },
+        {
+          label: 'P95 耗时',
+          value: d.p95_ms == null ? '—' : `${number.format(d.p95_ms)} ms`,
+          hint: '已记录耗时的请求',
+          icon: ChartColumn,
+          to: drill(),
+        },
+        {
+          label: '执行失败',
+          value: number.format(d.counts.failed),
+          hint: `${number.format(d.counts.timed_out)} 次超时`,
+          icon: AlertTriangle,
+          to: drill({ status: 'failed' }),
+        },
+      ]
+    : [
+        {
+          label: 'SQL 请求量',
+          value: number.format(d.counts.total),
+          hint: '全部应用',
+          icon: Activity,
+          to: drill(),
+        },
+        {
+          label: '执行成功率',
+          value: rate.value === null ? '—' : percent.format(rate.value),
+          hint: `${number.format(d.counts.succeeded)} 次成功`,
+          icon: ShieldCheck,
+          to: drill({ status: 'succeeded' }),
+        },
+        {
+          label: '策略与权限拒绝',
+          value: number.format(d.counts.denied),
+          hint: `占比 ${d.counts.total ? percent.format(d.counts.denied / d.counts.total) : '—'}`,
+          icon: AlertTriangle,
+          to: drill({ status: 'denied' }),
+        },
+        {
+          label: '待办审批',
+          value: number.format(d.pending_approvals),
+          hint: '当前积压 · 全部时间',
+          icon: ClipboardCheck,
+          to: { name: 'approvals', query: { pending: '1' } },
+        },
+      ]
+})
+const rankings = computed(() => {
+  const items = (d: Dimension) =>
+    ranked(d).map((r) => ({
+      key: r.key,
+      label: r.label || '未登记名称',
+      total: r.total,
+      to: drill(rankQuery(d, r.key)),
+    }))
+  return [
+    { name: '应用调用排行', rows: items('app') },
+    {
+      name: '对象访问排行',
+      rows: (data.value?.objects ?? []).map((r) => ({
+        key: `${r.schema}.${r.object_name}`,
+        label: `${r.schema}.${r.object_name}`,
+        total: r.request_count,
+        to: drill({ object_ref: `${r.schema}.${r.object_name}`, status: 'succeeded' }),
+      })),
+    },
+    ...(props.analytics
+      ? [
+          {
+            name: '授权主体排行',
+            rows: [...items('group'), ...items('person')].sort((a, b) => b.total - a.total),
+          },
+          { name: '触发用户排行', rows: items('sender') },
+        ]
+      : []),
+  ]
 })
 </script>
 
@@ -104,316 +211,260 @@ const resultRing = computed(() => {
   <PageTitle
     eyebrow="运行监控"
     :title="analytics ? 'SQL 统计分析' : '运行概览'"
-    description="查看 SQL 请求趋势、对象使用量和当前待审批数量。"
+    :description="analytics ? '耗时含已记录耗时的拒绝及超时请求 · 点击排名查看执行明细' : updatedAt"
   >
     <template #actions>
-      <div class="w-36">
-        <select v-model="range" class="field-select" aria-label="统计时间范围">
-          <option v-for="option in dashboardRanges" :key="option.value" :value="option.value">
-            {{ option.label }}
-          </option>
-        </select>
+      <div class="console-pill" role="group" aria-label="统计时间范围">
+        <button
+          v-for="option in dashboardRanges"
+          :key="option.value"
+          type="button"
+          :aria-pressed="range === option.value"
+          @click="range = option.value"
+        >
+          {{ option.label }}
+        </button>
       </div>
-      <Button variant="outline" :disabled="loading" @click="refresh++">
-        <RefreshCw aria-hidden="true" />刷新
-      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        :disabled="loading"
+        aria-label="刷新统计"
+        title="刷新统计"
+        @click="refresh++"
+        ><RefreshCw aria-hidden="true"
+      /></Button>
     </template>
   </PageTitle>
-
-  <ErrorNotice :error="error" title="无法加载首页统计" />
-  <p
-    v-if="loading"
-    class="rounded-xl border bg-card p-6 text-sm text-muted-foreground"
-    role="status"
-  >
-    正在加载统计…
-  </p>
-  <div v-else-if="data" class="space-y-6">
-    <dl class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <div class="rounded-xl border bg-card p-5">
-        <dt class="text-sm font-medium text-muted-foreground">SQL 请求</dt>
-        <dd class="mt-2 text-3xl font-semibold tabular-nums">
-          {{ number.format(data.counts.total) }}
-        </dd>
-        <dd class="mt-2 text-sm">
-          <RouterLink
-            :to="drill()"
-            class="inline-flex items-center gap-1 underline underline-offset-4"
-          >
-            查看执行记录 <ArrowUpRight class="size-3.5" aria-hidden="true" />
-          </RouterLink>
-        </dd>
-      </div>
-      <div class="rounded-xl border bg-card p-5">
-        <dt class="text-sm font-medium text-muted-foreground">成功率</dt>
-        <dd class="mt-2 text-3xl font-semibold tabular-nums">
-          {{ rate === null ? '—' : percent.format(rate) }}
-        </dd>
-        <dd class="mt-2 text-sm text-muted-foreground">
-          <RouterLink :to="drill({ status: 'succeeded' })"
-            >成功请求 ÷ 已结束请求（含被拒绝）</RouterLink
-          >
-        </dd>
-      </div>
-      <div class="console-panel">
-        <dt class="text-sm text-muted-foreground">策略与权限拒绝</dt>
-        <dd class="mt-2 text-3xl font-semibold">{{ number.format(data.counts.denied) }}</dd>
-        <dd class="mt-2">
-          <RouterLink class="console-link" :to="drill({ status: 'denied' })"
-            >查看拒绝原因 ↗</RouterLink
-          >
-        </dd>
-      </div>
-      <div class="rounded-xl border bg-card p-5">
-        <dt class="text-sm font-medium text-muted-foreground">当前待审批</dt>
-        <dd class="mt-2 text-3xl font-semibold tabular-nums">
-          {{ number.format(data.pending_approvals) }}
-        </dd>
-        <dd class="mt-2 flex flex-wrap gap-x-2 text-sm">
-          <RouterLink
-            :to="{ name: 'approvals', query: { pending: '1' } }"
-            class="inline-flex items-center gap-1 underline underline-offset-4"
-          >
-            查看审批记录 <ArrowUpRight class="size-3.5" aria-hidden="true" />
-          </RouterLink>
-          <span class="text-muted-foreground">不受时间筛选影响</span>
-        </dd>
-      </div>
-    </dl>
-
-    <div v-if="analytics" class="console-panel flex flex-wrap items-center gap-6">
-      <strong>执行耗时</strong
-      ><span>中位数 {{ data.median_ms == null ? '—' : number.format(data.median_ms) + ' ms' }}</span
-      ><span>P95 {{ data.p95_ms == null ? '—' : number.format(data.p95_ms) + ' ms' }}</span
-      ><span class="text-sm text-muted-foreground">仅含已记录耗时的请求</span>
+  <ErrorNotice :error="error" title="无法加载统计" />
+  <p v-if="loading" class="console-panel" role="status">正在加载统计…</p>
+  <div v-else-if="data" class="space-y-[17px]">
+    <div class="console-metrics">
+      <RouterLink
+        v-for="card in cards"
+        :key="card.label"
+        :to="card.to"
+        class="console-panel console-metric"
+      >
+        <div class="flex items-center justify-between gap-2 text-muted-foreground">
+          <span>{{ card.label }}</span><span class="console-metric-icon"
+            ><component :is="card.icon" class="size-4" aria-hidden="true"
+          /></span>
+        </div>
+        <strong>{{ card.value }}</strong><small class="text-muted-foreground"
+          >{{ card.hint }} ↗</small
+        >
+      </RouterLink>
     </div>
-    <div v-else class="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
-      <section aria-labelledby="trend-heading" class="min-w-0 rounded-xl border bg-card p-5">
-        <h2 id="trend-heading" class="text-lg font-semibold">SQL 请求趋势</h2>
-        <p class="mt-1 text-sm text-muted-foreground">
-          {{ hourly ? '按小时' : '按天' }}统计全部状态的请求量
-        </p>
-        <dl class="my-4 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          <div
-            v-for="[name, count] in [
-              ['成功', data.counts.succeeded],
-              ['失败', data.counts.failed],
-              ['拒绝', data.counts.denied],
-              ['超时', data.counts.timed_out],
-              ['取消', data.counts.cancelled],
-              ['执行中', data.counts.executing],
-            ]"
-            :key="name"
-            class="flex gap-1.5"
+    <div v-if="!analytics" class="console-split">
+      <section class="console-panel" aria-label="请求量趋势">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-base font-semibold">请求量趋势</h2>
+          <Button variant="outline" size="sm" as-child
+            ><RouterLink :to="{ name: 'sql-analytics' }">统计分析 ↗</RouterLink></Button
           >
-            <dt class="text-muted-foreground">{{ name }}</dt>
-            <dd class="font-medium tabular-nums">{{ number.format(Number(count)) }}</dd>
-          </div>
-        </dl>
-        <p
-          v-if="!data.counts.total"
-          class="rounded-md border border-dashed p-5 text-sm text-muted-foreground"
-        >
-          所选时间范围内没有 SQL 请求。
-        </p>
-        <div
-          v-else
-          class="overflow-x-auto rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
-          tabindex="0"
-          role="region"
-          aria-label="请求量柱状图，可横向滚动"
-        >
-          <ul class="flex min-w-max gap-1.5" role="list">
-            <li
-              v-for="bucket in data.trend"
-              :key="bucket.start"
-              class="min-w-11 flex-1 text-center text-xs tabular-nums"
-            >
+        </div>
+        <div class="overflow-x-auto">
+          <svg
+            class="console-chart block w-full"
+            viewBox="0 0 620 230"
+            aria-label="请求量趋势折线图"
+          >
+            <defs>
+              <linearGradient id="gateway-trend-fill" x2="0%" y2="100%">
+                <stop stop-color="#3779f7" stop-opacity=".25" />
+                <stop offset="1" stop-color="#3779f7" stop-opacity=".015" />
+              </linearGradient>
+            </defs>
+            <g v-for="i in [0, 1, 2, 3, 4]" :key="i">
+              <path :d="`M50 ${190 - i * 39.5}h546`" stroke="#e1e8f3" stroke-dasharray="4 4" />
+              <text x="42" :y="194 - i * 39.5" text-anchor="end">
+                {{ i * Math.max(1, Math.ceil(peak / 4)) }}
+              </text>
+            </g>
+            <polygon :points="area" fill="url(#gateway-trend-fill)" />
+            <polyline
+              :points="line"
+              fill="none"
+              stroke="#316ff0"
+              stroke-width="3"
+              stroke-linejoin="round"
+            />
+            <g v-for="(p, i) in points" :key="p.start">
               <RouterLink
-                v-if="bucket.total"
-                class="console-link"
-                :to="drill({ started_at: bucket.start, ended_at: bucketEnd(bucket.start) })"
-                >{{ label(bucket.start) }}</RouterLink><span v-else>{{ label(bucket.start) }}</span>
-              <div
-                class="flex h-32 items-end justify-center border-b px-1 pb-px"
-                aria-hidden="true"
+                v-if="p.total"
+                :to="drill({ started_at: p.start, ended_at: bucketEnd(p.start) })"
+                :aria-label="`${label(p.start)} · ${p.total} 次`"
               >
-                <div
-                  class="w-full max-w-14 rounded-t-sm bg-primary/80"
-                  :style="{
-                    height: bucket.total ? `max(2px, ${(bucket.total / peak) * 100}%)` : '0',
-                  }"
-                ></div>
-              </div>
-              <div class="mt-1 font-medium">
-                {{ number.format(bucket.total) }}<span class="sr-only"> 个请求</span>
-              </div>
-            </li>
-          </ul>
+                <circle :cx="p.x" :cy="p.y" r="4" fill="white" stroke="#316ff0" stroke-width="3" />
+                <text :x="p.x" :y="p.y - 13" text-anchor="middle">
+                  {{ number.format(p.total) }}
+                </text>
+              </RouterLink>
+              <text v-if="!hourly || i % 4 === 0" :x="p.x" y="216" text-anchor="middle">
+                {{ label(p.start) }}
+              </text>
+            </g>
+          </svg>
         </div>
       </section>
-
       <section class="console-panel">
-        <h2 class="text-lg font-semibold">执行结果</h2>
+        <h2 class="text-base font-semibold">执行结果</h2>
         <div
-          class="mx-auto my-4 grid size-36 place-items-center rounded-full"
+          class="mx-auto my-5 grid size-[150px] place-items-center rounded-full"
           :style="{ background: resultRing }"
         >
-          <div class="grid size-28 place-items-center rounded-full bg-white text-xl font-semibold">
-            {{ number.format(data.counts.total) }}
+          <div class="grid size-[119px] content-center rounded-full bg-card text-center">
+            <b class="text-2xl">{{ number.format(data.counts.total) }}</b><small
+              class="text-muted-foreground"
+              >总请求</small
+            >
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-2">
+        <div class="flex flex-wrap justify-around gap-2 text-center">
           <RouterLink
-            v-for="(v, k) in metrics"
-            :key="k"
-            :to="drill({ status: String(k) })"
-            class="console-link"
-            >{{ statusLabel(String(k)) }} · {{ number.format(v) }}</RouterLink
+            v-for="item in [
+              {
+                label: '成功',
+                total: data.counts.succeeded,
+                status: 'succeeded',
+                color: '#316ff0',
+              },
+              { label: '拒绝', total: data.counts.denied, status: 'denied', color: '#a45b05' },
+              {
+                label: '失败 / 超时 / 取消',
+                total: failureCount,
+                status: 'execution_error',
+                color: '#c62e48',
+              },
+            ]"
+            :key="item.status"
+            class="hover:underline"
+            :to="drill({ status: item.status })"
+            ><small :style="{ color: item.color }">● {{ item.label }}</small
+            ><b class="block text-base">{{ number.format(item.total) }}</b></RouterLink
+          >
+          <RouterLink
+            v-if="data.counts.executing"
+            class="hover:underline"
+            :to="drill({ status: 'executing' })"
+            ><small>执行中</small
+            ><b class="block text-base">{{ data.counts.executing }}</b></RouterLink
           >
         </div>
       </section>
     </div>
     <section v-if="!analytics" class="console-panel">
-      <div class="flex justify-between">
-        <h2 class="font-semibold">最近异常</h2>
+      <div class="mb-4 flex flex-wrap justify-between gap-2">
+        <h2 class="text-base font-semibold">最近异常</h2>
         <RouterLink class="console-link" :to="drill({ status: 'exception' })"
           >查看全部异常 →</RouterLink
         >
       </div>
       <ErrorNotice :error="recent.fault.value" title="异常请求加载失败" />
-      <p v-if="recent.loading.value">正在读取…</p>
-      <p v-else-if="recent.page.value?.total === 0">所选范围内没有异常。</p>
-      <div
-        v-for="r in recent.page.value?.items"
-        :key="r.request_id"
-        class="mt-3 grid grid-cols-2 gap-3 border-t pt-3 text-sm lg:grid-cols-6"
-      >
-        <span>{{ displayTime(r.created_at) }}</span><span>{{
-          r.app_name || r.agent_name || '未登记应用'
-        }}</span
-        ><span>{{ r.subject_name || '主体未记录' }}</span
-        ><span>{{ statusLabel(r.status) }}</span
-        ><code class="break-all">{{ r.error_code }}</code
-        ><RouterLink class="console-link" :to="drill({ request_id: r.request_id })"
-          >请求详情 →</RouterLink
-        >
+      <p v-if="recent.loading.value" role="status">正在读取…</p>
+      <p v-else-if="!recent.fault.value && !recent.page.value?.items.length" class="console-empty">
+        所选范围内没有异常。
+      </p>
+      <div v-else-if="recent.page.value?.items.length" class="overflow-x-auto">
+        <table class="console-table">
+          <thead>
+            <tr>
+              <th
+                v-for="h in [
+                  '时间',
+                  '执行应用',
+                  '授权主体',
+                  '触发用户',
+                  '状态',
+                  '原因',
+                  '耗时',
+                  '操作',
+                ]"
+                :key="h"
+                scope="col"
+              >
+                {{ h }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in recent.page.value.items" :key="r.request_id">
+              <td>{{ displayTime(r.created_at) }}</td>
+              <td>{{ r.app_name || r.agent_name || '未登记应用' }}</td>
+              <td>{{ r.subject_name || '—' }}</td>
+              <td>{{ r.sender_name || '—' }}</td>
+              <td><StatusBadge :value="r.status" /></td>
+              <td>{{ r.error_code || '—' }}</td>
+              <td>{{ r.elapsed_ms == null ? '—' : `${r.elapsed_ms} ms` }}</td>
+              <td>
+                <RouterLink class="console-link" :to="drill({ request_id: r.request_id })"
+                  >详情 →</RouterLink
+                >
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
-    <div class="grid gap-4 md:grid-cols-2">
-      <template v-for="(name, k) in dimensions" :key="k"
-        ><section v-if="analytics || k === 'app' || k === 'group'" class="console-panel">
-          <h2 class="font-semibold">{{ name }}排行 · Top 10</h2>
-          <p v-if="!ranked(k).length" class="mt-3 text-sm text-muted-foreground">暂无可归属记录</p>
-          <RouterLink
-            v-for="(r, index) in ranked(k)"
-            :key="r.key"
-            class="console-link mt-3 block"
-            :to="drill(rankQuery(k, r.key))"
-            ><div class="flex justify-between">
-              <span>{{ index + 1 }} {{ r.label || '未登记名称' }}</span
-              ><b>{{ number.format(r.total) }}</b>
-            </div>
-            <div class="mt-1 h-1.5 rounded bg-muted">
-              <div
-                class="h-full rounded bg-primary/80"
-                :style="{ width: (r.total / (ranked(k)[0]?.total || 1)) * 100 + '%' }"
-              ></div></div
-          ></RouterLink></section
-      ></template>
+    <div class="console-pair">
+      <section v-for="ranking in rankings" :key="ranking.name" class="console-panel">
+        <div class="flex justify-between">
+          <h2 class="text-base font-semibold">{{ ranking.name }}</h2>
+          <small class="text-muted-foreground">{{
+            ranking.name === '对象访问排行' ? '成功请求' : '请求次数'
+          }}</small>
+        </div>
+        <p v-if="!ranking.rows.length" class="console-empty mt-3">没有可归属记录</p>
+        <RouterLink
+          v-for="r in ranking.rows.slice(0, 5)"
+          :key="r.key"
+          :to="r.to"
+          class="console-link mt-3 block"
+          ><span class="flex justify-between gap-3"
+            ><span>{{ r.label }}</span
+            ><b>{{ number.format(r.total) }}</b></span
+          ><span class="mt-2 block h-[7px] rounded bg-muted" aria-hidden="true"
+            ><span
+              class="block h-full rounded bg-[#477ef0]"
+              :style="{ width: (r.total / (ranking.rows[0]?.total || 1)) * 100 + '%' }" /></span
+        ></RouterLink>
+      </section>
     </div>
-    <p class="text-xs text-muted-foreground">
-      身份排行仅统计有令牌关联且具有对应身份快照的请求。目录名称与分类按当前值展示。
-    </p>
-    <section aria-labelledby="categories-heading" class="rounded-xl border bg-card p-5">
-      <h2 id="categories-heading" class="text-lg font-semibold">App 分类执行统计</h2>
-      <p class="mt-1 text-sm text-muted-foreground">
-        按应用当前分类汇总所选时间范围内的 SQL 请求状态。
-      </p>
-      <table
-        v-if="data.categories?.length"
-        class="mt-4 w-full min-w-[680px] border-collapse text-sm"
-      >
-        <caption class="sr-only">
-          按 App 分类汇总的 SQL 请求状态
-        </caption>
-        <thead class="text-muted-foreground">
-          <tr class="border-b">
-            <th scope="col" class="py-2 text-left font-medium">分类</th>
-            <th scope="col" class="px-2 py-2 text-right font-medium">总请求</th>
-            <th scope="col" class="px-2 py-2 text-right font-medium">成功</th>
-            <th scope="col" class="px-2 py-2 text-right font-medium">失败</th>
-            <th scope="col" class="px-2 py-2 text-right font-medium">拒绝</th>
-            <th scope="col" class="px-2 py-2 text-right font-medium">执行中</th>
-            <th scope="col" class="px-2 py-2 text-right font-medium">超时</th>
-            <th scope="col" class="px-2 py-2 text-right font-medium">取消</th>
+    <section v-if="analytics" class="console-panel overflow-x-auto">
+      <h2 class="mb-4 text-base font-semibold">按应用分类汇总</h2>
+      <table v-if="data.categories?.length" class="console-table">
+        <thead>
+          <tr>
+            <th
+              v-for="h in ['分类', '总请求', '成功', '拒绝', '失败', '成功率']"
+              :key="h"
+              scope="col"
+            >
+              {{ h }}
+            </th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="item in data.categories" :key="item.category" class="border-b last:border-0">
-            <th scope="row" class="py-2 text-left font-medium">
-              <RouterLink class="console-link" :to="drill({ app_category: item.category })">{{
-                item.category
+          <tr v-for="r in data.categories" :key="r.category">
+            <td>
+              <RouterLink class="console-link" :to="drill({ app_category: r.category })">{{
+                r.category
               }}</RouterLink>
-            </th>
-            <td class="px-2 py-2 text-right font-medium tabular-nums">
-              {{ number.format(item.total) }}
             </td>
-            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.succeeded) }}</td>
-            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.failed) }}</td>
-            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.denied) }}</td>
-            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.executing) }}</td>
-            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.timed_out) }}</td>
-            <td class="px-2 py-2 text-right tabular-nums">{{ number.format(item.cancelled) }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-else class="mt-4 rounded-md border border-dashed p-5 text-sm text-muted-foreground">
-        所选时间范围内没有 SQL 请求。
-      </p>
-    </section>
-
-    <section aria-labelledby="objects-heading" class="rounded-xl border bg-card p-5">
-      <h2 id="objects-heading" class="text-lg font-semibold">对象请求排行 · 已放行</h2>
-      <p class="mt-1 text-sm text-muted-foreground">
-        展示前 10 个表或视图。同一请求对每个对象只计一次，引用多个对象则分别计数。
-      </p>
-      <table v-if="data.objects.length" class="mt-4 w-full table-fixed border-collapse text-sm">
-        <caption class="sr-only">
-          已放行请求数最多的对象
-        </caption>
-        <thead class="text-muted-foreground">
-          <tr class="border-b">
-            <th scope="col" class="w-10 py-2 text-left font-medium">排名</th>
-            <th scope="col" class="px-2 py-2 text-left font-medium">对象</th>
-            <th scope="col" class="w-24 py-2 text-right font-medium">请求数</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="(item, index) in data.objects"
-            :key="JSON.stringify([item.schema, item.object_name])"
-            class="border-b last:border-0"
-          >
-            <td class="py-2 tabular-nums">{{ index + 1 }}</td>
-            <th scope="row" class="break-all px-2 py-2 text-left font-mono font-normal">
-              <RouterLink
-                class="console-link"
-                :to="
-                  drill({ object_ref: item.schema + '.' + item.object_name, status: 'admitted' })
-                "
-                >{{ item.schema }}.{{ item.object_name }}</RouterLink
-              >
-            </th>
-            <td class="py-2 text-right font-medium tabular-nums">
-              {{ number.format(item.request_count) }}
+            <td>{{ r.total }}</td>
+            <td>{{ r.succeeded }}</td>
+            <td>{{ r.denied }}</td>
+            <td>{{ r.failed }}</td>
+            <td>
+              {{
+                r.total - r.executing ? percent.format(r.succeeded / (r.total - r.executing)) : '—'
+              }}
             </td>
           </tr>
         </tbody>
       </table>
-      <p v-else class="mt-4 rounded-md border border-dashed p-5 text-sm text-muted-foreground">
-        所选时间范围内没有可归属到对象的已放行请求。
-      </p>
+      <p v-else class="console-empty">所选时间范围内没有 SQL 请求。</p>
     </section>
   </div>
 </template>
