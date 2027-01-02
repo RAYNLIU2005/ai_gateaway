@@ -10,20 +10,11 @@ from sqlalchemy.exc import IntegrityError
 from .. import schemas as s
 from ..errors import ApiError, found
 from ..models import Administrator, AdminSession
-from .common import (
-    ID,
-    Editor,
-    Limit,
-    Offset,
-    RecordFilter,
-    User,
-    event,
-    list_page,
-    management_session,
-    mutation,
-    require,
-    services,
-)
+from .access import require
+from .audit import event
+from .dependencies import ID, Editor, Limit, Offset, RecordFilter, User, services
+from .queries import list_page
+from .sessions import management_session, mutation
 
 router = APIRouter()
 

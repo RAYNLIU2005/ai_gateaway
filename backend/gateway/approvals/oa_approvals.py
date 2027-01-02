@@ -17,7 +17,8 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import schemas as s
 from ..admin import regex_rules
-from ..admin.common import ID, management_session, services
+from ..admin.dependencies import ID, services
+from ..admin.sessions import management_session
 from ..config import FeishuOASettings
 from ..db import Services
 from ..entrypoints.http.agent import agent_bearer

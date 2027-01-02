@@ -6,18 +6,10 @@ from sqlalchemy import text
 
 from .. import schemas as s
 from ..errors import found
-from .common import (
-    RECORD_READ_ROLES,
-    Editor,
-    Limit,
-    Offset,
-    User,
-    event,
-    management_session,
-    mutation,
-    require,
-    services,
-)
+from .access import RECORD_READ_ROLES, require
+from .audit import event
+from .dependencies import Editor, Limit, Offset, User, services
+from .sessions import management_session, mutation
 
 router = APIRouter(prefix="/object-catalog")
 

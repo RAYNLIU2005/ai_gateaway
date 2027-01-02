@@ -23,24 +23,12 @@ from ..models import (
     RegexGrantSource,
     SqlRequest,
 )
-from .common import (
-    ID,
-    RECORD_READ_ROLES,
-    Editor,
-    Limit,
-    Offset,
-    SubjectID,
-    User,
-    event,
-    list_page,
-    management_session,
-    mutation,
-    registered_admin_name,
-    registered_subject_name,
-    require,
-    services,
-)
+from .access import RECORD_READ_ROLES, require
+from .audit import event
+from .dependencies import ID, Editor, Limit, Offset, SubjectID, User, services
 from .permissions import active_apps
+from .queries import list_page, registered_admin_name, registered_subject_name
+from .sessions import management_session, mutation
 
 router = APIRouter()
 BASE = "/feishu-subjects/{subject_type}/{subject_id}/regex-grant-rules"

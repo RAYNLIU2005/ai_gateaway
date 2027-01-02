@@ -7,16 +7,11 @@ from sqlalchemy.exc import IntegrityError
 from .. import schemas as s
 from ..errors import ApiError, found
 from ..models import GatewayApp, GatewayAppCategory
-from .common import (
-    Editor,
-    Limit,
-    Offset,
-    User,
-    event,
-    list_page,
-    mutation,
-    require,
-)
+from .access import require
+from .audit import event
+from .dependencies import Editor, Limit, Offset, User
+from .queries import list_page
+from .sessions import mutation
 
 router = APIRouter(prefix="/app-categories")
 

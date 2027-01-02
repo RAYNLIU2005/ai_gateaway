@@ -12,20 +12,11 @@ from ..errors import ApiError, found
 from ..feishu.app_secret import open_app_secret, seal_app_secret
 from ..feishu.http import FeishuError, FeishuHTTPClient
 from ..models import ExecutionToken, GatewayApp, GatewayAppCategory, SqlRequest
-from .common import (
-    ID,
-    Editor,
-    Limit,
-    Offset,
-    RecordFilter,
-    User,
-    event,
-    list_page,
-    management_session,
-    mutation,
-    require,
-    services,
-)
+from .access import require
+from .audit import event
+from .dependencies import ID, Editor, Limit, Offset, RecordFilter, User, services
+from .queries import list_page
+from .sessions import management_session, mutation
 from .tokens import delete_token_record, insert_token, revoke_app_token, token_page
 
 router = APIRouter(prefix="/gateway-apps")

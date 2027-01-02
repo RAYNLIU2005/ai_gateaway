@@ -6,7 +6,9 @@ from sqlalchemy import func, select, text
 
 from .. import schemas as s
 from ..models import Approval
-from .common import RECORD_READ_ROLES, User, management_session, require, services
+from .access import RECORD_READ_ROLES, require
+from .dependencies import User, services
+from .sessions import management_session
 
 router = APIRouter()
 TIMEZONE = "Asia/Hong_Kong"

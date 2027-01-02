@@ -7,22 +7,11 @@ from .. import schemas as s
 from ..approvals import service as approval_service
 from ..errors import ApiError, found
 from ..models import Approval, FeishuSubject
-from .common import (
-    ID,
-    RECORD_READ_ROLES,
-    Editor,
-    Limit,
-    Offset,
-    User,
-    event,
-    list_page,
-    management_session,
-    mutation,
-    registered_admin_name,
-    registered_subject_name,
-    require,
-    services,
-)
+from .access import RECORD_READ_ROLES, require
+from .audit import event
+from .dependencies import ID, Editor, Limit, Offset, User, services
+from .queries import list_page, registered_admin_name, registered_subject_name
+from .sessions import management_session, mutation
 
 router = APIRouter()
 

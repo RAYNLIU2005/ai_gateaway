@@ -5,7 +5,10 @@ from sqlalchemy import text
 
 from .. import schemas as s
 from ..errors import ApiError
-from .common import Editor, User, event, management_session, mutation, require
+from .access import require
+from .audit import event
+from .dependencies import Editor, User
+from .sessions import management_session, mutation
 
 router = APIRouter(prefix="/settings")
 READ = text("""

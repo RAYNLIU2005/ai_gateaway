@@ -11,19 +11,11 @@ from ..errors import ApiError, found
 from ..feishu.app_secret import open_app_secret
 from ..feishu.contacts import FeishuContactClient
 from ..models import FeishuSubject, GroupParticipant, ObjectGrant, RegexGrantSource, SqlRequest
-from .common import (
-    Editor,
-    Limit,
-    Offset,
-    SubjectID,
-    User,
-    event,
-    list_page,
-    management_session,
-    mutation,
-    require,
-    services,
-)
+from .access import require
+from .audit import event
+from .dependencies import Editor, Limit, Offset, SubjectID, User, services
+from .queries import list_page
+from .sessions import management_session, mutation
 
 router = APIRouter(prefix="/feishu-subjects")
 SubjectFilter = Annotated[str | None, Query(pattern=s.IDENTIFIER_PATTERN)]

@@ -18,21 +18,11 @@ from ..models import (
     ObjectGrant,
     SqlRequest,
 )
-from .common import (
-    ID,
-    RECORD_READ_ROLES,
-    EventID,
-    Limit,
-    Offset,
-    RequestFilter,
-    User,
-    event,
-    list_page,
-    management_session,
-    mutation,
-    require,
-    services,
-)
+from .access import RECORD_READ_ROLES, require
+from .audit import event
+from .dependencies import ID, EventID, Limit, Offset, RequestFilter, User, services
+from .queries import list_page
+from .sessions import management_session, mutation
 
 router = APIRouter()
 
