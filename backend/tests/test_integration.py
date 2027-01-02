@@ -4851,6 +4851,18 @@ def test_enterprise_database_boundary(env: Environment, monkeypatch: pytest.Monk
                 {"schema": "pilot", "table": "orders", "discoverable": True},
             )
             assert rpc("list_authorized_objects", {})["structuredContent"]["total"] == 0
+            # A concurrent discovery consumes admission capacity but cannot consume SQL slots.
+            principal = identity.authenticate(app.state.services, "one.cli")
+            active = app.state.services.active_mcp_employees
+            active.add(principal.employee)
+            try:
+                blocked = rpc(next(iter(MODELS)), {})
+                assert blocked["isError"]
+                assert json.loads(blocked["content"][0]["text"])["code"] == "mcp_busy"
+                assert principal.employee in active
+                assert not app.state.services.execution_slots.locked()
+            finally:
+                active.remove(principal.employee)
             item = admin("enterprise-users")["items"][0]
             route = "enterprise-users/" + item["id"]
             admin(

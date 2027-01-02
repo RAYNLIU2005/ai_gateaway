@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -60,6 +60,7 @@ class Services:
     execution: ExecutionPool
     execution_slots: asyncio.Semaphore
     management_engine: Engine
+    active_mcp_employees: set[str] = field(default_factory=set)
 
 
 def management_options(settings: Settings) -> str:

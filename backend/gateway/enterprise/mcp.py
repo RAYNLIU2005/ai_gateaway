@@ -56,7 +56,7 @@ def policy(sv: Services, who: Principal) -> dict[str, Any]:
 
 
 def admit_tool(
-    sv: Services, who: Principal, rid: str, tool: str, arguments: Any
+    sv: Services, who: Principal, rid: str, tool: str, arguments: Any, *, busy: bool = False
 ) -> tuple[Admission, Statement] | dict[str, Any]:
     sites: list[str] = []
     basis: list[str] = []
@@ -81,6 +81,8 @@ def admit_tool(
                 (who.employee, who.authorization, who.version),
             ).fetchone():
                 raise reject()
+            if busy:
+                raise ApiError(429, "mcp_busy", "Enterprise tool capacity reached")
             args = MODELS[tool].model_validate(arguments)
             grants = conn.execute(
                 """SELECT schema,object_name,array_agg(id ORDER BY id) ids
@@ -232,8 +234,15 @@ async def invoke(request: Request, who: Principal, name: str, arguments: Any) ->
     sv = cast(Services, request.app.state.services)
     rid = uuid4().hex
     started = time.monotonic()
+    # This set belongs to one ASGI worker. Check and reserve without an await.
+    # Discovery consumes the same employee slot as SQL. Feishu may use all idle slots.
+    active = sv.active_mcp_employees
+    capacity = max(1, sv.settings.execution_concurrency // 2)
+    busy = who.employee in active or len(active) >= capacity
+    if not busy:
+        active.add(who.employee)
     try:
-        decision = await run_in_threadpool(admit_tool, sv, who, rid, name, arguments)
+        decision = await run_in_threadpool(admit_tool, sv, who, rid, name, arguments, busy=busy)
         if isinstance(decision, dict):
             output = decision
         else:
@@ -253,6 +262,9 @@ async def invoke(request: Request, who: Principal, name: str, arguments: Any) ->
             "isError": True,
             "content": [{"type": "text", "text": json.dumps({"code": code, "tool_call_id": rid})}],
         }
+    finally:
+        if not busy:
+            active.discard(who.employee)
 
 
 def error(code: int, rpc_id: Any = None, status: int = 200) -> JSONResponse:
