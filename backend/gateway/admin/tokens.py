@@ -9,9 +9,11 @@ from fastapi import APIRouter, Request, Response
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from gateway.modules.applications.infrastructure.orm import ExecutionToken, GatewayApp
+from gateway.modules.execution.infrastructure.orm import SqlRequest
+
 from .. import schemas as s
 from ..errors import ApiError, found
-from ..models import ExecutionToken, GatewayApp, SqlRequest
 from .common import (
     ID,
     Editor,

@@ -8,21 +8,22 @@ from fastapi import APIRouter, Query, Request, Response
 from sqlalchemy import func, literal, literal_column, or_, select, text, true, update
 from sqlalchemy.orm import Session
 
+from gateway.modules.applications.infrastructure.orm import ExecutionToken
+from gateway.modules.approvals.infrastructure.orm import RegexGrantRequest
+from gateway.modules.audit.infrastructure.orm import AuditEvent
+from gateway.modules.authorization.infrastructure.orm import (
+    ObjectGrant,
+    RegexGrantRule,
+    RegexGrantSource,
+)
+from gateway.modules.execution.infrastructure.orm import SqlRequest
+from gateway.modules.identity.infrastructure.orm import FeishuSubject
+
 from .. import schemas as s
 from ..approvals.service import OPEN_ID, build_named_form, require_oa_scope
 from ..errors import ApiError, found
 from ..grants.matcher import InvalidPattern, object_matcher
 from ..grants.service import detach_sources, eligible_objects
-from ..models import (
-    AuditEvent,
-    ExecutionToken,
-    FeishuSubject,
-    ObjectGrant,
-    RegexGrantRequest,
-    RegexGrantRule,
-    RegexGrantSource,
-    SqlRequest,
-)
 from .common import (
     ID,
     RECORD_READ_ROLES,

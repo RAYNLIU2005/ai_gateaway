@@ -7,11 +7,17 @@ from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from gateway.modules.applications.infrastructure.orm import (
+    ExecutionToken,
+    GatewayApp,
+    GatewayAppCategory,
+)
+from gateway.modules.execution.infrastructure.orm import SqlRequest
+
 from .. import schemas as s
 from ..errors import ApiError, found
 from ..feishu.app_secret import open_app_secret, seal_app_secret
 from ..feishu.http import FeishuError, FeishuHTTPClient
-from ..models import ExecutionToken, GatewayApp, GatewayAppCategory, SqlRequest
 from .common import (
     ID,
     Editor,

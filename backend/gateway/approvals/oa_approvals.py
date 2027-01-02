@@ -15,6 +15,11 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from gateway.modules.approvals.infrastructure.orm import Approval, RegexGrantRequest
+from gateway.modules.audit.infrastructure.orm import AuditEvent
+from gateway.modules.authorization.infrastructure.orm import RegexGrantRule
+from gateway.modules.identity.infrastructure.orm import FeishuSubject
+
 from .. import schemas as s
 from ..admin import regex_rules
 from ..admin.common import ID, management_session, services
@@ -23,7 +28,6 @@ from ..db import Services
 from ..entrypoints.http.agent import agent_bearer
 from ..errors import ApiError, found
 from ..feishu.oa import INSTANCE_ID, FeishuError, FeishuOAClient
-from ..models import Approval, AuditEvent, FeishuSubject, RegexGrantRequest, RegexGrantRule
 from ..modules.applications.agent_tokens import lookup_agent_token, require_agent_scope
 from ..modules.identity.feishu_sync import sync_feishu_subject
 from .service import activate_grants, oa_object_snapshot, queue_oa, require_oa_scope

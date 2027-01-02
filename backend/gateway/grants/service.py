@@ -6,14 +6,12 @@ from sqlalchemy import delete, func, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from gateway.modules.audit.infrastructure.orm import AuditEvent
+from gateway.modules.authorization.infrastructure.orm import ObjectGrant, RegexGrantSource
+from gateway.modules.catalog.infrastructure.orm import ApprovedObject
+
 from .. import schemas as s
 from ..errors import ApiError
-from ..models import (
-    ApprovedObject,
-    AuditEvent,
-    ObjectGrant,
-    RegexGrantSource,
-)
 from .matcher import object_matcher
 
 

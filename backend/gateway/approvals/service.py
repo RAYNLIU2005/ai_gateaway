@@ -5,11 +5,13 @@ from uuid import uuid4
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
+from gateway.modules.approvals.infrastructure.orm import Approval
+from gateway.modules.identity.infrastructure.orm import FeishuSubject
+
 from .. import schemas as s
 from ..config import FeishuOASettings
 from ..errors import ApiError, found
 from ..grants.service import ensure_objects, grant_objects
-from ..models import Approval, FeishuSubject
 
 OPEN_ID = re.compile(r"ou_[0-9a-fA-F]{32}\Z")
 

@@ -7,17 +7,14 @@ from fastapi import APIRouter, Query, Request
 from pydantic import AwareDatetime
 from sqlalchemy import Select, case, func, or_, select, text
 
+from gateway.modules.applications.infrastructure.orm import ExecutionToken, GatewayApp
+from gateway.modules.audit.infrastructure.orm import AuditEvent
+from gateway.modules.authorization.infrastructure.orm import ObjectGrant
+from gateway.modules.execution.infrastructure.orm import SqlRequest
+from gateway.modules.identity.infrastructure.orm import Administrator, FeishuSubject
+
 from .. import schemas as s
 from ..errors import ApiError, found
-from ..models import (
-    Administrator,
-    AuditEvent,
-    ExecutionToken,
-    FeishuSubject,
-    GatewayApp,
-    ObjectGrant,
-    SqlRequest,
-)
 from .common import (
     ID,
     RECORD_READ_ROLES,

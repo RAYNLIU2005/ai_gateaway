@@ -7,20 +7,20 @@ from pydantic import AwareDatetime
 from sqlalchemy import column, func, or_, select, table, text, tuple_, update
 from sqlalchemy.orm import Session
 
-from .. import schemas as s
-from ..errors import ApiError, found
-from ..grants.service import grant_objects
-from ..models import (
-    Approval,
-    ApprovedObject,
-    AuditEvent,
-    ExecutionToken,
-    FeishuSubject,
-    GatewayApp,
+from gateway.modules.applications.infrastructure.orm import ExecutionToken, GatewayApp
+from gateway.modules.approvals.infrastructure.orm import Approval
+from gateway.modules.audit.infrastructure.orm import AuditEvent
+from gateway.modules.authorization.infrastructure.orm import (
     ObjectGrant,
     RegexGrantRule,
     RegexGrantSource,
 )
+from gateway.modules.catalog.infrastructure.orm import ApprovedObject
+from gateway.modules.identity.infrastructure.orm import FeishuSubject
+
+from .. import schemas as s
+from ..errors import ApiError, found
+from ..grants.service import grant_objects
 from .catalog import CatalogSchema, CatalogSearch, read_catalog
 from .common import (
     ID,

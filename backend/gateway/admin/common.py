@@ -8,10 +8,12 @@ from fastapi import Depends, Path, Query, Request
 from sqlalchemy import Select, func, insert, select, text
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
+from gateway.modules.audit.infrastructure.orm import AuditEvent
+from gateway.modules.identity.infrastructure.orm import Administrator, FeishuSubject
+
 from ..auth import Admin, current_admin, mutating_admin
 from ..db import Services
 from ..errors import ApiError
-from ..models import Administrator, AuditEvent, FeishuSubject
 from ..schemas import IDENTIFIER_PATTERN
 
 User = Annotated[Admin, Depends(current_admin)]

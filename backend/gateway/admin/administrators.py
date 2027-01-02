@@ -7,9 +7,10 @@ from psycopg.errors import UniqueViolation
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
+from gateway.modules.identity.infrastructure.orm import Administrator, AdminSession
+
 from .. import schemas as s
 from ..errors import ApiError, found
-from ..models import Administrator, AdminSession
 from .common import (
     ID,
     Editor,

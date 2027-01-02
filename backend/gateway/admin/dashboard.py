@@ -4,8 +4,9 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Request
 from sqlalchemy import func, select, text
 
+from gateway.modules.approvals.infrastructure.orm import Approval
+
 from .. import schemas as s
-from ..models import Approval
 from .common import RECORD_READ_ROLES, User, management_session, require, services
 
 router = APIRouter()

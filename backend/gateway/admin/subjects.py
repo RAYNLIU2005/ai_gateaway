@@ -6,11 +6,14 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from gateway.modules.authorization.infrastructure.orm import ObjectGrant, RegexGrantSource
+from gateway.modules.execution.infrastructure.orm import SqlRequest
+from gateway.modules.identity.infrastructure.orm import FeishuSubject, GroupParticipant
+
 from .. import schemas as s
 from ..errors import ApiError, found
 from ..feishu.app_secret import open_app_secret
 from ..feishu.contacts import FeishuContactClient
-from ..models import FeishuSubject, GroupParticipant, ObjectGrant, RegexGrantSource, SqlRequest
 from .common import (
     Editor,
     Limit,

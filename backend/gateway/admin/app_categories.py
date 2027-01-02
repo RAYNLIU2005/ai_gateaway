@@ -4,9 +4,10 @@ from fastapi import APIRouter, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from gateway.modules.applications.infrastructure.orm import GatewayApp, GatewayAppCategory
+
 from .. import schemas as s
 from ..errors import ApiError, found
-from ..models import GatewayApp, GatewayAppCategory
 from .common import (
     Editor,
     Limit,

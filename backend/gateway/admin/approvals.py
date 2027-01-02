@@ -3,10 +3,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import or_, select, text
 
+from gateway.modules.approvals.infrastructure.orm import Approval
+from gateway.modules.identity.infrastructure.orm import FeishuSubject
+
 from .. import schemas as s
 from ..approvals import service as approval_service
 from ..errors import ApiError, found
-from ..models import Approval, FeishuSubject
 from .common import (
     ID,
     RECORD_READ_ROLES,
