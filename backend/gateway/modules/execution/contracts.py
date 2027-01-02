@@ -19,3 +19,9 @@ class Admission:
 class BoundQuery(Protocol):
     @property
     def parameters(self) -> list[Any]: ...
+
+
+@dataclass(frozen=True)
+class Statement:
+    sql: str = field(repr=False)
+    parameters: list[Any] = field(repr=False)

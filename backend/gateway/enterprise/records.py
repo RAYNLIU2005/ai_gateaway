@@ -9,10 +9,10 @@ from psycopg import Connection
 
 from ..audit import record
 from ..auth import Admin, current_admin
+from ..contracts.mcp import MODELS
 from ..errors import ApiError
 from .access import Employee, permit
 from .identity import Principal, resource
-from .tools import MODELS
 
 router = APIRouter()
 Viewer = Annotated[Admin, Depends(current_admin)]

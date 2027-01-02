@@ -4,12 +4,14 @@ from pglast import fingerprint
 from pydantic import ValidationError
 
 from gateway.audit import record
+from gateway.contracts.mcp import MODELS, Discovery, Object
 from gateway.db import Services
-from gateway.enterprise.tools import MODELS, Discovery, Object, Statement, build
+from gateway.enterprise.tools import build
 from gateway.errors import ApiError
 from gateway.execution.sql_policy import SqlPolicyError, prepare_sql
-from gateway.modules.execution.contracts import Admission
-from gateway.modules.identity.enterprise import Principal, reject
+from gateway.modules.execution.contracts import Admission, Statement
+from gateway.modules.identity.contracts import Principal
+from gateway.modules.identity.enterprise import reject
 from gateway.schemas import ExecutionResult
 
 

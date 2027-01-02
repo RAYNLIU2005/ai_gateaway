@@ -15,7 +15,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 
-from gateway.modules.identity.enterprise import Principal as Principal
+from gateway.modules.identity.contracts import Principal as Principal
 from gateway.modules.identity.enterprise import reject as reject
 
 from ..audit import record

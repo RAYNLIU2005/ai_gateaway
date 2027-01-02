@@ -3,7 +3,6 @@ from __future__ import annotations
 import ssl
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -18,12 +17,7 @@ from ldap3.utils.conv import escape_filter_chars
 
 from gateway.config import Settings
 from gateway.errors import ApiError
-
-
-@dataclass(frozen=True, slots=True)
-class DirectoryUser:
-    entry_uuid: str
-    username: str
+from gateway.modules.identity.contracts import DirectoryUser as DirectoryUser
 
 
 def _unavailable() -> ApiError:

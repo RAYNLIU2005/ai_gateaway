@@ -7,10 +7,11 @@ from pglast import fingerprint
 from gateway.db import Services
 from gateway.errors import ApiError
 from gateway.execution.app_registry import check_app
-from gateway.execution.personal_access import GrantSubject, grant_subject
+from gateway.execution.personal_access import grant_subject
 from gateway.execution.sql_policy import SqlPolicyError, prepare_sql
 from gateway.modules.applications.agent_tokens import lookup_agent_token, require_agent_scope
 from gateway.modules.audit.agent import record_authorized_objects, write_admission
+from gateway.modules.authorization.contracts import GrantSubject
 from gateway.modules.authorization.objects import effective_objects, metadata_scope, resolve_grants
 from gateway.modules.execution.contracts import Admission
 from gateway.modules.identity.feishu_sync import sync_feishu_subject

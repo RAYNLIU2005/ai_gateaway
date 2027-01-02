@@ -1,17 +1,5 @@
-from dataclasses import dataclass
-
 from gateway.errors import ApiError
-
-
-@dataclass(frozen=True)
-class Principal:
-    employee: str
-    authorization: str
-    client: str
-    account: str
-    name: str
-    department: str
-    version: int
+from gateway.modules.identity.contracts import Principal as Principal
 
 
 def reject() -> ApiError:

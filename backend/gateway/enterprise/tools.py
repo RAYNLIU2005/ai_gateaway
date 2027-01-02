@@ -1,60 +1,19 @@
 """Only the four published tools may construct a business query."""
 
-from dataclasses import dataclass, field
-from typing import Annotated, Any, Literal
+from typing import Any
 
-from pydantic import Field, StringConstraints
+from gateway.contracts.mcp import MODELS as MODELS
+from gateway.contracts.mcp import Discovery as Discovery
+from gateway.contracts.mcp import Identifier as Identifier
+from gateway.contracts.mcp import Object as Object
+from gateway.contracts.mcp import Page as Page
+from gateway.contracts.mcp import Query as Query
+from gateway.contracts.mcp import Rows as Rows
+from gateway.contracts.mcp import Sort as Sort
+from gateway.modules.execution.contracts import Statement as Statement
 
 from ..errors import ApiError
-from ..schemas import Input, Scalar
-
-Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z_][a-z0-9_]{0,62}$")]
-
-
-class Page(Input):
-    limit: int = Field(default=50, ge=1, le=100)
-    offset: int = Field(default=0, ge=0, le=1000000)
-
-
-class Discovery(Page):
-    schema_name: Identifier | None = Field(default=None, alias="schema")
-    table: Identifier | None = None
-    search: str = Field(default="", max_length=120)
-
-
-class Object(Page):
-    schema_name: Identifier = Field(alias="schema")
-    table: Identifier
-
-
-class Sort(Input):
-    column: Identifier
-    direction: Literal["asc", "desc"] = "asc"
-
-
-class Rows(Object):
-    columns: list[Identifier] = Field(min_length=1, max_length=64)
-    filters: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
-    order_by: list[Sort] = Field(default_factory=list, max_length=8)
-
-
-class Query(Input):
-    sql: Annotated[str, StringConstraints(min_length=1, max_length=16384, pattern=r"^[^\x00]*$")]
-    parameters: list[Scalar] = Field(default_factory=list, max_length=32)
-
-
-MODELS: dict[str, type[Input]] = {
-    "list_authorized_objects": Discovery,
-    "describe_table": Object,
-    "read_rows": Rows,
-    "query_sql": Query,
-}
-
-
-@dataclass(frozen=True)
-class Statement:
-    sql: str = field(repr=False)
-    parameters: list[Any] = field(repr=False)
+from ..schemas import Input
 
 
 def build(args: Input) -> Statement:

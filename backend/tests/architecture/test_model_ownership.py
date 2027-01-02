@@ -49,3 +49,59 @@ def test_mappings_only_depend_on_database_primitives() -> None:
                     name.split(".")[0] not in {"gateway", "fastapi", "pydantic"}
                     or name == "gateway.persistence.base"
                 ), path
+
+
+def test_internal_contracts_are_framework_independent() -> None:
+    for path in (ROOT / "modules").glob("*/contracts.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom):
+                assert node.level == 0
+                names = [node.module or ""]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+            for name in names:
+                assert name.split(".")[0] not in {
+                    "pydantic",
+                    "fastapi",
+                    "sqlalchemy",
+                    "sqlmodel",
+                    "psycopg",
+                }, path
+                assert not name.startswith(
+                    (
+                        "gateway.contracts",
+                        "gateway.models",
+                        "gateway.schemas",
+                        "gateway.persistence",
+                    )
+                ), path
+                assert ".infrastructure" not in name, path
+
+
+def test_existing_imports_refer_to_the_same_contracts() -> None:
+    from gateway import auth, identity
+    from gateway.contracts import enterprise, mcp
+    from gateway.contracts.identity import _Login
+    from gateway.enterprise import access, tools
+    from gateway.enterprise.identity import Principal
+    from gateway.execution import personal_access
+    from gateway.modules.authorization.contracts import GrantSubject
+    from gateway.modules.execution.contracts import Statement
+    from gateway.modules.identity import contracts
+
+    assert identity.DirectoryUser is contracts.DirectoryUser
+    assert auth.Admin is contracts.Admin
+    assert auth._Login is _Login
+    assert Principal is contracts.Principal
+    assert personal_access.GrantSubject is GrantSubject
+    assert access.Policy is enterprise.Policy
+    assert tools.Statement is Statement
+    assert tools.MODELS is mcp.MODELS
+    assert tools.MODELS == {
+        "list_authorized_objects": tools.Discovery,
+        "describe_table": tools.Object,
+        "read_rows": tools.Rows,
+        "query_sql": tools.Query,
+    }

@@ -10,8 +10,10 @@ from pydantic import (
     StringConstraints,
 )
 
+from gateway.modules.authorization.contracts import SubjectType as SubjectType
+
 Role = Literal["owner", "operator", "approver", "auditor"]
-SubjectType = Literal["group", "person"]
+
 PermissionStatus = Literal["active", "revoked"]
 PermissionSource = Literal["direct", "approval", "regex"]
 ChatType = Literal["group", "p2p"]

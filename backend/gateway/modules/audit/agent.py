@@ -8,8 +8,8 @@ from psycopg.types.json import Jsonb
 from gateway.audit import record
 from gateway.db import Services
 from gateway.errors import ApiError
-from gateway.execution.personal_access import GrantSubject
 from gateway.feishu.contacts import sender_snapshot
+from gateway.modules.authorization.contracts import GrantSubject
 from gateway.modules.execution.contracts import Admission
 from gateway.schemas import (
     ExecutionResult,

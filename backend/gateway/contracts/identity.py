@@ -4,10 +4,20 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
     StringConstraints,
 )
 
 from .common import ChatType, Identifier, Input, Name, Output, Role, SubjectType, UpdatedRecord
+
+
+class _Login(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    username: Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r"^[^\x00]+$")]
+    password: Annotated[SecretStr, Field(min_length=1, max_length=1024)]
 
 
 class AdministratorCreate(Input):

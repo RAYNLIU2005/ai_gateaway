@@ -5,7 +5,7 @@ from typing import Any
 from psycopg import Connection
 
 from gateway.errors import ApiError
-from gateway.execution.personal_access import GrantSubject
+from gateway.modules.authorization.contracts import GrantSubject
 
 Conn = Connection[dict[str, Any]]
 

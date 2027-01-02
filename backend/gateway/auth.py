@@ -5,7 +5,6 @@ import hmac
 import re
 import secrets
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass, field
 from typing import Annotated, Any, Protocol, cast
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -13,35 +12,22 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from psycopg import Connection
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from gateway.audit import record
 from gateway.config import Settings
+from gateway.contracts.identity import _Login as _Login
 from gateway.errors import ApiError
 from gateway.identity import Directory
+from gateway.modules.identity.contracts import Admin as Admin
 
 _SESSION_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 _NO_STORE = {"Cache-Control": "no-store"}
-
-
-@dataclass(frozen=True, slots=True)
-class Admin:
-    id: str
-    username: str
-    role: str
-    csrf_token: str = field(repr=False)
 
 
 class _Services(Protocol):
     settings: Settings
     directory: Directory
     management: ConnectionPool[Connection[dict[str, Any]]]
-
-
-class _Login(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    username: Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r"^[^\x00]+$")]
-    password: Annotated[SecretStr, Field(min_length=1, max_length=1024)]
 
 
 class _AuthRoute(APIRoute):

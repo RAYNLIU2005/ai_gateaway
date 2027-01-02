@@ -1,58 +1,32 @@
 """Atomic access mutations for independent enterprise principals."""
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 from psycopg.errors import UniqueViolation
 from pydantic import Field
 
+from gateway.contracts.enterprise import Application as Application
+from gateway.contracts.enterprise import Direct as Direct
+from gateway.contracts.enterprise import EmployeeStatus as EmployeeStatus
+from gateway.contracts.enterprise import ObjectRef as ObjectRef
+from gateway.contracts.enterprise import Policy as Policy
+from gateway.contracts.enterprise import Reason as Reason
+from gateway.contracts.enterprise import Version as Version
+from gateway.contracts.enterprise import Versioned as Versioned
+from gateway.contracts.enterprise import Visibility as Visibility
+
 from ..audit import record
 from ..auth import Admin, mutating_admin
+from ..contracts.mcp import MODELS
 from ..errors import ApiError
-from ..schemas import Input
 from .approvals import submit
 from .identity import COOKIE, Principal, employee
-from .tools import MODELS, Identifier
 
 router = APIRouter()
 Actor = Annotated[Admin, Depends(mutating_admin)]
 Employee = Annotated[Principal, Depends(employee)]
-Version = Annotated[int, Field(ge=1)]
-Reason = Annotated[str, Field(min_length=1, max_length=300, pattern=r"[^\s]")]
-
-
-class Versioned(Input):
-    version: Version
-
-
-class EmployeeStatus(Versioned):
-    enabled: bool
-
-
-class ObjectRef(Input):
-    schema_name: Identifier = Field(alias="schema")
-    table: Identifier
-
-
-class Direct(ObjectRef, Versioned):
-    reason: Reason
-
-
-class Visibility(ObjectRef):
-    discoverable: bool
-
-
-class Application(ObjectRef):
-    reason: Reason
-    submission_key: UUID
-
-
-class Policy(Versioned):
-    enabled: bool
-    tools: list[Literal["list_authorized_objects", "describe_table", "read_rows", "query_sql"]] = (
-        Field(max_length=4)
-    )
 
 
 def permit(admin: Admin, revoke: bool = False) -> None:

@@ -1,23 +1,13 @@
 """Resolve verified personal bindings by Feishu Union ID."""
 
-from dataclasses import dataclass
 from typing import Any
 
 from psycopg import Connection
 
+from gateway.modules.authorization.contracts import GrantSubject as GrantSubject
+
 from ..errors import ApiError
-from ..schemas import FeishuContext, SubjectType
-
-
-@dataclass(frozen=True, slots=True)
-class GrantSubject:
-    kind: SubjectType
-    app_id: str
-    subject_id: str
-    union_id: str | None = None
-
-    def key(self) -> tuple[str, str]:
-        return self.kind, self.subject_id
+from ..schemas import FeishuContext
 
 
 def grant_subject(conn: Connection[dict[str, Any]], ctx: FeishuContext) -> GrantSubject:
