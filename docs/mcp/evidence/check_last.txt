@@ -1,0 +1,340 @@
+cd backend && uv run --locked ruff format --check gateway tests ../scripts/*.py
+71 files already formatted
+cd backend && uv run --locked ruff check gateway tests ../scripts/*.py
+All checks passed!
+cd backend && uv run --locked mypy gateway tests
+Success: no issues found in 67 source files
+cd backend && uv run --locked pytest -q -m 'not integration'
+........................................................................ [ 39%]
+........................................................................ [ 79%]
+......................................                                   [100%]
+=============================== warnings summary ===============================
+../../review/backend/.venv/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /review/backend/.venv/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+../../review/backend/.venv/lib/python3.12/site-packages/ldap3/utils/asn1.py:50
+  /review/backend/.venv/lib/python3.12/site-packages/ldap3/utils/asn1.py:50: DeprecationWarning: tagMap is deprecated. Please use TAG_MAP instead.
+    from pyasn1.codec.ber.encoder import tagMap, typeMap, AbstractItemEncoder
+
+../../review/backend/.venv/lib/python3.12/site-packages/ldap3/utils/asn1.py:50
+  /review/backend/.venv/lib/python3.12/site-packages/ldap3/utils/asn1.py:50: DeprecationWarning: typeMap is deprecated. Please use TYPE_MAP instead.
+    from pyasn1.codec.ber.encoder import tagMap, typeMap, AbstractItemEncoder
+
+../../review/backend/.venv/lib/python3.12/site-packages/lark_oapi/ws/pb/google/protobuf/internal/well_known_types.py:91
+  /review/backend/.venv/lib/python3.12/site-packages/lark_oapi/ws/pb/google/protobuf/internal/well_known_types.py:91: DeprecationWarning: datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).
+    _EPOCH_DATETIME_NAIVE = datetime.datetime.utcfromtimestamp(0)
+
+../../review/backend/.venv/lib/python3.12/site-packages/lark_oapi/ws/client.py:35
+  /review/backend/.venv/lib/python3.12/site-packages/lark_oapi/ws/client.py:35: DeprecationWarning: There is no current event loop
+    loop = asyncio.get_event_loop()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+182 passed, 46 deselected, 5 warnings in 11.03s
+cd frontend && npm run check
+
+> ai-chat-gateway-admin@0.1.0 check
+> npm run format:check && npm run lint && npm run test && npm run build
+
+
+> ai-chat-gateway-admin@0.1.0 format:check
+> prettier --check .
+
+Checking formatting...
+All matched files use Prettier code style!
+
+> ai-chat-gateway-admin@0.1.0 lint
+> eslint . --max-warnings=0
+
+
+> ai-chat-gateway-admin@0.1.0 test
+> vitest run
+
+
+ RUN  v4.1.12 /work/frontend
+
+ ✓ tests/oa-approvals.test.ts (5 tests) 25ms
+ ✓ tests/sql-execution.test.ts (5 tests) 31ms
+ ✓ tests/catalog-settings.test.ts (3 tests) 28ms
+ ✓ tests/direct-object-grants.test.ts (9 tests) 31ms
+ ✓ tests/api.test.ts (14 tests) 44ms
+ ✓ tests/shared-personal-access.test.ts (2 tests) 80ms
+ ✓ tests/record-privacy.test.ts (6 tests) 83ms
+ ✓ tests/regex-grants.test.ts (2 tests) 21ms
+ ✓ tests/object-catalog.test.ts (2 tests) 31ms
+ ✓ tests/record-links.test.ts (3 tests) 5ms
+ ✓ tests/validation.test.ts (3 tests) 6ms
+ ✓ tests/sql-test-validation.test.ts (12 tests) 14ms
+stderr | tests/lib.test.ts > usePage > loads, paginates, filters stale offsets, and reports faults
+[Vue warn] onScopeDispose() is called when there is no active effect scope to be associated with.
+
+stderr | tests/lib.test.ts > usePage > does not load when disabled or unauthenticated
+[Vue warn] onScopeDispose() is called when there is no active effect scope to be associated with.
+
+stderr | tests/lib.test.ts > detail and SQL original composables > opens, loads, closes and rejects invalid detail responses
+[Vue warn] onScopeDispose() is called when there is no active effect scope to be associated with.
+
+stderr | tests/lib.test.ts > detail and SQL original composables > reveals, hides and handles SQL original errors
+[Vue warn] onScopeDispose() is called when there is no active effect scope to be associated with.
+
+ ✓ tests/lib.test.ts (8 tests) 226ms
+ ✓ tests/regex-grant-table.test.ts (2 tests) 15ms
+ ✓ tests/object-grants-record-sheet.test.ts (3 tests) 93ms
+ ✓ tests/dashboard.test.ts (4 tests) 37ms
+ ✓ tests/sql-request-page.test.ts (1 test) 43ms
+ ✓ tests/granted-subject-objects.test.ts (1 test) 514ms
+   ✓ searches across pages, resets pagination and selection, and clears the search  512ms
+ ✓ tests/components.test.ts (7 tests) 168ms
+stderr | tests/forms-components.test.ts > DirectObjectGrantForm and GrantedSubjectObjects > selects and revokes individual and batch subject grants
+[Vue warn]: Invalid watch source:  { value: { items: [ [Object] ], total: 1, limit: 10, offset: 0 } } A watch source can only be a getter/effect function, a ref, a reactive object, or an array of these types.
+  at <GrantedSubjectObjects open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+stderr | tests/forms-components.test.ts > RegexGrantRules > loads, previews, edits and disables regex rules
+[Vue warn]: Extraneous non-props attributes (open) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes.
+  at <RegexGrantRules open=true subject= {
+  subject_type: 'person',
+  subject_id: 'on_fixture',
+  name: 'Fixture',
+  created_at: null,
+  updated_at: null
+} ref="VTU_COMPONENT" >
+  at <VTUROOT>
+
+ ✓ tests/forms-components.test.ts (6 tests) 106ms
+ ✓ tests/pages.test.ts (16 tests) 447ms
+
+ Test Files  21 passed (21)
+      Tests  114 passed (114)
+   Start at  12:55:01
+   Duration  8.87s (transform 38.99s, setup 0ms, import 53.54s, tests 2.05s, environment 1.95s)
+
+
+> ai-chat-gateway-admin@0.1.0 build
+> npm run typecheck && vite build
+
+
+> ai-chat-gateway-admin@0.1.0 typecheck
+> vue-tsc --noEmit
+
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 3054 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                                            0.43 kB │ gzip:  0.33 kB
+dist/assets/App-C8wZOyNo.css                                               9.26 kB │ gzip:  3.15 kB
+dist/assets/style-BR0dzEeb.css                                            62.48 kB │ gzip: 12.34 kB
+dist/assets/plus-BfdBOlD0.js                                               0.19 kB │ gzip:  0.18 kB
+dist/assets/loader-circle-CpPR5K1-.js                                      0.20 kB │ gzip:  0.19 kB
+dist/assets/arrow-up-right-WKw_BJTo.js                                     0.20 kB │ gzip:  0.18 kB
+dist/assets/search-DnZln3te.js                                             0.20 kB │ gzip:  0.19 kB
+dist/assets/refresh-cw-DEJUruTp.js                                         0.35 kB │ gzip:  0.25 kB
+dist/assets/record-links-C68bBgjP.js                                       0.38 kB │ gzip:  0.20 kB
+dist/assets/key-round-XINAyKpz.js                                          0.39 kB │ gzip:  0.28 kB
+dist/assets/RecordLink.vue_vue_type_script_setup_true_lang-oGy1Ad3a.js     0.41 kB │ gzip:  0.30 kB
+dist/assets/Card.vue_vue_type_script_setup_true_lang-DTPVQOzJ.js           0.42 kB │ gzip:  0.32 kB
+dist/assets/dashboard-B24xUcU5.js                                          0.42 kB │ gzip:  0.29 kB
+dist/assets/layers-BJP3BVm-.js                                             0.47 kB │ gzip:  0.28 kB
+dist/assets/App-XiFrpsVX.js                                                0.57 kB │ gzip:  0.44 kB
+dist/assets/DetailState.vue_vue_type_script_setup_true_lang-Dxj-5esT.js    0.82 kB │ gzip:  0.58 kB
+dist/assets/VisuallyHidden-Bv60Kdmt.js                                     0.84 kB │ gzip:  0.49 kB
+dist/assets/shield-check-DsJ5mU1t.js                                       0.88 kB │ gzip:  0.49 kB
+dist/assets/use-record-detail-Dm4z6bDv.js                                  0.90 kB │ gzip:  0.58 kB
+dist/assets/validation-CG51bg0b.js                                         1.35 kB │ gzip:  0.87 kB
+dist/assets/RecordSheet.vue_vue_type_script_setup_true_lang-DlSEX8Tg.js    1.51 kB │ gzip:  0.84 kB
+dist/assets/use-page-BkAdjOG0.js                                           1.93 kB │ gzip:  0.91 kB
+dist/assets/TableHeader.vue_vue_type_script_setup_true_lang-CLK5volw.js    1.99 kB │ gzip:  0.64 kB
+dist/assets/StatusBadge.vue_vue_type_script_setup_true_lang-D_CHG-Jc.js    2.11 kB │ gzip:  1.00 kB
+dist/assets/Label.vue_vue_type_script_setup_true_lang-eEwkEFX4.js          2.12 kB │ gzip:  0.99 kB
+dist/assets/createLucideIcon-CCFAZ1Sv.js                                   2.75 kB │ gzip:  1.39 kB
+dist/assets/FieldControl.vue_vue_type_script_setup_true_lang-D7UsYOcW.js   2.86 kB │ gzip:  1.27 kB
+dist/assets/LoginPage-DZABwIJz.js                                          3.36 kB │ gzip:  1.82 kB
+dist/assets/display-CeOdZmyx.js                                            3.46 kB │ gzip:  1.91 kB
+dist/assets/SheetTitle.vue_vue_type_script_setup_true_lang-C0mV3ONE.js     3.77 kB │ gzip:  1.31 kB
+dist/assets/AppCategoriesPage-CoU735PV.js                                  4.49 kB │ gzip:  2.08 kB
+dist/assets/AdministratorsPage-DW3wMBaa.js                                 5.37 kB │ gzip:  2.49 kB
+dist/assets/ActionDialog.vue_vue_type_script_setup_true_lang-ETSlPBBW.js   6.25 kB │ gzip:  2.32 kB
+dist/assets/CatalogSettingsPage-WVGVSXGo.js                                6.64 kB │ gzip:  3.07 kB
+dist/assets/AuditPage-BhT2pEa9.js                                          6.80 kB │ gzip:  3.05 kB
+dist/assets/DataTable.vue_vue_type_script_setup_true_lang-Dp77DTRo.js      7.02 kB │ gzip:  3.05 kB
+dist/assets/index-DLS3D63G.js                                              7.11 kB │ gzip:  2.70 kB
+dist/assets/PermissionsPage-BCK5UGys.js                                   10.17 kB │ gzip:  3.98 kB
+dist/assets/ApprovalForm.vue_vue_type_script_setup_true_lang-ChwuxoSY.js  10.52 kB │ gzip:  4.05 kB
+dist/assets/ObjectsPage-Crm4VFLY.js                                       11.35 kB │ gzip:  4.52 kB
+dist/assets/ApprovalsPage-CStw_buK.js                                     12.57 kB │ gzip:  4.70 kB
+dist/assets/DashboardPage-CfocALR1.js                                     13.14 kB │ gzip:  5.33 kB
+dist/assets/Checkbox.vue_vue_type_script_setup_true_lang-zRvx1coP.js      15.44 kB │ gzip:  5.82 kB
+dist/assets/SqlRequestsPage-B7ltwURD.js                                   16.91 kB │ gzip:  6.54 kB
+dist/assets/router-DwJg-H71.js                                            17.25 kB │ gzip:  6.01 kB
+dist/assets/SqlTestPage-C_abRhys.js                                       17.62 kB │ gzip:  7.43 kB
+dist/assets/GatewayAppsPage-Dmxex_dS.js                                   25.07 kB │ gzip:  8.84 kB
+dist/assets/vue-router-Bogmwaic.js                                        25.98 kB │ gzip: 10.23 kB
+dist/assets/DialogTitle-ZEyoDl19.js                                       26.44 kB │ gzip:  8.60 kB
+dist/assets/index-Bf35oAV0.js                                             38.84 kB │ gzip: 16.65 kB
+dist/assets/App-BOak-n7s.js                                               40.21 kB │ gzip: 17.59 kB
+dist/assets/FeishuSubjectsPage-DJP8JmTm.js                                47.23 kB │ gzip: 14.82 kB
+dist/assets/AdminShell-CC4MRYAi.js                                        60.34 kB │ gzip: 19.98 kB
+dist/assets/index-Nn845kLh.js                                             80.96 kB │ gzip: 31.95 kB
+✓ built in 8.28s
+0

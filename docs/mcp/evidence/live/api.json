@@ -1,0 +1,42 @@
+[
+  {
+    "identity": "employee",
+    "path": "/api/me",
+    "status": 200
+  },
+  {
+    "identity": "employee",
+    "path": "/api/me/workspace",
+    "status": 200
+  },
+  {
+    "identity": "employee",
+    "path": "/api/me/sql-requests",
+    "status": 200
+  },
+  {
+    "identity": "owner",
+    "path": "/api/admin/auth/me",
+    "status": 200
+  },
+  {
+    "identity": "owner",
+    "path": "/api/admin/enterprise/overview",
+    "status": 200
+  },
+  {
+    "identity": "owner",
+    "path": "/api/admin/enterprise/navigation",
+    "status": 200
+  },
+  {
+    "identity": "owner",
+    "path": "/api/admin/mcp-calls",
+    "status": 200
+  },
+  {
+    "identity": "owner",
+    "path": "/api/admin/enterprise/requests",
+    "status": 200
+  }
+]

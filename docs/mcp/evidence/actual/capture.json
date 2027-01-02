@@ -1,0 +1,386 @@
+[
+  {
+    "file": "A01-1440.png",
+    "sha256": "2a6843180ea753a925d45eaf3f1a6f4530173d87fc6e7303d39a6019606fba5b",
+    "path": "/",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A02-1440.png",
+    "sha256": "cd4fd029c3f228bd50f90be924446b16a73bc26da0a991c1df6a5fb3348d3b75",
+    "path": "/sql-requests",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A03-1440.png",
+    "sha256": "59002e2a8f8f575bdd9395c00068877e6aeb0fb4c29f51cd251fdbc1a3518d06",
+    "path": "/sql-analytics",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A04-1440.png",
+    "sha256": "66fba341b813b8485870cd1cfd20ed4c2b02031afcdf1735fc8af1e52ab7d98b",
+    "path": "/sql-requests",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A05-1440.png",
+    "sha256": "c3ec896460d4a6a74e41c2600f8b4c6d530ba616b5981e3736a204a1703145dd",
+    "path": "/sql-requests",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A06-1440.png",
+    "sha256": "07a30184be0399a15bc484e0105bb4c3504d24a66b4a8b223a0c8aa9ce6e431d",
+    "path": "/enterprise-users",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A07-1440.png",
+    "sha256": "51af6773e1fb2931dae67693285b49bceaf032ef9ff7d4545fa9719a4a97eb8b",
+    "path": "/enterprise-users/EMP-001",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A08-1440.png",
+    "sha256": "1d3ca45eedc7766a08be2b399e7d725bdf5639f54b14cff0c7872d73babe097d",
+    "path": "/enterprise-users/EMP-001",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A09-1440.png",
+    "sha256": "49d51829c48820dfe826f440d45202e6500042c41e89835722648f01a3b011fc",
+    "path": "/enterprise-users/EMP-001",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A10-1440.png",
+    "sha256": "1eb5d8db9ca1796f927a93eef79bbaca3c0ef308ffd87488da895beac303af8f",
+    "path": "/enterprise-users/EMP-001",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A11-1440.png",
+    "sha256": "306ef5738c2a904bff4f9b08c8ea222eeae41b4151b8680f5cdcda93fa7800e6",
+    "path": "/mcp-service",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A12-1440.png",
+    "sha256": "07bb4b1e09e78f0a7f33b056af53b1aa2368267829f9d9b1c609e222c94f4a94",
+    "path": "/mcp-service",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A13-1440.png",
+    "sha256": "3050068bc694eb1fab48857651cc11dc7c50fd823dcd70ca0ae1a4e4be5c255b",
+    "path": "/enterprise-approvals",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A14-1440.png",
+    "sha256": "e84e9a7aa38bd715f7802cd01b51532815e696dea6d272d6cb992aa33944a099",
+    "path": "/enterprise-approvals",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A15-1440.png",
+    "sha256": "c0a67138e5f97d296fdca1ab78b5286183835193497af2d8e209c314a7265df4",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A16-1440.png",
+    "sha256": "c0b57cae1c5f134c54573ea1b1c8368e941ddacfc1b0d7d0264e115054e1f5f9",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A17-1440.png",
+    "sha256": "98c3b581b0d55fc55cba0d761c2fc76fc54e771c1371ce6751d949960f7177f5",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A18-1440.png",
+    "sha256": "017a84b252930c08e248035b50af76bc77326fd8ba6b98038c3f1bf181e3bdbe",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A19-1440.png",
+    "sha256": "4acdff309df5140f968b867815ebe04ee6db83bbc136af0240897568d64520d4",
+    "path": "/audit-events",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A20-1440.png",
+    "sha256": "f7c159fcccba1e61d987ef3cbe7524bb0c16ce009cc0a1c73255e8d140c16adc",
+    "path": "/permission-history",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A21-1440.png",
+    "sha256": "4208dea158e55bb0c808374675261aee0734356ce649bdc24a96dedebe86075c",
+    "path": "/permissions",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A22-1440.png",
+    "sha256": "fa53add2dcf2a06bd5932710c8c4ac22c4daa7d37168094f4ae91e7133c0ec98",
+    "path": "/approvals",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A23-1440.png",
+    "sha256": "f76d0bf331db52b2e767c9778f044f93c96ef0949990c1e512ed3001a7439d81",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A24-1440.png",
+    "sha256": "68d0e0cb36a66491676e67f0dc5f25c6fffcb331397e77370687e3f9cfdafe76",
+    "path": "/mcp-service",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D01-1440.png",
+    "sha256": "27bef87cdefabcc72b3017f26d2c8ec3f906a297e9bf0ae0cb32bd6b89640950",
+    "path": "/me",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D02-1440.png",
+    "sha256": "5d1a0f287cd9ccb3b2f6c9e84e88ed3f131b490eb85a07c1361a54caf8cecf9d",
+    "path": "/me/connect",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D03-1440.png",
+    "sha256": "db101af21e37b32ab38f0e394291205ae967c39403831a9ad25e4c1e92e985da",
+    "path": "/me/connect",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D04-1440.png",
+    "sha256": "497066d4aadb04ec8da30128767f211c69a7969efec80499907f167c465e9830",
+    "path": "/me/catalog",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D05-1440.png",
+    "sha256": "4ca4ff0a0deff6b8121e35c23435904c52a58b28dc55e5c4916ca3cf7c751836",
+    "path": "/me/catalog",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D06-1440.png",
+    "sha256": "ae39259b0cb8eb23f0d74cc866831ee8931c5de3ae22ed5377e5c693c47b7d1b",
+    "path": "/me/catalog",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D07-1440.png",
+    "sha256": "bb5536abe76e102763b8c31f7d53bdc67b2453509a59fe9fb4b8f9b5b1953261",
+    "path": "/me/requests",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D08-1440.png",
+    "sha256": "cff3117c0c4197b1a7f20169c66535dce6624fc3293ce6cda3c4b8fbd1b5b767",
+    "path": "/me/requests",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D09-1440.png",
+    "sha256": "4ca6833b1d7a8eb637814762495b6446ddb9127c9936953ebcf623db64f50fb2",
+    "path": "/me/queries",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D10-1440.png",
+    "sha256": "fd49864d7df7ed917146f907694cd30fdb263d5cc867391015ea22116d882cf5",
+    "path": "/me/queries",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D11-1440.png",
+    "sha256": "8d2d7c9dd1a1eb2db1b19c427e856a5ebb7fa1f603f769b38b8d6225de6ca55e",
+    "path": "/me/devices",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D12-1440.png",
+    "sha256": "9cfaaffcd635fcc35d7e23ae490c98bb966a575a91df5e2945f140c051e65028",
+    "path": "/me/devices",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D13-1440.png",
+    "sha256": "ee045f03f3a90eba635d61dc3d4305cd5afba677bab679fd91d9e9c8de70d1c1",
+    "path": "/me",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D14-1440.png",
+    "sha256": "f4de69667d2ae0299276c098517e17981fe288fbe89d9abd8e517ad37782eec7",
+    "path": "/me/queries",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D15-1440.png",
+    "sha256": "d82569fe8cdb49aee56fc453983be834a09d6c2aadf2902794cfd54cf03e8f2e",
+    "path": "/me/connect",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "S01-1440.png",
+    "sha256": "15ab3ac9ecea77a96d6ee679e2b54fc15a5544461f0aa7be26d2b77748f5033b",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "S02-1440.png",
+    "sha256": "53c4efb6b1a84bc9d8b0cb7a8afed9f91e038258cfb2061ba178c8bff819f587",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "S03-1440.png",
+    "sha256": "f3d6ee815e9e5319b6ccf71a1af1727891e9120c36ac23a4396cfaa1b578dc83",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "S04-1440.png",
+    "sha256": "1c05decbdb72d21c3ce156c33dbafd61f1f654a1339e0566f0ff4ae15d4cf127",
+    "path": "/login",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "R01-1440.png",
+    "sha256": "9e2f77f123e8ed5dbbfa3e2bc1536a3b8a1ce62a49723b7bfe027c04d6e781f1",
+    "path": "/feishu-subjects",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "R02-1440.png",
+    "sha256": "f434a99b9e5ff325f63d064d6ea37944257d210aeecb27db0c01c0e9b1fa5edb",
+    "path": "/objects",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "R03-1440.png",
+    "sha256": "9398c84962a34f4450a854f60259675e2f0c07571ed127ce8a78fc7e26b9f340",
+    "path": "/gateway-apps",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "R04-1440.png",
+    "sha256": "96eae64cfd4928db44f3ab606dfe4b3aa87c753477c9b2a90f17a8dacc140d63",
+    "path": "/sql-test",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "R05-1440.png",
+    "sha256": "d540d9ac7f830455eb6350110c85aa561322affd64dc165d7c000d1687fb0159",
+    "path": "/administrators",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "R06-1440.png",
+    "sha256": "777af23aeef369604bfd6d5f36c4dd3e6a41894abf43a57789b8e55d8cff73d0",
+    "path": "/catalog-settings",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "R07-1440.png",
+    "sha256": "8b63b8587ad5e9a3b9a9734f6b28b50ff106a91e8ae0d156fa8233b914b8d0d4",
+    "path": "/app-categories",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A01-390.png",
+    "sha256": "65206e522d6cb261d62a153c66a30c4b4b296936be2f8719c2e4802e86954826",
+    "path": "/",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A02-390.png",
+    "sha256": "364ea5aa64a124446de74917d020c012944113c29800b944d14e288b5a192f24",
+    "path": "/sql-requests",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A06-390.png",
+    "sha256": "79bba808c16bf28c69c02e441df8c6009c342862bb0fc5888708de5a4a631ad5",
+    "path": "/enterprise-users",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A08-390.png",
+    "sha256": "8f062e270fc757a7482ebfa6367677f1e8da3d2acb9ff0f098cb207b5a49c6df",
+    "path": "/enterprise-users/EMP-001",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A11-390.png",
+    "sha256": "83266474015183d80ba8143960fab424fdc18164e3e42b35757c3f1c999e87e6",
+    "path": "/mcp-service",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A15-390.png",
+    "sha256": "912ba41edcce2ef98e85c44f3c7956b6048400dd24546e0911057e42a66a73d2",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A16-390.png",
+    "sha256": "86b7f70a3ccd4c6ea8e732715512ddd9c3746a47f32bdc6f5406f51668348e3b",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "A17-390.png",
+    "sha256": "0d8aa3f42568cc3f484987990bbd558598477bcf977e699508952d5059730fdc",
+    "path": "/mcp-calls",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D01-390.png",
+    "sha256": "6c51ed82c99740949289ce4f5041997bbcacffd0171ca626eaf30401ceb2dda1",
+    "path": "/me",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D02-390.png",
+    "sha256": "068d6ff53fefaf164ca69fa8d0f62042d427a30f3875e77637fda09def158c14",
+    "path": "/me/connect",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D04-390.png",
+    "sha256": "7f6dfc5e11610beacb39b4876798f1b297caa00e0b3430a36512c22d215e2697",
+    "path": "/me/catalog",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D05-390.png",
+    "sha256": "9951220e9845e7fb91908f8dbac4d97deae1bce8cb5bbd4e6c41b2f24728e3f4",
+    "path": "/me/catalog",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D09-390.png",
+    "sha256": "43d697add91c20c1812ae711b93d36e54d37ee6d6d004b12ebc0a66e855c1d71",
+    "path": "/me/queries",
+    "browser": "133.0.6943.16"
+  },
+  {
+    "file": "D11-390.png",
+    "sha256": "8197a69de243a42e427fa1e29bd4026640355e1093fff323ebe506c792b529bf",
+    "path": "/me/devices",
+    "browser": "133.0.6943.16"
+  }
+]

@@ -1,0 +1,58 @@
+{
+  "name": "lab-directory",
+  "providerId": "ldap",
+  "providerType": "org.keycloak.storage.UserStorageProvider",
+  "config": {
+    "enabled": [
+      "false"
+    ],
+    "connectionUrl": [
+      "ldaps://directory.test:636"
+    ],
+    "usersDn": [
+      "ou=people,dc=example,dc=test"
+    ],
+    "bindDn": [
+      "cn=directory-reader,dc=example,dc=test"
+    ],
+    "authType": [
+      "simple"
+    ],
+    "vendor": [
+      "other"
+    ],
+    "editMode": [
+      "READ_ONLY"
+    ],
+    "usernameLDAPAttribute": [
+      "uid"
+    ],
+    "rdnLDAPAttribute": [
+      "uid"
+    ],
+    "uuidLDAPAttribute": [
+      "entryUUID"
+    ],
+    "userObjectClasses": [
+      "inetOrgPerson,organizationalPerson"
+    ],
+    "syncRegistrations": [
+      "false"
+    ],
+    "importEnabled": [
+      "true"
+    ],
+    "searchScope": [
+      "2"
+    ],
+    "connectionTimeout": [
+      "4000"
+    ],
+    "readTimeout": [
+      "4000"
+    ],
+    "trustEmail": [
+      "false"
+    ]
+  }
+}

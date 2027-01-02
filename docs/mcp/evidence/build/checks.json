@@ -1,0 +1,94 @@
+[
+  {
+    "viewport": 850,
+    "identity": "employee-850",
+    "api": [
+      "me",
+      "me/workspace",
+      "me/sql-requests",
+      "me/applications"
+    ],
+    "errors": []
+  },
+  {
+    "viewport": 850,
+    "identity": "admin-850",
+    "api": [
+      "admin/auth/me",
+      "admin/enterprise/overview",
+      "admin/enterprise/navigation",
+      "admin/mcp-calls",
+      "admin/enterprise/requests"
+    ],
+    "errors": []
+  },
+  {
+    "viewport": 390,
+    "identity": "employee-390",
+    "api": [
+      "me",
+      "me/workspace",
+      "me/sql-requests",
+      "me/applications"
+    ],
+    "errors": []
+  },
+  {
+    "viewport": 390,
+    "identity": "admin-390",
+    "api": [
+      "admin/auth/me",
+      "admin/enterprise/overview",
+      "admin/enterprise/navigation",
+      "admin/mcp-calls",
+      "admin/enterprise/requests"
+    ],
+    "errors": []
+  },
+  {
+    "viewport": 1440,
+    "identity": "employee-1440",
+    "api": [
+      "me",
+      "me/workspace",
+      "me/sql-requests",
+      "me/applications"
+    ],
+    "errors": []
+  },
+  {
+    "viewport": 1440,
+    "identity": "admin-1440",
+    "api": [
+      "admin/auth/me",
+      "admin/enterprise/overview",
+      "admin/enterprise/navigation",
+      "admin/mcp-calls",
+      "admin/enterprise/requests"
+    ],
+    "errors": []
+  },
+  {
+    "viewport": 1100,
+    "identity": "employee-1100",
+    "api": [
+      "me",
+      "me/workspace",
+      "me/sql-requests",
+      "me/applications"
+    ],
+    "errors": []
+  },
+  {
+    "viewport": 1100,
+    "identity": "admin-1100",
+    "api": [
+      "admin/auth/me",
+      "admin/enterprise/overview",
+      "admin/enterprise/navigation",
+      "admin/mcp-calls",
+      "admin/enterprise/requests"
+    ],
+    "errors": []
+  }
+]

@@ -126,3 +126,7 @@ SQL 列表支持 started_at / ended_at（带时区）、status（六种原状态
 应用列表 search 按显示名或 App ID 字面包含匹配。对象及正则审批列表支持 subject_type、subject_id 和 pending=true。DELETE /api/admin/object-grants/{id}/direct-source?expected_update=时间戳 仅在直接授权与正则来源重叠时移除直接来源，204 成功、409 状态不符；重试请重新读取，禁止降级为整条撤销。
 
 主体列表新增 active_objects（当前未撤销的授权对象数，不代表本次请求可放行）与 last_request_at（有令牌关联且能定位主体的最近请求时间）。permission-changes 支持同时指定 subject_type、subject_id，依据审计明细或关联资源定位，不按名称模糊拼接。
+
+## 企业 API
+
+管理入口 `/enterprise/` 使用原管理员会话。员工入口 `/me` 使用独立企业会话。远程 `/mcp` 仅接受指定资源的员工 Bearer，按员工、来源和对象版本核验。飞书可信上下文与群聊、个人和跨应用授权继续沿用原规则。复核 [接口索引](mcp/endpoints.md)、[部署与回滚](mcp/operations.md)、[验收记录](mcp/acceptance.md) 和 [逐屏报告](mcp/visual.md)。

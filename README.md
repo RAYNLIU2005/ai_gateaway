@@ -89,3 +89,9 @@ Agent 使用 HTTPS `Authorization: Bearer <执行令牌>` 调用以下接口
 ## 运行安全边界
 
 拒绝、身份失败、对象未授权和执行前审计失败都不会触达业务库。超时、断线或 `execution_outcome_pending` 不自动重试。日志和测试输出不得包含凭证、令牌、聊天正文、SQL 原文、绑定参数或结果行。
+
+## 企业远程 MCP 与个人工作台
+
+管理入口 `/enterprise/` 使用原管理员会话。员工入口 `/me` 使用独立企业会话。远程 `/mcp` 仅接受指定资源的员工 Bearer，按员工、来源和对象版本核验。飞书可信上下文与群聊、个人和跨应用授权继续沿用原规则。复核 [接口索引](docs/mcp/endpoints.md)、[部署与回滚](docs/mcp/operations.md)、[验收记录](docs/mcp/acceptance.md) 和 [逐屏报告](docs/mcp/visual.md)。
+
+[分支交付与验证索引](docs/mcp/README.md)

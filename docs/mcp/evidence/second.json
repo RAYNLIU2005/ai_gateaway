@@ -1,0 +1,386 @@
+[
+  {
+    "file": "A01-1440.png",
+    "ok": false,
+    "global_ratio": 0.023208506703652335,
+    "worst_tile": 0.1298828125
+  },
+  {
+    "file": "A02-1440.png",
+    "ok": false,
+    "global_ratio": 0.008683140336366142,
+    "worst_tile": 0.08018663194444445
+  },
+  {
+    "file": "A03-1440.png",
+    "ok": false,
+    "global_ratio": 0.004081641461225053,
+    "worst_tile": 0.0744357638888889
+  },
+  {
+    "file": "A04-1440.png",
+    "ok": false,
+    "global_ratio": 0.008927832919768404,
+    "worst_tile": 0.0812717013888889
+  },
+  {
+    "file": "A05-1440.png",
+    "ok": false,
+    "global_ratio": 0.00520430923473142,
+    "worst_tile": 0.07953559027777778
+  },
+  {
+    "file": "A06-1440.png",
+    "ok": true,
+    "global_ratio": 0.0013652777777777778,
+    "worst_tile": 0.0322265625
+  },
+  {
+    "file": "A07-1440.png",
+    "ok": false,
+    "global_ratio": 0.0017027777777777779,
+    "worst_tile": 0.06456163194444445
+  },
+  {
+    "file": "A08-1440.png",
+    "ok": false,
+    "global_ratio": 0.0014159722222222223,
+    "worst_tile": 0.05392795138888889
+  },
+  {
+    "file": "A09-1440.png",
+    "ok": false,
+    "global_ratio": 0.0013569444444444445,
+    "worst_tile": 0.05392795138888889
+  },
+  {
+    "file": "A10-1440.png",
+    "ok": false,
+    "global_ratio": 0.0011895833333333333,
+    "worst_tile": 0.05392795138888889
+  },
+  {
+    "file": "A11-1440.png",
+    "ok": false,
+    "global_ratio": 0.005570833333333333,
+    "worst_tile": 0.12955729166666666
+  },
+  {
+    "file": "A12-1440.png",
+    "ok": false,
+    "global_ratio": 0.003775,
+    "worst_tile": 0.11295572916666667
+  },
+  {
+    "file": "A13-1440.png",
+    "ok": false,
+    "global_ratio": 0.0013215277777777778,
+    "worst_tile": 0.050347222222222224
+  },
+  {
+    "file": "A14-1440.png",
+    "ok": true,
+    "global_ratio": 0.000995138888888889,
+    "worst_tile": 0.022352430555555556
+  },
+  {
+    "file": "A15-1440.png",
+    "ok": false,
+    "global_ratio": 0.01007184736639754,
+    "worst_tile": 0.08148871527777778
+  },
+  {
+    "file": "A16-1440.png",
+    "ok": false,
+    "global_ratio": 0.006275,
+    "worst_tile": 0.06953125
+  },
+  {
+    "file": "A17-1440.png",
+    "ok": false,
+    "global_ratio": 0.006221527777777778,
+    "worst_tile": 0.06953125
+  },
+  {
+    "file": "A18-1440.png",
+    "ok": false,
+    "global_ratio": 0.0061805555555555555,
+    "worst_tile": 0.06953125
+  },
+  {
+    "file": "A19-1440.png",
+    "ok": true,
+    "global_ratio": 0.0026763888888888887,
+    "worst_tile": 0.03200954861111111
+  },
+  {
+    "file": "A20-1440.png",
+    "ok": true,
+    "global_ratio": 0.002398611111111111,
+    "worst_tile": 0.029405381944444444
+  },
+  {
+    "file": "A21-1440.png",
+    "ok": false,
+    "global_ratio": 0.009932349323493236,
+    "worst_tile": 0.10557725694444445
+  },
+  {
+    "file": "A22-1440.png",
+    "ok": false,
+    "global_ratio": 0.009776388888888888,
+    "worst_tile": 0.08604600694444445
+  },
+  {
+    "file": "A23-1440.png",
+    "ok": false,
+    "global_ratio": 0.006132638888888889,
+    "worst_tile": 0.06953125
+  },
+  {
+    "file": "A24-1440.png",
+    "ok": false,
+    "global_ratio": 0.005577777777777778,
+    "worst_tile": 0.1369357638888889
+  },
+  {
+    "file": "D01-1440.png",
+    "ok": false,
+    "global_ratio": 0.005148611111111111,
+    "worst_tile": 0.0798611111111111
+  },
+  {
+    "file": "D02-1440.png",
+    "ok": false,
+    "global_ratio": 0.00260625,
+    "worst_tile": 0.06651475694444445
+  },
+  {
+    "file": "D03-1440.png",
+    "ok": false,
+    "global_ratio": 0.00190625,
+    "worst_tile": 0.054253472222222224
+  },
+  {
+    "file": "D04-1440.png",
+    "ok": false,
+    "global_ratio": 0.007357638888888889,
+    "worst_tile": 0.0964626736111111
+  },
+  {
+    "file": "D05-1440.png",
+    "ok": false,
+    "global_ratio": 0.004755555555555555,
+    "worst_tile": 0.08485243055555555
+  },
+  {
+    "file": "D06-1440.png",
+    "ok": false,
+    "global_ratio": 0.004752083333333333,
+    "worst_tile": 0.08485243055555555
+  },
+  {
+    "file": "D07-1440.png",
+    "ok": true,
+    "global_ratio": 0.0006173611111111111,
+    "worst_tile": 0.027126736111111112
+  },
+  {
+    "file": "D08-1440.png",
+    "ok": true,
+    "global_ratio": 0.0006194444444444445,
+    "worst_tile": 0.024522569444444444
+  },
+  {
+    "file": "D09-1440.png",
+    "ok": false,
+    "global_ratio": 0.008958693771626298,
+    "worst_tile": 0.0798611111111111
+  },
+  {
+    "file": "D10-1440.png",
+    "ok": false,
+    "global_ratio": 0.005526388888888889,
+    "worst_tile": 0.06744791666666666
+  },
+  {
+    "file": "D11-1440.png",
+    "ok": true,
+    "global_ratio": 0.0007201388888888889,
+    "worst_tile": 0.031141493055555556
+  },
+  {
+    "file": "D12-1440.png",
+    "ok": true,
+    "global_ratio": 0.0006076388888888889,
+    "worst_tile": 0.023003472222222224
+  },
+  {
+    "file": "D13-1440.png",
+    "ok": true,
+    "global_ratio": 0.00027152777777777776,
+    "worst_tile": 0.019639756944444444
+  },
+  {
+    "file": "D14-1440.png",
+    "ok": true,
+    "global_ratio": 0.004769444444444444,
+    "worst_tile": 0.041015625
+  },
+  {
+    "file": "D15-1440.png",
+    "ok": false,
+    "global_ratio": 0.0020701388888888887,
+    "worst_tile": 0.054253472222222224
+  },
+  {
+    "file": "S01-1440.png",
+    "ok": true,
+    "global_ratio": 0.0007805555555555556,
+    "worst_tile": 0.019639756944444444
+  },
+  {
+    "file": "S02-1440.png",
+    "ok": true,
+    "global_ratio": 0.0008965277777777778,
+    "worst_tile": 0.019639756944444444
+  },
+  {
+    "file": "S03-1440.png",
+    "ok": true,
+    "global_ratio": 0.0007777777777777777,
+    "worst_tile": 0.019639756944444444
+  },
+  {
+    "file": "S04-1440.png",
+    "ok": true,
+    "global_ratio": 0.0003673611111111111,
+    "worst_tile": 0.024197048611111112
+  },
+  {
+    "file": "R01-1440.png",
+    "ok": false,
+    "global_ratio": 0.0039375,
+    "worst_tile": 0.0537109375
+  },
+  {
+    "file": "R02-1440.png",
+    "ok": false,
+    "global_ratio": 0.012634722222222223,
+    "worst_tile": 0.09375
+  },
+  {
+    "file": "R03-1440.png",
+    "ok": true,
+    "global_ratio": 0.0014270833333333334,
+    "worst_tile": 0.023003472222222224
+  },
+  {
+    "file": "R04-1440.png",
+    "ok": false,
+    "global_ratio": 0.0021569444444444444,
+    "worst_tile": 0.06966145833333333
+  },
+  {
+    "file": "R05-1440.png",
+    "ok": true,
+    "global_ratio": 0.00115625,
+    "worst_tile": 0.03624131944444445
+  },
+  {
+    "file": "R06-1440.png",
+    "ok": false,
+    "global_ratio": 0.0013006944444444444,
+    "worst_tile": 0.06477864583333333
+  },
+  {
+    "file": "R07-1440.png",
+    "ok": true,
+    "global_ratio": 0.0007347222222222222,
+    "worst_tile": 0.019639756944444444
+  },
+  {
+    "file": "A01-390.png",
+    "ok": false,
+    "global_ratio": 0.00930428756515713,
+    "worst_tile": 0.04969618055555555
+  },
+  {
+    "file": "A02-390.png",
+    "ok": false,
+    "global_ratio": 0.010859976785902711,
+    "worst_tile": 0.04969618055555555
+  },
+  {
+    "file": "A06-390.png",
+    "ok": true,
+    "global_ratio": 0.002518532020901689,
+    "worst_tile": 0.023871527777777776
+  },
+  {
+    "file": "A08-390.png",
+    "ok": true,
+    "global_ratio": 0.002554988455462389,
+    "worst_tile": 0.019097222222222224
+  },
+  {
+    "file": "A11-390.png",
+    "ok": false,
+    "global_ratio": 0.01897253615263094,
+    "worst_tile": 0.08355034722222222
+  },
+  {
+    "file": "A15-390.png",
+    "ok": false,
+    "global_ratio": 0.01771754575724799,
+    "worst_tile": 0.05360243055555555
+  },
+  {
+    "file": "A16-390.png",
+    "ok": false,
+    "global_ratio": 0.0052983351561550615,
+    "worst_tile": 0.028537326388888888
+  },
+  {
+    "file": "A17-390.png",
+    "ok": false,
+    "global_ratio": 0.005064406367723903,
+    "worst_tile": 0.045247395833333336
+  },
+  {
+    "file": "D01-390.png",
+    "ok": false,
+    "global_ratio": 0.01136189160141256,
+    "worst_tile": 0.05154079861111111
+  },
+  {
+    "file": "D02-390.png",
+    "ok": false,
+    "global_ratio": 0.006727144691603496,
+    "worst_tile": 0.0671657986111111
+  },
+  {
+    "file": "D04-390.png",
+    "ok": false,
+    "global_ratio": 0.02781018349738729,
+    "worst_tile": 0.10091145833333333
+  },
+  {
+    "file": "D05-390.png",
+    "ok": false,
+    "global_ratio": 0.009770324462267591,
+    "worst_tile": 0.05750868055555555
+  },
+  {
+    "file": "D09-390.png",
+    "ok": false,
+    "global_ratio": 0.018392549154880995,
+    "worst_tile": 0.05164930555555555
+  },
+  {
+    "file": "D11-390.png",
+    "ok": true,
+    "global_ratio": 0.0019625713938510145,
+    "worst_tile": 0.04123263888888889
+  }
+]

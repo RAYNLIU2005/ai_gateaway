@@ -1,0 +1,7 @@
+*.png binary
+*.zip binary
+*.json -text
+*.xml -text
+*.txt -text
+*.sha256 -text
+*.md -text

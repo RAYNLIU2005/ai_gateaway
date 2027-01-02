@@ -30,3 +30,7 @@
 
 - 涉及库、框架、SDK、API、CLI 或云服务的用法时，使用 Context7 MCP 核对当前文档。先用库名和问题运行 `resolve-library-id`（已明确提供库 ID 时可跳过），再用匹配的 ID、项目实际版本和完整问题调用 `query-docs`。不发送凭证、个人数据或私有代码。
 - 重构、编写独立脚本、排查业务逻辑、代码评审和通用编程问题不需要 Context7。
+
+## 企业个人身份边界
+
+管理入口 `/enterprise/` 使用原管理员会话。员工入口 `/me` 使用独立企业会话。远程 `/mcp` 仅接受指定资源的员工 Bearer，按员工、来源和对象版本核验。飞书可信上下文与群聊、个人和跨应用授权继续沿用原规则。复核 [接口索引](docs/mcp/endpoints.md)、[部署与回滚](docs/mcp/operations.md)、[验收记录](docs/mcp/acceptance.md) 和 [逐屏报告](docs/mcp/visual.md)。
