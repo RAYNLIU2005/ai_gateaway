@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref, shallowRef } from 'vue'
+import { RouterLink } from 'vue-router'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import FieldControl from '@/components/FieldControl.vue'
@@ -89,8 +90,11 @@ function deleted() {
     title="App 分类管理"
     description="维护应用分类。首页会按这里的分类汇总 SQL 执行情况，应用仍在使用的分类不能删除。"
   >
-    <template v-if="editable" #actions>
-      <Button @click="start()">新建分类</Button>
+    <template #actions>
+      <Button variant="outline" as-child>
+        <RouterLink :to="{ name: 'gateway-apps' }">返回应用列表</RouterLink>
+      </Button>
+      <Button v-if="editable" @click="start()">新建分类</Button>
     </template>
   </PageTitle>
   <p v-if="notice" role="status" class="rounded-lg border bg-accent px-4 py-3 text-sm">
