@@ -31,6 +31,8 @@ from .db import (
     management_pool,
     verify_management_tenant,
 )
+from .enterprise import identity as employee_identity
+from .enterprise import mcp
 from .errors import ApiError
 from .execution import routes as execution
 from .execution import sql_retention
@@ -118,7 +120,7 @@ class RequestBoundary:
                 )
             await send(message)
 
-        if not scope["path"].startswith("/api/"):
+        if not scope["path"].startswith("/api/") and scope["path"] != "/mcp":
             await self.app(scope, receive, with_headers)
             return
 
@@ -256,6 +258,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
     )
     app.add_middleware(RequestBoundary)
+    app.include_router(employee_identity.router)
+    app.include_router(mcp.router)
     app.include_router(auth.router)
     app.include_router(admin.router)
     app.include_router(execution.router)

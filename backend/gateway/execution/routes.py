@@ -8,12 +8,12 @@ import logging
 import math
 import re
 import time
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from datetime import time as sql_time
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Protocol, cast
 from uuid import UUID, uuid4
 
 import psycopg
@@ -67,10 +67,11 @@ class Admission:
     token_id: str
     statement: str = field(repr=False)
     metadata_scope: list[dict[str, str]] | None = field(repr=False)
+    employee_id: str | None = None
 
     @property
     def actor(self) -> str:
-        return f"agent:{self.token_id}"
+        return f"enterprise:{self.employee_id}" if self.employee_id else f"agent:{self.token_id}"
 
 
 def audit_denial(sv: Services, request_id: str, code: str) -> None:
@@ -548,8 +549,13 @@ def json_size(value: Any) -> int:
     return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
 
+class BoundQuery(Protocol):
+    @property
+    def parameters(self) -> list[Any]: ...
+
+
 async def read_business(
-    sv: Services, rid: str, admission: Admission, payload: ExecutionCreate
+    sv: Services, rid: str, admission: Admission, payload: BoundQuery
 ) -> ExecutionResult:
     settings = sv.settings
     async with asyncio.timeout(settings.execution_timeout_ms / 1000):
@@ -677,6 +683,20 @@ async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult
         raise ApiError(
             503, "audit_unavailable", "The request was not sent to the business database"
         ) from None
+    return await run_admitted(sv, rid, admission, payload, request, started, finish)
+
+
+async def run_admitted(
+    sv: Services,
+    rid: str,
+    admission: Admission,
+    payload: BoundQuery,
+    request: Request,
+    started: float,
+    complete: Callable[
+        [Services, str, Admission, str, str | None, ExecutionResult | None, int], None
+    ],
+) -> ExecutionResult:
     status = "failed"
     error: ApiError | None = None
     result: ExecutionResult | None = None
@@ -707,7 +727,7 @@ async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult
         try:
             await asyncio.wait_for(
                 run_in_threadpool(
-                    finish,
+                    complete,
                     sv,
                     rid,
                     admission,
@@ -723,7 +743,7 @@ async def execute(payload: ExecutionCreate, request: Request) -> ExecutionResult
         raise
     try:
         await run_in_threadpool(
-            finish,
+            complete,
             sv,
             rid,
             admission,
