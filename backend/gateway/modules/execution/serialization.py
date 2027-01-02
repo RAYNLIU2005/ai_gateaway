@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import math
 from datetime import date, datetime, timedelta
 from datetime import time as sql_time
@@ -10,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from gateway.errors import ApiError
+from gateway.shared.utils.json import json_size as json_size
 
 
 def json_cell(value: Any, depth: int = 0) -> Any:
@@ -30,7 +30,3 @@ def json_cell(value: Any, depth: int = 0) -> Any:
     if isinstance(value, dict) and all(isinstance(key, str) for key in value):
         return {key: json_cell(element, depth + 1) for key, element in value.items()}
     raise ApiError(422, "unsupported_result", "Database value has an unsupported result type")
-
-
-def json_size(value: Any) -> int:
-    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))

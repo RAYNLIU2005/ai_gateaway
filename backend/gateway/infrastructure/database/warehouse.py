@@ -10,8 +10,9 @@ from psycopg.types.json import Jsonb
 from gateway.db import Services
 from gateway.errors import ApiError
 from gateway.modules.execution.contracts import Admission, BoundQuery
-from gateway.modules.execution.serialization import json_cell, json_size
+from gateway.modules.execution.serialization import json_cell
 from gateway.schemas import ExecutionResult
+from gateway.shared.utils.json import json_size
 
 
 async def read_business(

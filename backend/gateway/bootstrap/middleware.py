@@ -19,8 +19,8 @@ from gateway.db import (
 )
 from gateway.entrypoints.http import agent as execution
 from gateway.errors import ApiError
-from gateway.json_input import unique_json_object
 from gateway.modules.audit import agent as agent_audit
+from gateway.shared.utils.json import unique_json_object
 
 log = logging.getLogger("gateway")
 DATABASE_ERRORS = (psycopg.Error, DBAPIError, PoolTimeout, TooManyRequests)

@@ -18,8 +18,8 @@ from gateway.enterprise.identity import Principal, authenticate, reject, resourc
 from gateway.enterprise.tools import definitions
 from gateway.entrypoints.http.execution import run_admitted
 from gateway.errors import ApiError
-from gateway.json_input import unique_json_object
 from gateway.modules.execution.enterprise import admit_tool, finish_tool, policy
+from gateway.shared.utils.json import unique_json_object
 
 router = APIRouter()
 PROTOCOL = "2025-11-25"
