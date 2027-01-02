@@ -95,6 +95,7 @@ async function login() {
           >
         </fieldset>
       </form>
+      <a class="block text-center text-sm text-blue-700" href="/api/me/login">企业个人工作台 →</a>
     </Card>
   </main>
 </template>

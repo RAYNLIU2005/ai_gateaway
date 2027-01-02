@@ -39,6 +39,7 @@ const visibleNavigation = computed(() =>
       </RouterLink>
     </SidebarHeader>
     <SidebarContent>
+      <a class="px-7 py-2 text-sm text-white" href="/enterprise/">企业 MCP 与全渠道监控</a>
       <nav aria-label="管理后台导航">
         <SidebarGroup
           v-for="section in visibleNavigation"
