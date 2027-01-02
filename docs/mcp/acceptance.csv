@@ -1,0 +1,65 @@
+﻿基准图,角色,画面,建议地址,对应源码,契约,实拍路径,交互证据,视觉结果,差异原因,批准记录,复核人,状态
+A01-1440.png,owner,全渠道运行概览,/,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A02-1440.png,owner,全渠道执行记录,/sql-requests,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A03-1440.png,owner,统计与客户端下钻,/sql-analytics,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A04-1440.png,owner,企业 MCP 请求,/sql-requests?channel=mcp,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A05-1440.png,owner,飞书执行记录,/sql-requests?channel=feishu,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A06-1440.png,owner,企业用户,/enterprise-users,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A07-1440.png,owner,林舟的对象权限,/enterprise-users/EMP-001,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A08-1440.png,owner,直接授权弹窗,/enterprise-users/EMP-001,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A09-1440.png,owner,撤销个人授权,/enterprise-users/EMP-001,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A10-1440.png,owner,停用用户,/enterprise-users/EMP-001,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A11-1440.png,owner,工具开关,/mcp-service,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A12-1440.png,owner,停用只读工具,/mcp-service,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A13-1440.png,owner,企业审批,/enterprise-approvals,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A14-1440.png,owner,审批中,/enterprise-approvals,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A15-1440.png,owner,调用审计,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A16-1440.png,owner,拒绝调用追踪,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A17-1440.png,owner,拒绝 SQL 详情,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A18-1440.png,owner,纯目录调用,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A19-1440.png,owner,操作审计,/audit-events,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A20-1440.png,owner,权限变更,/permission-history,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A21-1440.png,owner,权限管理分流,/permissions,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A22-1440.png,owner,审批中心分流,/approvals,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A23-1440.png,auditor,审计员无原文,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A24-1440.png,operator,运营只读,/mcp-service,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+D01-1440.png,employee,个人工作台,/me,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D02-1440.png,employee,接入指南,/me/connect,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D03-1440.png,employee,Cursor 授权确认,/me/connect,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D04-1440.png,employee,可发现与可读,/me/catalog,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D05-1440.png,employee,申请订单明细,/me/catalog,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D06-1440.png,employee,空原因校验,/me/catalog,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D07-1440.png,employee,个人申请,/me/requests,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D08-1440.png,employee,待送达,/me/requests,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D09-1440.png,employee,本人查询,/me/queries,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D10-1440.png,employee,本人拒绝详情,/me/queries,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D11-1440.png,employee,授权设备,/me/devices,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D12-1440.png,employee,撤销确认,/me/devices,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D13-1440.png,employee,账号停用,/me,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D14-1440.png,employee,空结果,/me/queries,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D15-1440.png,employee,服务停用,/me/connect,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+S01-1440.png,owner,加载中,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+S02-1440.png,owner,加载失败,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+S03-1440.png,owner,拒绝访问,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+S04-1440.png,owner,离线身份选择,/login,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+R01-1440.png,owner,群与个人,/feishu-subjects,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+R02-1440.png,owner,数据对象,/objects,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+R03-1440.png,owner,应用连接,/gateway-apps,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+R04-1440.png,owner,SQL 联调,/sql-test,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+R05-1440.png,owner,管理员,/administrators,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+R06-1440.png,owner,全局设置,/catalog-settings,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+R07-1440.png,owner,应用分类,/app-categories,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A01-390.png,owner,全渠道运行概览,/,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A02-390.png,owner,全渠道执行记录,/sql-requests,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A06-390.png,owner,企业用户,/enterprise-users,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A08-390.png,owner,直接授权弹窗,/enterprise-users/EMP-001,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A11-390.png,owner,工具开关,/mcp-service,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A15-390.png,owner,调用审计,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A16-390.png,owner,拒绝调用追踪,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+A17-390.png,owner,拒绝 SQL 详情,/mcp-calls,frontend/src/enterprise/Console.vue,/api/admin/enterprise/overview,,,,,,Codex,待实施
+D01-390.png,employee,个人工作台,/me,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D02-390.png,employee,接入指南,/me/connect,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D04-390.png,employee,可发现与可读,/me/catalog,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D05-390.png,employee,申请订单明细,/me/catalog,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D09-390.png,employee,本人查询,/me/queries,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
+D11-390.png,employee,授权设备,/me/devices,frontend/src/enterprise/Console.vue,/api/me/workspace,,,,,,Codex,待实施
