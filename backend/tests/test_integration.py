@@ -2807,6 +2807,8 @@ def test_agent_oa_lifecycle(env: Environment, monkeypatch: pytest.MonkeyPatch) -
                 "UPDATE gateway.approvals SET tenant_key=%s WHERE id=%s",
                 (env.settings.feishu_tenant_key, entry_id),
             )
+        # Synchronize the fixture with the database clock after restoring its tenant.
+        due()
         assert oa_approvals.advance(app.state.services, fake)
         assert status()["oa_error"] == "oa_unreachable"
         assert not oa_approvals.advance(app.state.services, fake)
@@ -4811,7 +4813,8 @@ def test_enterprise_database_boundary(env: Environment, monkeypatch: pytest.Monk
         )
 
     monkeypatch.setattr(identity, "remote", directory)
-    with TestClient(create_app(env.settings), base_url="http://127.0.0.1:8000") as client:
+    app = create_app(env.settings)
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.91", 52000)) as client:
         pilot = Pilot(client, env)
         owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
         pilot.owner_csrf = owner["csrf_token"]
@@ -4886,10 +4889,58 @@ def test_enterprise_database_boundary(env: Environment, monkeypatch: pytest.Monk
                 assert rpc("query_sql", {"sql": other})["isError"]
             assert rpc("query_sql", {**sql, "employee": item["id"]})["isError"]
             assert admin("enterprise/overview")["users"]
+            assert "apps" in admin("enterprise/navigation")
             assert admin("enterprise/requests")["total"] >= 1
             assert admin("mcp-calls")["total"] > 0
             grant = admin(route + "/grants")["items"][0]
             detail = admin(route)
+            assert admin("enterprise/navigation")["categories"]
+            binding = {"version": detail["version"], "identity": "ou_verified_employee"}
+            updated = admin(route + "/oa-binding", "PUT", binding)
+            assert updated["version"] == detail["version"] + 1
+            assert (
+                client.put(
+                    "/api/admin/" + route + "/oa-binding", headers=headers, json=binding
+                ).status_code
+                == 409
+            )
+            assert (
+                client.patch(
+                    "/api/admin/mcp-service",
+                    headers=headers,
+                    json={"version": 1, "enabled": False, "tools": []},
+                ).status_code
+                == 409
+            )
+            detail = admin(route)
+            assert detail["version"] == updated["version"]
+            assert (
+                client.post(
+                    "/mcp", json={}, headers={"Authorization": "Bearer one.web"}
+                ).status_code
+                == 401
+            )
+            assert (
+                client.post(
+                    "/mcp",
+                    json={},
+                    headers={"Authorization": "Bearer one.cli", "Origin": "https://other.test"},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/mcp",
+                    json={},
+                    headers={"Authorization": "Bearer one.cli", "MCP-Protocol-Version": "invalid"},
+                ).status_code
+                == 400
+            )
+            assert (
+                client.get("/.well-known/oauth-protected-resource/mcp")
+                .json()["resource"]
+                .endswith("/mcp")
+            )
             admin(
                 route
                 + "/grants/"
@@ -4901,6 +4952,101 @@ def test_enterprise_database_boundary(env: Environment, monkeypatch: pytest.Monk
                 "DELETE",
             )
             assert rpc("query_sql", sql)["isError"]
+            stale = (
+                route
+                + "/grants/"
+                + grant["id"]
+                + "/sources/"
+                + grant["generation"]
+                + "?version="
+                + str(detail["version"])
+            )
+            assert client.delete("/api/admin/" + stale, headers=headers).status_code == 409
+            from uuid import uuid4
+
+            from gateway.enterprise import approvals as jobs
+            from gateway.errors import ApiError
+
+            oa = FeishuOASettings(
+                "cli_enterprise_fixture",
+                "synthetic-secret",
+                "239BD14D-5C03-4EF3-9C90-B55F325614CB",
+                "reason",
+                "details",
+                "object",
+            )
+            sv = replace(app.state.services, settings=replace(env.settings, feishu_oa=oa))
+            monkeypatch.setenv(
+                "GATEWAY_ENTERPRISE_TEMPLATE", "239BD14D-5C03-4EF3-9C90-B55F325614CB"
+            )
+            submission_id = uuid4()
+            uid = item["id"]
+
+            def apply() -> dict[str, Any]:
+                return jobs.submit(
+                    sv, uid, "pilot", "orders", "inventory reconciliation", submission_id
+                )
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda _: apply(), range(2)))
+            assert results[0]["id"] == results[1]["id"]
+            with pytest.raises(ApiError):
+                jobs.submit(sv, uid, "pilot", "orders", "different reason", submission_id)
+            with pytest.raises(ApiError):
+                jobs.submit(sv, uid, "pilot", "orders", "parallel application", uuid4())
+            with sv.management.connection() as conn:
+                job = conn.execute(
+                    "SELECT * FROM enterprise_applications WHERE id=%s", (results[0]["id"],)
+                ).fetchone()
+                assert job
+                conn.execute(
+                    "UPDATE enterprise_applications SET oa_id='isolated-application',state='approved_pending_grant' WHERE id=%s",
+                    (job["id"],),
+                )
+            approved = jobs.Application(
+                job["id"].hex,
+                job["template"],
+                job["applicant"],
+                "isolated-application",
+                job["form"],
+            )
+            jobs.activate(sv, replace(approved, oa_applicant_open_id="ou_mismatch"))
+            assert rpc("query_sql", sql)["isError"]
+            jobs.activate(sv, replace(approved, oa_form=[]))
+            assert rpc("query_sql", sql)["isError"]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(lambda _: jobs.activate(sv, approved), range(2)))
+            assert not rpc("query_sql", sql)["isError"]
+            assert admin(route + "/grants")["total"] == 2
+            assert len(admin("enterprise/overview")["grants"]) == 1
+            assert admin("enterprise-approvals/" + str(job["id"]))["state"] == "effective"
+            rev = admin(route)["version"]
+            admin(route, "PATCH", {"enabled": False, "version": rev})
+            assert (
+                client.post(
+                    "/mcp", json={}, headers={"Authorization": "Bearer one.cli"}
+                ).status_code
+                == 403
+            )
+            admin(route, "PATCH", {"enabled": True, "version": rev + 1})
+            assert client.post(
+                "/mcp", json={}, headers={"Authorization": "Bearer one.cli"}
+            ).status_code in (
+                401,
+                403,
+            )
+            # The isolated issuer and gateway advance together past the database fence.
+            # Never depend on host/DB clock skew, scheduling or second boundaries.
+            from types import SimpleNamespace
+
+            with sv.management.connection() as conn:
+                fresh = conn.execute(
+                    "SELECT ceil(extract(epoch FROM login_after)) AS ts FROM enterprise_users WHERE id=%s",
+                    (uid,),
+                ).fetchone()
+                assert fresh
+                now = max(int(time.time()), int(fresh["ts"]) + 1)
+            monkeypatch.setattr(identity, "time", SimpleNamespace(time=lambda: float(now)))
             admin("mcp-service", "PATCH", {"version": 2, "enabled": False, "tools": []})
         for account in ("one.web", "two.web"):
             client.cookies.clear()
@@ -4914,4 +5060,197 @@ def test_enterprise_database_boundary(env: Environment, monkeypatch: pytest.Monk
                 200 if account == "one.web" else 404
             )
             assert client.get("/api/me/applications").status_code == 200
-            assert client.get("/api/me/authorizations").status_code == 200
+            response = client.get("/api/me/authorizations")
+            assert response.status_code == 200
+            if account == "one.web":
+                own = response.json()["items"][0]["id"]
+                assert client.delete("/api/me/authorizations/" + own).status_code == 403
+                assert client.get("/api/admin/enterprise/navigation").status_code == 401
+            else:
+                protected = {
+                    "Origin": "https://gateway.test",
+                    "X-CSRF-Token": client.get("/api/me").json()["csrf_token"],
+                }
+                assert (
+                    client.delete("/api/me/authorizations/" + own, headers=protected).status_code
+                    == 404
+                )
+                second = response.json()["items"][0]["id"]
+                for _ in range(2):
+                    assert (
+                        client.delete(
+                            "/api/me/authorizations/" + second, headers=protected
+                        ).status_code
+                        == 204
+                    )
+                assert (
+                    client.post(
+                        "/mcp", json={}, headers={"Authorization": "Bearer two.cli"}
+                    ).status_code
+                    == 401
+                )
+
+                def revoke(endpoint: str, data: dict[str, str]) -> dict[str, Any]:
+                    assert endpoint == "REVOKE_URL" and data == {
+                        "sid": "two.cli",
+                        "client_id": "cli",
+                    }
+                    return {"revoked": True}
+
+                monkeypatch.setattr(jobs, "remote", revoke)
+                with sv.management.connection() as conn:
+                    conn.execute(
+                        "UPDATE enterprise_instances SET retry_at=now()+interval '1 hour' WHERE revoked_at IS NOT NULL AND id<>%s",
+                        (second,),
+                    )
+                    conn.execute(
+                        "UPDATE enterprise_instances SET retry_at=now() WHERE id=%s", (second,)
+                    )
+                assert jobs.compensate(sv)
+                with sv.management.connection() as conn:
+                    assert conn.execute(
+                        "SELECT compensated_at IS NOT NULL AS done FROM enterprise_instances WHERE id=%s",
+                        (second,),
+                    ).fetchone()["done"]
+
+
+@pytest.mark.integration
+def test_enterprise_pkce_callback(env: Environment, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise the HTTPS cookie flow with an isolated token and introspection contract."""
+    import base64
+    from urllib.parse import parse_qs, urlsplit
+
+    from gateway.enterprise import identity
+
+    origin = "https://gateway.test"
+    issuer = "https://issuer.test"
+    for name, value in {
+        "ORIGIN": origin,
+        "ISSUER": issuer,
+        "WEB_CLIENT": "workspace",
+        "AUTH_URL": issuer + "/authorize",
+        "DIRECTORY": "ldap",
+    }.items():
+        monkeypatch.setenv("GATEWAY_ENTERPRISE_" + name, value)
+
+    challenge = ""
+    exchanges = []
+
+    def provider(endpoint: str, fields: dict[str, str]) -> dict[str, Any]:
+        if endpoint == "TOKEN_URL":
+            verifier = fields["code_verifier"]
+            assert (
+                base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+                .decode()
+                .rstrip("=")
+                == challenge
+            )
+            assert fields["resource"] == origin + "/me"
+            assert fields["redirect_uri"] == origin + "/api/me/callback"
+            exchanges.append(fields["code"])
+            return {"access_token": "isolated.workspace"}
+        assert endpoint == "INTROSPECTION_URL" and fields == {"token": "isolated.workspace"}
+        now = int(time.time())
+        return dict(
+            iss=issuer,
+            directory="ldap",
+            sub="pkce",
+            stable_id="pkce",
+            preferred_username="pkce",
+            name="Directory fixture",
+            active=True,
+            directory_active=True,
+            scope="workspace",
+            aud=origin + "/me",
+            sid="pkce-flow",
+            exp=now + 600,
+            iat=now,
+            auth_time=now,
+            client_id="workspace",
+        )
+
+    monkeypatch.setattr(identity, "remote", provider)
+    with TestClient(create_app(env.settings), base_url=origin, follow_redirects=False) as client:
+        login = client.get("/api/me/login")
+        assert login.status_code == 303
+        loc = urlsplit(login.headers["location"])
+        params = parse_qs(loc.query)
+        assert loc.hostname == "issuer.test" and params["code_challenge_method"] == ["S256"]
+        challenge = params["code_challenge"][0]
+        state = params["state"][0]
+        callback = "/api/me/callback"
+        query = {"state": state, "iss": issuer, "code": "isolated"}
+        for changes in [{"state": "wrong"}, {"iss": "https://other.test"}]:
+            assert client.get(callback, params={**query, **changes}).status_code == 401
+        assert (
+            client.get(callback, params=[*query.items(), ("code", "duplicate")]).status_code == 401
+        )
+        assert not exchanges
+        result = client.get(callback, params=query)
+        assert result.status_code == 303 and result.headers["location"] == "/me"
+        assert (
+            "Secure" in result.headers["set-cookie"] and "HttpOnly" in result.headers["set-cookie"]
+        )
+        assert identity.FLOW not in client.cookies
+        assert client.get("/api/me").json()["account"] == "pkce"
+        assert client.get(callback, params=query).status_code == 401
+        assert exchanges == ["isolated"]
+
+
+@pytest.mark.integration
+def test_enterprise_upgrade_preserves_legacy_rows(env: Environment) -> None:
+    from gateway.db import MIGRATION_SCHEMA_PREFIX
+
+    directory = Path(__file__).resolve().parents[1] / "migrations"
+    with psycopg.connect(env.migration_dsn) as owner:
+        owner.execute("CREATE SCHEMA upgrade_fixture")
+        owner.execute("SET LOCAL search_path=upgrade_fixture,pg_catalog,pg_temp")
+        owner.execute(
+            "SELECT set_config('gateway.migration_tenant_key', %s,true)",
+            (env.settings.feishu_tenant_key,),
+        )
+        owner.execute(
+            "CREATE TABLE schema_migrations(version text PRIMARY KEY,applied_at timestamptz NOT NULL DEFAULT now())"
+        )
+        for file in sorted(directory.glob("[0-9]*.sql")):
+            if file.name.startswith("040_"):
+                break
+            owner.execute(MIGRATION_SCHEMA_PREFIX.sub("upgrade_fixture.", file.read_text()))
+            owner.execute("INSERT INTO schema_migrations(version) VALUES (%s)", (file.stem,))
+        owner.execute(
+            "INSERT INTO sql_requests(request_id,status,grant_ids) VALUES ('old-request','denied','[]')"
+        )
+        owner.execute(
+            "INSERT INTO audit_events(actor,action,resource) VALUES ('pilot','read','old-request')"
+        )
+        owner.execute("INSERT INTO approved_objects VALUES ('legacy','orders','table')")
+
+    def snapshot() -> list[tuple[Any, ...]]:
+        with psycopg.connect(env.migration_dsn) as owner:
+            owner.execute("SET LOCAL search_path=upgrade_fixture,pg_catalog,pg_temp")
+            return owner.execute("""SELECT status,count(*),jsonb_agg(grant_ids),
+              (SELECT count(*) FROM audit_events WHERE resource='old-request'),
+              (SELECT count(*) FROM approved_objects), (SELECT count(*) FROM object_grants)
+              FROM sql_requests GROUP BY status ORDER BY status""").fetchall()
+
+    before = snapshot()
+    assert before and before[0][1] == 1
+    for _ in range(2):
+        migrate(
+            env.migration_dsn,
+            expected_database="gw_management",
+            tenant_key=env.settings.feishu_tenant_key,
+            schema_name="upgrade_fixture",
+            app_role="gw_management_app",
+        )
+        assert snapshot() == before
+        with psycopg.connect(env.migration_dsn) as owner:
+            assert owner.execute("SELECT enabled FROM upgrade_fixture.mcp_policy").fetchall() == [
+                (False,)
+            ]
+            assert owner.execute(
+                "SELECT count(*) FROM upgrade_fixture.enterprise_grants"
+            ).fetchone() == (0,)
+            assert owner.execute(
+                "SELECT count(*) FROM upgrade_fixture.schema_migrations WHERE version='040_enterprise'"
+            ).fetchone() == (1,)

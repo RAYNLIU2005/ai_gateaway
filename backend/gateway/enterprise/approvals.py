@@ -41,7 +41,7 @@ def submit(
     source = sv.settings.source_id
     with sv.management.connection() as conn:
         user = conn.execute(
-            "SELECT * FROM enterprise_users WHERE id=%s AND enabled AND directory_active FOR UPDATE",
+            "SELECT id,oa_identity FROM enterprise_users WHERE id=%s AND enabled AND directory_active FOR UPDATE",
             (employee,),
         ).fetchone()
         if not user or not user["oa_identity"]:

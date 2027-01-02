@@ -415,9 +415,14 @@ def channels(
             conn,
             request,
             """SELECT * FROM (
-          SELECT request_id AS id,CASE WHEN app_id IS NOT NULL AND tenant_key IS NOT NULL THEN 'feishu' ELSE 'unknown' END channel,agent_name AS client,
-          coalesce(chat_id,sender_open_id) actor,created_at,status,elapsed_ms,error_code,row_count FROM sql_requests
-          UNION ALL SELECT q.id::text,'mcp',c.client,c.actor_name,q.created_at,q.status,q.elapsed_ms,q.error_code,q.row_count
+          SELECT r.request_id AS id,CASE WHEN r.app_id IS NOT NULL AND r.tenant_key IS NOT NULL THEN 'feishu' ELSE 'unknown' END channel,agent_name AS client,
+          coalesce(s.name,r.chat_id,r.sender_union_id,r.sender_open_id) actor,r.created_at,r.status,r.elapsed_ms,r.error_code,r.row_count,
+          r.sender_name sender,r.chat_type,coalesce(a.category,'未分类') category,
+          ARRAY(SELECT DISTINCT concat_ws('.',g.schema,g.object_name) FROM object_grants g WHERE g.id IN (SELECT jsonb_array_elements_text(r.grant_ids))) objects
+          FROM sql_requests r LEFT JOIN gateway_apps a ON r.app_id=a.app_id AND r.tenant_key=a.tenant_key
+          LEFT JOIN feishu_subjects s ON s.subject_type=CASE WHEN r.chat_type='group' THEN 'group' ELSE 'person' END
+          AND s.subject_id=CASE WHEN r.chat_type='group' THEN r.chat_id ELSE r.sender_union_id END
+          UNION ALL SELECT q.id::text,'mcp',c.client,c.actor_name,q.created_at,q.status,q.elapsed_ms,q.error_code,q.row_count,NULL,NULL,NULL,q.objects
           FROM enterprise_queries q JOIN mcp_calls c ON c.id=q.call_id) data
           WHERE (%s='all' OR channel=%s) AND created_at >= (date_trunc('day',now() AT TIME ZONE 'Asia/Shanghai')-(%s-1)*interval '1 day') AT TIME ZONE 'Asia/Shanghai'
           ORDER BY created_at DESC,id,channel""",
@@ -425,3 +430,44 @@ def channels(
             limit,
             offset,
         )
+
+
+@router.get("/api/admin/enterprise/navigation")
+def navigation(request: Request, admin: Viewer) -> dict[str, Any]:
+    """Summaries for cross-channel navigation. Never include raw events or application secrets."""
+    with request.app.state.services.management.connection() as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        owner = admin.role == "owner"
+        return {
+            "stamp": conn.execute(
+                "SELECT to_char(last_success_at AT TIME ZONE 'Asia/Shanghai','MM/DD HH24:MI') ts FROM catalog_sync_state WHERE id=1"
+            ).fetchone()["ts"],
+            "settings": conn.execute("""SELECT array_to_string(excluded_schemas,chr(10)) excluded,
+              array_to_string(excluded_prefixes,chr(10)) prefix,jsonb_pretty(options) extra FROM settings WHERE id=1""").fetchone()
+            if owner
+            else None,
+            "subjects": conn.execute("""SELECT s.name,s.subject_id AS id,s.subject_type AS kind,
+             (SELECT count(DISTINCT (g.schema,g.object_name)) FROM object_grants g
+                WHERE g.subject_type=s.subject_type AND g.subject_id=s.subject_id AND g.revoked_at IS NULL) objects
+             FROM feishu_subjects s ORDER BY s.name,s.subject_type,s.subject_id""").fetchall(),
+            "apps": conn.execute("""SELECT app_id AS id,display_name AS name,category,status='active' AS enabled,enabled_capabilities AS capabilities
+             FROM gateway_apps ORDER BY created_at DESC,app_id""").fetchall(),
+            "categories": conn.execute(
+                """SELECT name FROM gateway_app_categories ORDER BY created_at,name"""
+            ).fetchall()
+            if owner
+            else [],
+            "admins": conn.execute(
+                "SELECT username,role,enabled FROM administrators ORDER BY username"
+            ).fetchall()
+            if owner
+            else [],
+            "audit": conn.execute("""SELECT id::text id,created_at,actor,action,resource,request_id,
+             starts_with(action,'grant.') OR starts_with(action,'enterprise.grant.') OR starts_with(action,'regex.') AS permission
+             FROM audit_events ORDER BY created_at DESC,id DESC LIMIT 500""").fetchall(),
+            "permissions": conn.execute("""SELECT g.subject_id, g.subject_type, g.schema,g.object_name, g.id,g.approval_id,g.revoked_at,CASE WHEN z.rule_id IS NOT NULL THEN '规则 ' || z.rule_id WHEN g.approval_id IS NOT NULL THEN '审批授权' ELSE '直接授权' END origin
+             FROM object_grants g JOIN approved_objects o USING(schema,object_name) LEFT JOIN regex_grant_sources z ON z.grant_id=g.id ORDER BY g.created_at DESC,g.id LIMIT 500""").fetchall(),
+            "approvals": conn.execute(
+                """SELECT id,subject_id,subject_type,objects,status FROM approvals ORDER BY created_at DESC,id LIMIT 500"""
+            ).fetchall(),
+        }

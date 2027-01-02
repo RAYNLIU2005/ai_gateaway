@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
+from psycopg.errors import UniqueViolation
 from pydantic import Field
 
 from ..audit import record
@@ -106,6 +107,44 @@ def visibility(payload: Visibility, request: Request, actor: Actor) -> dict[str,
             action="enterprise.visibility",
             resource=str(row["generation"]),
             details=payload.model_dump(),
+        )
+        return dict(row)
+
+
+class OABinding(Versioned):
+    identity: str = Field(pattern=r"^ou_[a-zA-Z0-9_-]{4,128}$")
+
+
+@router.put("/api/admin/enterprise-users/{user_id}/oa-binding")
+def bind_oa(user_id: UUID, payload: OABinding, request: Request, actor: Actor) -> dict[str, Any]:
+    """Only a verified OA open ID can be assigned. Never resolve by display name."""
+    permit(actor)
+    try:
+        return update_mapping(user_id, payload, request, actor)
+    except UniqueViolation:
+        raise ApiError(409, "mapping_conflict", "OA mapping already used") from None
+
+
+def update_mapping(
+    user_id: UUID, payload: OABinding, request: Request, actor: Actor
+) -> dict[str, Any]:
+    with request.app.state.services.management.connection() as conn:
+        row = conn.execute(
+            """UPDATE enterprise_users SET oa_identity=%s,version=version+1
+            WHERE id=%s AND version=%s AND enabled AND directory_active
+            AND NOT EXISTS (SELECT 1 FROM enterprise_applications
+            WHERE employee=%s AND state IN ('queued','submitted','approved_pending_grant','review'))
+            RETURNING version""",
+            (payload.identity, user_id, payload.version, user_id),
+        ).fetchone()
+        changed(row)
+        record(
+            conn,
+            request_id=request.state.request_id,
+            actor="administrator:" + actor.id,
+            action="enterprise.oa.bound",
+            resource=str(user_id),
+            details={"version": row["version"]},
         )
         return dict(row)
 
