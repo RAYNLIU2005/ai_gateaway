@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { can } from '@/lib/access'
 import { adminApi } from '@/lib/api'
-import { parseSchemaRules } from '@/lib/catalog-settings'
+import { parseSchemaRules } from '@/features/settings/catalog-settings'
 
 const rules = { excluded_schemas: ['public', 'staging'], excluded_prefixes: ['dev_'] }
 

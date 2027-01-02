@@ -107,7 +107,7 @@ vi.mock('@/lib/use-record-detail', () => ({
   })),
 }))
 vi.mock('@/lib/use-request-filter', () => ({ useRequestFilter: () => ({ value: '' }) }))
-vi.mock('@/lib/use-sql-original', () => ({
+vi.mock('@/features/execution/use-sql-original', () => ({
   useSqlOriginal: () => ({
     text: { value: null },
     error: { value: null },
@@ -116,7 +116,7 @@ vi.mock('@/lib/use-sql-original', () => ({
     hide: vi.fn(),
   }),
 }))
-vi.mock('@/lib/sql-execution', () => ({
+vi.mock('@/features/execution/sql-execution', () => ({
   executeSqlTest: vi.fn(),
   executionTokenError: (value: string) =>
     value && !value.startsWith('qgw_') ? 'Invalid token' : null,
@@ -131,22 +131,22 @@ vi.mock('@/lib/sql-execution', () => ({
   },
 }))
 
-import DashboardPage from '@/pages/DashboardPage.vue'
-import CatalogSettingsPage from '@/pages/CatalogSettingsPage.vue'
-import GatewayAppsPage from '@/pages/GatewayAppsPage.vue'
-import AppCategoriesPage from '@/pages/AppCategoriesPage.vue'
-import AdministratorsPage from '@/pages/AdministratorsPage.vue'
-import FeishuSubjectsPage from '@/pages/FeishuSubjectsPage.vue'
-import ObjectsPage from '@/pages/ObjectsPage.vue'
-import PermissionsPage from '@/pages/PermissionsPage.vue'
-import ApprovalsPage from '@/pages/ApprovalsPage.vue'
-import SqlTestPage from '@/pages/SqlTestPage.vue'
-import LoginPage from '@/pages/LoginPage.vue'
-import AdminShell from '@/pages/AdminShell.vue'
-import AuditPage from '@/pages/AuditPage.vue'
-import SqlRequestsPage from '@/pages/SqlRequestsPage.vue'
-import AppSidebar from '@/components/AppSidebar.vue'
-import { executeSqlTest } from '@/lib/sql-execution'
+import DashboardPage from '@/features/analytics/pages/DashboardPage.vue'
+import CatalogSettingsPage from '@/features/settings/pages/CatalogSettingsPage.vue'
+import GatewayAppsPage from '@/features/applications/pages/GatewayAppsPage.vue'
+import AppCategoriesPage from '@/features/applications/pages/AppCategoriesPage.vue'
+import AdministratorsPage from '@/features/identity/pages/AdministratorsPage.vue'
+import FeishuSubjectsPage from '@/features/identity/pages/FeishuSubjectsPage.vue'
+import ObjectsPage from '@/features/catalog/pages/ObjectsPage.vue'
+import PermissionsPage from '@/features/authorization/pages/PermissionsPage.vue'
+import ApprovalsPage from '@/features/approvals/pages/ApprovalsPage.vue'
+import SqlTestPage from '@/features/execution/pages/SqlTestPage.vue'
+import LoginPage from '@/features/identity/pages/LoginPage.vue'
+import AdminShell from '@/workspaces/admin/AdminShell.vue'
+import AuditPage from '@/features/audit/pages/AuditPage.vue'
+import SqlRequestsPage from '@/features/execution/pages/SqlRequestsPage.vue'
+import AppSidebar from '@/workspaces/admin/AppSidebar.vue'
+import { executeSqlTest } from '@/features/execution/sql-execution'
 import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
 

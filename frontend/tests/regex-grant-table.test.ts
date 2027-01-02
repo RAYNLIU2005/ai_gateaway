@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
-import RegexGrantTable from '@/components/RegexGrantTable.vue'
+import RegexGrantTable from '@/features/authorization/components/RegexGrantTable.vue'
 import type { RegexGrantRule } from '@/lib/contracts'
 
 it('以表格展示生效规则、待批表达式、对账状态和操作', async () => {

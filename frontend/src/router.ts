@@ -7,70 +7,86 @@ import { startupError } from './router-state'
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/login', name: 'login', component: () => import('@/pages/LoginPage.vue') },
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/features/identity/pages/LoginPage.vue'),
+    },
     {
       path: '/',
-      component: () => import('@/pages/AdminShell.vue'),
+      component: () => import('@/workspaces/admin/AdminShell.vue'),
       children: [
-        { path: '', name: 'dashboard', component: () => import('@/pages/DashboardPage.vue') },
+        {
+          path: '',
+          name: 'dashboard',
+          component: () => import('@/features/analytics/pages/DashboardPage.vue'),
+        },
         {
           path: 'sql-analytics',
           name: 'sql-analytics',
-          component: () => import('@/pages/DashboardPage.vue'),
+          component: () => import('@/features/analytics/pages/DashboardPage.vue'),
           props: { analytics: true },
         },
         {
           path: 'permission-history',
           name: 'permission-history',
-          component: () => import('@/pages/AuditPage.vue'),
+          component: () => import('@/features/audit/pages/AuditPage.vue'),
         },
-        { path: 'sql-test', name: 'sql-test', component: () => import('@/pages/SqlTestPage.vue') },
+        {
+          path: 'sql-test',
+          name: 'sql-test',
+          component: () => import('@/features/execution/pages/SqlTestPage.vue'),
+        },
         {
           path: 'sql-requests',
           name: 'sql-requests',
-          component: () => import('@/pages/SqlRequestsPage.vue'),
+          component: () => import('@/features/execution/pages/SqlRequestsPage.vue'),
         },
         {
           path: 'audit-events',
           name: 'audit-events',
-          component: () => import('@/pages/AuditPage.vue'),
+          component: () => import('@/features/audit/pages/AuditPage.vue'),
         },
         {
           path: 'permissions',
           name: 'permissions',
-          component: () => import('@/pages/PermissionsPage.vue'),
+          component: () => import('@/features/authorization/pages/PermissionsPage.vue'),
         },
         {
           path: 'approvals',
           name: 'approvals',
-          component: () => import('@/pages/ApprovalsPage.vue'),
+          component: () => import('@/features/approvals/pages/ApprovalsPage.vue'),
         },
         { path: 'groups', redirect: { name: 'feishu-subjects' } },
         {
           path: 'feishu-subjects',
           name: 'feishu-subjects',
-          component: () => import('@/pages/FeishuSubjectsPage.vue'),
+          component: () => import('@/features/identity/pages/FeishuSubjectsPage.vue'),
         },
-        { path: 'objects', name: 'objects', component: () => import('@/pages/ObjectsPage.vue') },
+        {
+          path: 'objects',
+          name: 'objects',
+          component: () => import('@/features/catalog/pages/ObjectsPage.vue'),
+        },
         {
           path: 'catalog-settings',
           name: 'catalog-settings',
-          component: () => import('@/pages/CatalogSettingsPage.vue'),
+          component: () => import('@/features/settings/pages/CatalogSettingsPage.vue'),
         },
         {
           path: 'administrators',
           name: 'administrators',
-          component: () => import('@/pages/AdministratorsPage.vue'),
+          component: () => import('@/features/identity/pages/AdministratorsPage.vue'),
         },
         {
           path: 'gateway-apps',
           name: 'gateway-apps',
-          component: () => import('@/pages/GatewayAppsPage.vue'),
+          component: () => import('@/features/applications/pages/GatewayAppsPage.vue'),
         },
         {
           path: 'app-categories',
           name: 'app-categories',
-          component: () => import('@/pages/AppCategoriesPage.vue'),
+          component: () => import('@/features/applications/pages/AppCategoriesPage.vue'),
         },
         {
           path: 'execution-tokens',

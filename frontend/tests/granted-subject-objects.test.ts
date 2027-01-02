@@ -2,7 +2,7 @@
 
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
-import GrantedSubjectObjects from '@/components/GrantedSubjectObjects.vue'
+import GrantedSubjectObjects from '@/features/authorization/components/GrantedSubjectObjects.vue'
 import type { GrantedSubjectObject } from '@/lib/contracts'
 
 vi.mock('@/lib/session', async () => {

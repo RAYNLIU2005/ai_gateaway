@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
-import DashboardPage from '@/pages/DashboardPage.vue'
+import DashboardPage from '@/features/analytics/pages/DashboardPage.vue'
 import { adminApi } from '@/lib/api'
-import { beijingDateRange, dashboardRanges, successRate } from '@/lib/dashboard'
+import { beijingDateRange, dashboardRanges, successRate } from '@/features/analytics/dashboard'
 
 afterEach(() => vi.unstubAllGlobals())
 

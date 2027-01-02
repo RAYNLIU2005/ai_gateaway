@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { list } from '@/lib/api'
-import { catalogObjectKey } from '@/lib/object-catalog'
+import { catalogObjectKey } from '@/features/catalog/object-catalog'
 
 const sync = { status: 'failed', last_attempt_at: '2026-11-27T02:15:00Z', last_success_at: null }
 const result = { items: [], total: 0, limit: 20, offset: 0 }

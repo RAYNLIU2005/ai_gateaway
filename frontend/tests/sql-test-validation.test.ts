@@ -3,7 +3,7 @@ import {
   validateSqlExecutionDraft,
   readSqlExecutionContext,
   validateSqlTestInput,
-} from '@/lib/sql-test'
+} from '@/features/execution/sql-test'
 
 const sql = 'SELECT id FROM example.orders WHERE id >= $1 ORDER BY id'
 

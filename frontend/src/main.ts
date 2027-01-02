@@ -2,7 +2,7 @@ import { createApp } from 'vue'
 
 async function mount() {
   if (/^\/(enterprise|me)(?:\/|$)/.test(location.pathname)) {
-    const { default: Workspace } = await import('./enterprise/App')
+    const { default: Workspace } = await import('./workspaces/enterprise/App')
     createApp(Workspace).mount('#app')
     return
   }

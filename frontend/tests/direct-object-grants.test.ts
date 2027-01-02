@@ -5,7 +5,7 @@ import {
   buildDirectGrantInput,
   updateGrantSelection,
   updateGrantPageSelection,
-} from '@/lib/direct-object-grants'
+} from '@/features/authorization/direct-object-grants'
 
 const item = (
   object_name: string,

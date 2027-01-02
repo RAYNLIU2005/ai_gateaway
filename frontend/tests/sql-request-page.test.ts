@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { createSSRApp, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { renderToString } from 'vue/server-renderer'
-import SqlRequestsPage from '@/pages/SqlRequestsPage.vue'
+import SqlRequestsPage from '@/features/execution/pages/SqlRequestsPage.vue'
 
 const request = {
   request_id: 'request-fixture',

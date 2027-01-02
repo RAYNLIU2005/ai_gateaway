@@ -54,8 +54,8 @@ import { AdminApiError } from '@/lib/api'
 import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
 import { useRequestFilter } from '@/lib/use-request-filter'
-import { useSqlRequestFilter } from '@/lib/use-sql-request-filter'
-import { useSqlOriginal } from '@/lib/use-sql-original'
+import { useSqlRequestFilter } from '@/features/execution/use-sql-request-filter'
+import { useSqlOriginal } from '@/features/execution/use-sql-original'
 
 afterEach(() => {
   vi.clearAllMocks()

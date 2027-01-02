@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { executeSqlTest, executionTokenError } from '@/lib/sql-execution'
+import { executeSqlTest, executionTokenError } from '@/features/execution/sql-execution'
 
 const token = 'qgw_' + 'z'.repeat(43)
 const requestId = 'c'.repeat(32)

@@ -11,7 +11,7 @@ import FieldControl from '@/components/FieldControl.vue'
 import PageTitle from '@/components/PageTitle.vue'
 import RecordLink from '@/components/RecordLink.vue'
 import RequestFilter from '@/components/RequestFilter.vue'
-import SqlRequestFilter from '@/components/SqlRequestFilter.vue'
+import SqlRequestFilter from '@/features/execution/components/SqlRequestFilter.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { AdminApiError } from '@/lib/api'
 

@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/use-page', () => ({ usePage: mocks.usePage }))
 
-import ObjectGrants from '@/components/ObjectGrants.vue'
+import ObjectGrants from '@/features/authorization/components/ObjectGrants.vue'
 import RecordSheet from '@/components/RecordSheet.vue'
 
 afterEach(() => vi.clearAllMocks())

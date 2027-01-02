@@ -66,12 +66,12 @@ vi.mock('@/lib/use-page', () => ({
   })),
 }))
 
-import ApprovalForm from '@/components/ApprovalForm.vue'
-import DirectObjectGrantForm from '@/components/DirectObjectGrantForm.vue'
-import GrantedSubjectObjects from '@/components/GrantedSubjectObjects.vue'
-import RegexGrantRules from '@/components/RegexGrantRules.vue'
-import RegexGrantPagination from '@/components/RegexGrantPagination.vue'
-import RegexGrantTable from '@/components/RegexGrantTable.vue'
+import ApprovalForm from '@/features/approvals/components/ApprovalForm.vue'
+import DirectObjectGrantForm from '@/features/authorization/components/DirectObjectGrantForm.vue'
+import GrantedSubjectObjects from '@/features/authorization/components/GrantedSubjectObjects.vue'
+import RegexGrantRules from '@/features/authorization/components/RegexGrantRules.vue'
+import RegexGrantPagination from '@/features/authorization/components/RegexGrantPagination.vue'
+import RegexGrantTable from '@/features/authorization/components/RegexGrantTable.vue'
 
 const subject = {
   subject_type: 'person',

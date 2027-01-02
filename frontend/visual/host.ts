@@ -1,10 +1,10 @@
-import { objectName } from '../src/enterprise/model'
+import { objectName } from '../src/workspaces/enterprise/model'
 /** Development-only host. The production build has one entry (index.html). */
 import { createApp, h } from 'vue'
-import Workbench from '../src/enterprise/App'
-import { button, div, icon, tag, choice, note } from '../src/enterprise/widgets'
-import type { DemoFrame } from '../src/enterprise/model'
-import { routes } from '../src/enterprise/navigation'
+import Workbench from '../src/workspaces/enterprise/App'
+import { button, div, icon, tag, choice, note } from '../src/workspaces/enterprise/widgets'
+import type { DemoFrame } from '../src/workspaces/enterprise/model'
+import { routes } from '../src/workspaces/enterprise/navigation'
 const current = new URL(location.href)
 if (!['localhost', '127.0.0.1'].includes(current.hostname) || !import.meta.env.DEV)
   throw Error('Local development only')

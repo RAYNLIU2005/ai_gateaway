@@ -1,5 +1,5 @@
 import { effectScope, ref } from 'vue'
-import { useSqlOriginal } from '@/lib/use-sql-original'
+import { useSqlOriginal } from '@/features/execution/use-sql-original'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { list } from '@/lib/api'
 import { session } from '@/lib/session'
