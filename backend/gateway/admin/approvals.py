@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from sqlalchemy import select, text
 
 from .. import schemas as s
@@ -28,7 +28,15 @@ router = APIRouter()
 
 
 @router.get("/approvals", response_model=s.Page[s.ApprovalSummary])
-def approvals(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+def approvals(
+    request: Request,
+    admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    subject_id: str | None = Query(None, min_length=1, max_length=256),
+    subject_type: s.SubjectType | None = None,
+    pending: bool = False,
+):
     require(admin, *RECORD_READ_ROLES)
     query = select(
         Approval.id,
@@ -44,6 +52,12 @@ def approvals(request: Request, admin: User, limit: Limit = 25, offset: Offset =
         Approval.updated_at,
         Approval.decided_at,
     ).order_by(Approval.created_at.desc(), Approval.id.desc())
+    if subject_id:
+        query = query.where(Approval.subject_id == subject_id)
+    if subject_type:
+        query = query.where(Approval.subject_type == subject_type)
+    if pending:
+        query = query.where(Approval.status == "pending")
     return list_page(request, query, limit, offset)
 
 

@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -57,8 +57,19 @@ def app_records():
 
 
 @router.get("", response_model=s.Page[s.GatewayAppRecord])
-def apps(request: Request, _admin: User, limit: Limit = 25, offset: Offset = 0):
+def apps(
+    request: Request,
+    _admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    search: str | None = Query(None, max_length=128),
+):
     query = app_records().order_by(GatewayApp.display_name, GatewayApp.app_id)
+    if search:
+        query = query.where(
+            GatewayApp.display_name.icontains(search, autoescape=True)
+            | GatewayApp.app_id.icontains(search, autoescape=True)
+        )
     return list_page(request, query, limit, offset)
 
 

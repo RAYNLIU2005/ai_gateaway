@@ -4,7 +4,7 @@ import json
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from sqlalchemy import func, literal, literal_column, select, text, true, update
 from sqlalchemy.orm import Session
 
@@ -289,11 +289,26 @@ def approval_rows():
 
 
 @router.get("/regex-approvals", response_model=s.Page[s.RegexApprovalSummary])
-def approvals(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+def approvals(
+    request: Request,
+    admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    subject_id: str | None = Query(None, min_length=1, max_length=256),
+    subject_type: s.SubjectType | None = None,
+    pending: bool = False,
+):
     require(admin, *RECORD_READ_ROLES)
+    query = approval_rows()
+    if subject_id:
+        query = query.where(RegexGrantRule.subject_id == subject_id)
+    if subject_type:
+        query = query.where(RegexGrantRule.subject_type == subject_type)
+    if pending:
+        query = query.where(RegexGrantRequest.status == "pending")
     return list_page(
         request,
-        approval_rows().order_by(RegexGrantRequest.created_at.desc(), RegexGrantRequest.id.desc()),
+        query.order_by(RegexGrantRequest.created_at.desc(), RegexGrantRequest.id.desc()),
         limit,
         offset,
     )

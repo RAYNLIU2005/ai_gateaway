@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, Response
+from pydantic import AwareDatetime
 from sqlalchemy import column, func, or_, select, table, text, tuple_, update
 from sqlalchemy.orm import Session
 
@@ -43,6 +44,7 @@ PERMISSION_ACTIONS = (
     "grant.direct_created",
     "grant.direct_source_added",
     "grant.revoked",
+    "grant.direct_source_removed",
     "grant.regex_source_added",
     "grant.regex_source_removed",
     "regex_rule.activated",
@@ -414,4 +416,48 @@ def revoke_grant(entry_id: ID, request: Request, admin: Editor) -> Response:
     with mutation(request, admin) as session:
         row = found(session.get(ObjectGrant, entry_id, with_for_update=True))
         revoke_requested_grants(session, request, admin, [row])
+    return Response(status_code=204)
+
+
+@router.delete("/object-grants/{entry_id}/direct-source", status_code=204)
+def remove_direct(
+    entry_id: ID, expected_update: AwareDatetime, request: Request, admin: Editor
+) -> Response:
+    """Remove only an overlapping direct source. Never fall back to full revocation."""
+    from ..grants.reconciliation import SCOPE_LOCK
+
+    require(admin, "owner", "operator")
+    with mutation(request, admin) as session:
+        session.execute(SCOPE_LOCK)
+        row = found(session.get(ObjectGrant, entry_id, with_for_update=True))
+        rules = list(
+            session.scalars(
+                select(RegexGrantSource.rule_id)
+                .where(RegexGrantSource.grant_id == entry_id)
+                .with_for_update()
+            )
+        )
+        if (
+            row.revoked_at
+            or row.updated_at != expected_update
+            or not rules
+            or not row.manual_source
+            or row.approval_id
+        ):
+            raise ApiError(
+                409,
+                "grant_source_changed",
+                "Reload the grant sources before removing a direct source",
+            )
+        row.manual_source = False
+        event(
+            session,
+            request,
+            admin,
+            "grant.direct_source_removed",
+            row.id,
+            remaining_rule_ids=rules,
+            subject_id=row.subject_id,
+            subject_type=row.subject_type,
+        )
     return Response(status_code=204)

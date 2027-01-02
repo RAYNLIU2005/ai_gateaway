@@ -3619,11 +3619,39 @@ def test_owner_regex_rule_does_not_require_oa(env: Environment) -> None:
         pilot.post(route, body, who="approver", status=403)
         rule = pilot.post(route, body, status=201).json()
         assert rule["app_id"] is None
+        # A one-second fixture snapshot can expire between preview and save.
+        # Pending activation must converge on the next successful scan, without OA.
+        for _ in range(40):
+            if rule["active_pattern"] is not None:
+                break
+            time.sleep(0.1)
+            rule = next(item for item in pilot.get(route)["items"] if item["id"] == rule["id"])
         assert rule["active_pattern"] == "^orders$"
         assert pilot.get(f"{route}/{rule['id']}/requests")["total"] == 0
         pilot.execute(context=context, token=token)
         pilot.execute(context={**context, "app_id": "cli_regex_other"}, token=other)
         grant = pilot.get(f"feishu-subjects/group/{group}/object-grants")["items"][0]
+        assert pilot.get("approvals?pending=true&subject_id=" + group)["total"] == 0
+        assert pilot.get("regex-approvals?subject_type=group&subject_id=" + group)["total"] == 0
+        assert pilot.get("gateway-apps?search=definitely_missing_fixture")["total"] == 0
+        path = f"/api/admin/object-grants/{grant['id']}/direct-source"
+        with pilot.as_role("owner") as headers:
+            assert (
+                client.delete(
+                    path, headers=headers, params={"expected_update": grant["updated_at"]}
+                ).status_code
+                == 409
+            )
+            with psycopg.connect(env.migration_dsn) as db:
+                db.execute(
+                    "UPDATE gateway.object_grants SET manual_source=true WHERE id=%s",
+                    (grant["id"],),
+                )
+            refreshed = pilot.get(f"feishu-subjects/group/{group}/object-grants")["items"][0]
+            params = {"expected_update": refreshed["updated_at"]}
+            assert client.delete(path, headers=headers, params=params).status_code == 204
+            assert client.delete(path, headers=headers, params=params).status_code == 409
+        pilot.execute(context=context, token=token)
         pilot.delete(f"object-grants/{grant['id']}")
         for _ in range(40):
             if pilot.get(f"feishu-subjects/group/{group}/object-grants")["items"]:
