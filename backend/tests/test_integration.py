@@ -1631,6 +1631,39 @@ def assert_dashboard(pilot: Pilot, grants: list[dict[str, Any]]) -> None:
             assert weekly["granularity"] == monthly["granularity"] == "day"
             assert len(weekly["trend"]) == 7 and len(monthly["trend"]) == 30
             assert len(today["trend"]) == 24
+            window = (
+                "?started_at="
+                + data["start"].replace("+", "%2B")
+                + "&ended_at="
+                + data["end"].replace("+", "%2B")
+            )
+            assert pilot.get("sql-requests" + window + "&status=denied")["total"] == 1
+            assert pilot.get("sql-requests" + window + "&status=exception")["total"] == 4
+            assert pilot.get("sql-requests" + window + "&status=admitted")["total"] == 6
+            assert (
+                pilot.get(
+                    "sql-requests"
+                    + window
+                    + "&status=admitted&object_ref="
+                    + grants[0]["schema"]
+                    + "."
+                    + grants[0]["object_name"]
+                )["total"]
+                == 2
+            )
+            assert pilot.get("sql-requests" + window + "&sender_key=missing")["total"] == 0
+            assert pilot.get("sql-requests" + window + "&subject_key=missing")["total"] == 0
+            assert data["usage"]
+            with pilot.as_role("approver") as headers:
+                for bad in (
+                    "status=bogus",
+                    "started_at=2020-01-01",
+                    "started_at=2021-01-01T00:00:00Z&ended_at=2020-01-01T00:00:00Z",
+                ):
+                    assert (
+                        pilot.cli.get("/api/admin/sql-requests?" + bad, headers=headers).status_code
+                        == 422
+                    )
             assert weekly["counts"]["total"] == today["counts"]["total"] + 7
             assert monthly["counts"]["total"] == weekly["counts"]["total"] + 1
             assert today["pending_approvals"] == data["pending_approvals"]

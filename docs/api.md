@@ -110,3 +110,9 @@
 全局配置使用 GET 和 PATCH `/api/admin/settings`。catalog 整组替换目录规则，兼容原 object-catalog/settings。options 按键合并非敏感 JSON 配置，顶层 null 删除键，合计最多 64 KiB。扩展键仅存储，不覆盖环境变量和授权策略。
 
 群聊触发人可通过 GET `/api/admin/feishu-subjects/group/{chat_id}/participants` 分页查看，支持 app_id、limit 和 offset。返回应用、群、Open ID、可空的 Union ID 和姓名、首次及最近一次请求时间。SQL 列表新增 sender_name，详情新增 sender_union_id，原 sender_open_id 保留。姓名及 Union ID 是请求时已知的快照，缺失时为 null。
+
+### 控制台统计与诊断
+
+管理端 dashboard 返回 start、end（含起点、不含终点）、median_ms、p95_ms（仅统计有耗时的请求）及 usage。应用按请求 app_id，群和个人按有令牌的会话主体，触发人按有令牌的 union_id 快照聚合，每维最多十项，未知身份不参与身份排名。对象统计仍按已放行请求去重。
+
+SQL 列表支持 started_at / ended_at（带时区）、status（六种原状态、exception 表示拒绝/失败/超时/取消、admitted 表示非拒绝）、subject_key（配合 chat_type）、sender_key（union_id）、object_ref（schema.name）、category、exact_app=true（app_id 严格匹配）。列表 subject_key、subject_name 使用请求身份键和当前目录名。详情 referenced_objects 只列可从 grant_ids 还原的对象，identity_source 为 snapshot、audit 或 unknown。历史私聊仅详情可使用同请求同令牌唯一审计 union_id 补显，不计入快照筛选。

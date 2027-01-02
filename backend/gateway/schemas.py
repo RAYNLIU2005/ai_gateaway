@@ -366,6 +366,9 @@ class CatalogGrant(Grant):
 
 
 class SqlSummary(UpdatedRecord):
+    subject_name: str | None = None
+    subject_key: str | None = None
+
     sender_name: str | None
     request_id: str
     agent_name: str | None
@@ -380,6 +383,9 @@ class SqlSummary(UpdatedRecord):
 
 
 class SqlRecord(SqlSummary):
+    referenced_objects: list[str] = Field(default_factory=list)
+    identity_source: str = "unknown"
+
     sender_union_id: str | None
     column_count: int | None
     truncated: bool | None
@@ -529,7 +535,20 @@ class DashboardCategory(BaseModel):
     cancelled: int = 0
 
 
+class UsageRank(BaseModel):
+    dimension: Literal["app", "group", "person", "sender"]
+    key: str
+    label: str | None
+    total: int
+
+
 class Dashboard(BaseModel):
+    start: datetime
+    end: datetime
+    median_ms: float | None
+    p95_ms: float | None
+    usage: list[UsageRank]
+
     timezone: str
     granularity: DashboardGranularity
     counts: DashboardCounts

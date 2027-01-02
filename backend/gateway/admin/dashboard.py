@@ -13,6 +13,40 @@ TIMEZONE = "Asia/Hong_Kong"
 ZONE = ZoneInfo(TIMEZONE)
 OBJECT_LIMIT = 10
 
+# Keep historical identities separate from mutable display labels. Do not rank
+# anonymous denials or merge users with equal names.
+USAGE = text("""
+WITH totals AS (
+ SELECT dim.dimension, dim.key, count(*) AS total,
+        (array_agg(r.sender_name ORDER BY r.created_at DESC)
+           FILTER (WHERE dim.dimension='sender' AND r.sender_name IS NOT NULL))[1] AS sender
+ FROM sql_requests r
+ CROSS JOIN LATERAL (VALUES
+   ('app', r.app_id),
+   ('group', CASE WHEN r.chat_type='group' THEN r.chat_id END),
+   ('person', CASE WHEN r.chat_type='p2p' THEN r.sender_union_id END),
+   ('sender', r.sender_union_id)
+ ) dim(dimension,key)
+ WHERE r.created_at>=:start AND r.created_at<:end AND dim.key IS NOT NULL
+ AND (dim.dimension='app' OR r.token_id IS NOT NULL)
+ GROUP BY dim.dimension,dim.key
+), ranked AS (
+ SELECT *, row_number() OVER (PARTITION BY dimension ORDER BY total DESC,key) AS pos
+ FROM totals
+)
+SELECT dimension,key,total,coalesce(a.display_name,s.name,sender) AS label
+FROM ranked t
+LEFT JOIN gateway_apps a ON t.dimension='app' AND a.app_id=t.key
+LEFT JOIN feishu_subjects s ON s.subject_type=t.dimension AND s.subject_id=t.key
+WHERE pos<=10 ORDER BY dimension,pos
+""")
+LATENCY = text("""
+SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY elapsed_ms),
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY elapsed_ms)
+FROM sql_requests WHERE created_at>=:start AND created_at<:end
+""")
+
+
 BUCKET_COUNTS = text("""
     SELECT date_trunc(:granularity, timezone(:zone, created_at)) AS bucket,
            status, count(*) AS total
@@ -72,6 +106,8 @@ def dashboard(
         )
         objects = session.execute(OBJECT_COUNTS, {**bounds, "limit": OBJECT_LIMIT}).mappings().all()
         categories = session.execute(CATEGORY_COUNTS, bounds).mappings().all()
+        usage = session.execute(USAGE, bounds).mappings().all()
+        median, p95 = session.execute(LATENCY, bounds).one()
         pending = session.scalar(
             select(func.count())
             .select_from(Approval)
@@ -96,6 +132,11 @@ def dashboard(
         bucket += step
 
     return s.Dashboard(
+        start=start,
+        end=bounds["end"],
+        median_ms=median,
+        p95_ms=p95,
+        usage=[s.UsageRank.model_validate(dict(r)) for r in usage],
         timezone=TIMEZONE,
         granularity=granularity,
         counts=s.DashboardCounts(**counts),
