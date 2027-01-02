@@ -162,6 +162,16 @@ MANAGEMENT_RELATIONS = (
     "regex_grant_rules",
     "regex_grant_sources",
     "regex_grant_requests",
+    "enterprise_users",
+    "enterprise_instances",
+    "mcp_policy",
+    "enterprise_visibility",
+    "enterprise_applications",
+    "enterprise_grants",
+    "enterprise_access",
+    "mcp_calls",
+    "enterprise_queries",
+    "enterprise_originals",
 )
 # Historical migrations qualify objects (including inside stored function bodies).
 # The two-part GUC name is not an object name and must remain unchanged.
@@ -258,6 +268,20 @@ def migrate(
                 )
             return
         role = sql.Identifier(app_role)
+        conn.execute(
+            sql.SQL("""GRANT INSERT, UPDATE ON enterprise_users, enterprise_instances,
+            enterprise_applications, enterprise_grants, mcp_calls, enterprise_queries TO {}""").format(
+                role
+            )
+        )
+        conn.execute(sql.SQL("GRANT INSERT,UPDATE ON enterprise_visibility TO {}").format(role))
+        conn.execute(sql.SQL("GRANT UPDATE ON mcp_policy TO {}").format(role))
+        conn.execute(sql.SQL("GRANT INSERT ON enterprise_originals TO {}").format(role))
+        conn.execute(
+            sql.SQL("GRANT EXECUTE ON FUNCTION {}.purge_enterprise_originals() TO {}").format(
+                schema, role
+            )
+        )
         conn.execute(
             sql.SQL("REVOKE ALL ON {}.tenant_binding FROM PUBLIC, {}").format(schema, role)
         )
