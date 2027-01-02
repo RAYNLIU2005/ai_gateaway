@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { ArrowUpRight } from '@lucide/vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import DetailState from '@/components/DetailState.vue'
@@ -11,7 +11,7 @@ import SqlRequestFilter from '@/components/SqlRequestFilter.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { SqlRequestSummary } from '@/lib/contracts'
 import { beijingDateRange, dashboardRanges } from '@/lib/dashboard'
-import { displayTime, statusLabel } from '@/lib/display'
+import { displayTime } from '@/lib/display'
 import { may } from '@/lib/session'
 import { useSqlOriginal } from '@/lib/use-sql-original'
 import { useSqlRequestFilter } from '@/lib/use-sql-request-filter'
@@ -56,13 +56,22 @@ const records = usePage('sql-requests', {
   }),
 })
 const record = useRecordDetail('sql-requests')
+const route = useRoute()
+const router = useRouter()
 watch(
-  () => filters.value.request_id,
+  () =>
+    typeof route.query.detail_id === 'string' ? route.query.detail_id : filters.value.request_id,
   (value) => {
     if (/^[0-9a-f]{32}$/.test(value)) record.open(value)
+    else record.close()
   },
   { immediate: true },
 )
+function closeDetail() {
+  record.close()
+  if (route.query.detail_id)
+    void router.replace({ query: { ...route.query, detail_id: undefined } })
+}
 const { item: selected, isOpen, loading, fault } = record
 const {
   text: originalText,
@@ -103,34 +112,33 @@ const fields = computed(() => {
   const row = selected.value
   return row
     ? [
-        { label: '请求 ID', value: row.request_id },
-        { label: '状态', value: statusLabel(row.status) },
-        { label: '发生时间', value: displayTime(row.created_at) },
-        { label: '执行应用', value: row.app_name || row.agent_name },
-        { label: 'App ID', value: row.app_id },
-        { label: '主体（当前目录）', value: row.subject_name ?? null },
-        { label: '主体 ID', value: row.subject_key ?? null },
         {
-          label: '身份依据',
-          value:
-            row.identity_source === 'audit'
-              ? '同请求审计补显'
-              : row.identity_source === 'snapshot'
-                ? '请求快照'
-                : '未记录',
+          label: '执行应用',
+          value: row.app_name || row.agent_name,
+          to:
+            row.app_id && row.app_name
+              ? { name: 'gateway-apps', query: { app_id: row.app_id } }
+              : undefined,
         },
-        { label: '已记录对象', value: row.referenced_objects?.join('、') || '无可归属记录' },
+        {
+          label: '授权主体',
+          value: row.subject_name ?? row.subject_key,
+          to: row.subject_key
+            ? {
+                name: 'feishu-subjects',
+                query: {
+                  record_id: row.subject_key,
+                  subject_type: row.chat_type === 'group' ? 'group' : 'person',
+                },
+              }
+            : undefined,
+        },
+        { label: '触发用户', value: row.sender_name ?? null },
         { label: '会话类型', value: chatType(row.chat_type) },
-        { label: '飞书会话 ID', value: row.chat_id },
-        { label: '发起人 Open ID', value: row.sender_open_id },
-        { label: '触发人姓名', value: row.sender_name ?? null },
-        { label: '触发人 Union ID', value: row.sender_union_id ?? null },
-        { label: 'SQL 指纹', value: row.sql_fingerprint },
-        { label: '错误码', value: row.error_code },
-        { label: '返回行数', value: row.row_count },
-        { label: '返回列数', value: row.column_count },
-        { label: '结果截断', value: row.truncated == null ? null : row.truncated ? '是' : '否' },
+        { label: '已记录对象', value: row.referenced_objects?.join('、') || '无可归属记录' },
+        { label: '发生时间', value: displayTime(row.created_at) },
         { label: '耗时（毫秒）', value: row.elapsed_ms },
+        { label: '返回行数', value: row.row_count },
       ]
     : []
 })
@@ -192,12 +200,10 @@ const fields = computed(() => {
       <template v-else>{{ column.value?.(item) ?? '—' }}</template></template
     >
     <template #actions="{ item }"
-      ><Button
-        size="sm"
-        variant="ghost"
-        :aria-label="`查看请求 ${item.request_id} 的详情`"
-        @click="record.open(item.request_id)"
-        >详情 →</Button
+      ><Button size="sm" variant="ghost" :aria-label="`查看请求 ${item.request_id} 的详情`" as-child
+        ><RouterLink :to="{ query: { ...route.query, detail_id: item.request_id } }"
+          >详情 →</RouterLink
+        ></Button
       ></template
     >
   </DataTable>
@@ -207,46 +213,14 @@ const fields = computed(() => {
     wide
     description="查看执行元数据、结果概要与 SQL 指纹。"
     :fields="fields"
-    @update:open="(value) => !value && record.close()"
+    @update:open="(value) => !value && closeDetail()"
   >
     <DetailState :loading="loading" :error="fault" @retry="record.reload()" />
+    <div v-if="selected" class="flex flex-wrap items-center gap-2">
+      <StatusBadge :value="selected.status" />
+      <strong class="text-sm">{{ diagnosis(selected.error_code) }}</strong>
+    </div>
     <template #actions>
-      <div v-if="selected" class="space-y-2 rounded-lg bg-accent p-3 text-sm">
-        <strong>{{ statusLabel(selected.status) }} · {{ diagnosis(selected.error_code) }}</strong>
-        <p v-if="selected.error_code">仅展示已记录的执行结果，当前授权可能已变化。</p>
-        <div class="flex flex-wrap gap-3">
-          <RouterLink
-            v-if="selected.subject_key"
-            class="console-link"
-            :to="{
-              name: 'feishu-subjects',
-              query: {
-                record_id: selected.subject_key,
-                subject_type: selected.chat_type === 'group' ? 'group' : 'person',
-              },
-            }"
-            >核对主体权限</RouterLink
-          >
-          <RouterLink
-            v-if="selected.subject_key"
-            class="console-link"
-            :to="{
-              name: 'approvals',
-              query: {
-                subject_id: selected.subject_key,
-                subject_type: selected.chat_type === 'group' ? 'group' : 'person',
-              },
-            }"
-            >关联审批</RouterLink
-          >
-          <RouterLink
-            v-if="selected.app_id && selected.app_name"
-            class="console-link"
-            :to="{ name: 'gateway-apps', query: { app_id: selected.app_id } }"
-            >应用详情</RouterLink
-          >
-        </div>
-      </div>
       <section v-if="selected" class="space-y-2 rounded-lg border p-3 text-sm">
         <h3 class="font-medium">校验过程</h3>
         <p v-if="selected.error_code">
@@ -254,34 +228,103 @@ const fields = computed(() => {
         </p>
         <p class="text-muted-foreground">当前记录未提供逐步校验明细。</p>
       </section>
-      <section
-        v-if="selected && may('readSqlOriginal')"
-        class="grid min-w-0 gap-2 rounded-lg border p-3"
-      >
-        <h3 class="text-sm font-medium">SQL 原文</h3>
-        <p class="text-sm text-muted-foreground">保留 90 天。每次读取都会记入审计。</p>
-        <Button
-          v-if="originalText === null"
-          variant="outline"
-          :disabled="originalLoading"
-          @click="reveal"
+      <div v-if="selected?.subject_key" class="flex flex-wrap items-center gap-3">
+        <Button as-child
+          ><RouterLink
+            :to="{
+              name: 'feishu-subjects',
+              query: {
+                record_id: selected.subject_key,
+                subject_type: selected.chat_type === 'group' ? 'group' : 'person',
+                tab: 'permissions',
+              },
+            }"
+            >核对主体权限</RouterLink
+          ></Button
         >
-          {{ originalLoading ? '读取中…' : '查看 SQL 原文' }}
-        </Button>
-        <template v-else>
-          <pre
-            class="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-3 text-sm"
-            >{{ originalText }}</pre>
-          <Button variant="outline" @click="hide">隐藏原文</Button>
-        </template>
-        <p v-if="originalError" role="alert" class="text-sm text-destructive">
-          {{ originalError }}
-        </p>
-      </section>
-      <Button v-if="selected" variant="outline" as-child
-        ><RouterLink :to="{ name: 'audit-events', query: { request_id: selected.request_id } }"
-          >查看原文读取审计<ArrowUpRight aria-hidden="true" /></RouterLink
-      ></Button>
+        <RouterLink
+          class="console-link"
+          :to="{
+            name: 'approvals',
+            query: {
+              subject_id: selected.subject_key,
+              subject_type: selected.chat_type === 'group' ? 'group' : 'person',
+            },
+          }"
+          >关联审批</RouterLink
+        >
+        <RouterLink
+          class="console-link"
+          :to="{
+            name: 'permission-history',
+            query: {
+              subject_id: selected.subject_key,
+              subject_type: selected.chat_type === 'group' ? 'group' : 'person',
+            },
+          }"
+          >权限变更</RouterLink
+        >
+      </div>
+      <details v-if="selected" class="space-y-3 rounded-lg border p-3 text-sm">
+        <summary class="cursor-pointer font-semibold">技术详情</summary>
+        <dl class="console-detail-fields">
+          <dt>请求 ID</dt>
+          <dd>{{ selected.request_id }}</dd>
+          <dt>App ID</dt>
+          <dd>{{ selected.app_id ?? '—' }}</dd>
+          <dt>主体 ID</dt>
+          <dd>{{ selected.subject_key ?? '—' }}</dd>
+          <dt>飞书会话 ID</dt>
+          <dd>{{ selected.chat_id ?? '—' }}</dd>
+          <dt>触发人 Open ID</dt>
+          <dd>{{ selected.sender_open_id ?? '—' }}</dd>
+          <dt>触发人 Union ID</dt>
+          <dd>{{ selected.sender_union_id ?? '—' }}</dd>
+          <dt>身份依据</dt>
+          <dd>
+            {{
+              selected.identity_source === 'audit'
+                ? '同请求审计补显'
+                : selected.identity_source === 'snapshot'
+                  ? '请求快照'
+                  : '未记录'
+            }}
+          </dd>
+          <dt>错误码</dt>
+          <dd>{{ selected.error_code ?? '—' }}</dd>
+          <dt>SQL 指纹</dt>
+          <dd>{{ selected.sql_fingerprint ?? '—' }}</dd>
+          <dt>返回列数</dt>
+          <dd>{{ selected.column_count ?? '—' }}</dd>
+          <dt>结果截断</dt>
+          <dd>{{ selected.truncated == null ? '—' : selected.truncated ? '是' : '否' }}</dd>
+        </dl>
+        <section v-if="may('readSqlOriginal')" class="grid min-w-0 gap-2">
+          <h3 class="text-sm font-medium">SQL 原文</h3>
+          <p class="text-sm text-muted-foreground">保留 90 天。每次读取都会记入审计。</p>
+          <Button
+            v-if="originalText === null"
+            variant="outline"
+            :disabled="originalLoading"
+            @click="reveal"
+          >
+            {{ originalLoading ? '读取中…' : '查看 SQL 原文' }}
+          </Button>
+          <template v-else>
+            <pre
+              class="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-3 text-sm"
+              >{{ originalText }}</pre>
+            <Button variant="outline" @click="hide">隐藏原文</Button>
+          </template>
+          <p v-if="originalError" role="alert" class="text-sm text-destructive">
+            {{ originalError }}
+          </p>
+        </section>
+        <Button variant="outline" as-child
+          ><RouterLink :to="{ name: 'audit-events', query: { request_id: selected.request_id } }"
+            >查看原文读取审计<ArrowUpRight aria-hidden="true" /></RouterLink
+        ></Button>
+      </details>
     </template>
   </RecordSheet>
 </template>

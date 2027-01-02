@@ -42,6 +42,7 @@ export interface PageQuery {
   permission_filter?: PermissionFilter
   sql_request_filter?: SqlRequestFilter
   object_grants?: ObjectGrantFilter
+  history_object?: ObjectRef
 }
 interface UpdatedRecord {
   updated_at: string | null
@@ -122,6 +123,7 @@ export interface CreateFeishuSubject {
 }
 export interface FeishuSubject extends CreateFeishuSubject, UpdatedRecord {
   active_objects?: number
+  grant_sources?: number | null
   last_request_at?: string | null
   created_at: string | null
 }

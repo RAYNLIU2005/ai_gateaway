@@ -31,6 +31,7 @@ const props = defineProps<{
   itemKey: (item: T) => string | number
   resizable?: boolean
   centerActions?: boolean
+  preview?: boolean
 }>()
 const { page, loading, fault, pageSize } = props.source
 const pageSizes = [20, 50, 100]
@@ -73,13 +74,18 @@ function endResize(event: PointerEvent) {
 </script>
 
 <template>
-  <section class="data-panel console-list" :aria-label="label" :aria-busy="loading">
+  <section
+    class="data-panel console-list"
+    :class="preview && 'console-table-preview'"
+    :aria-label="label"
+    :aria-busy="loading"
+  >
     <div v-if="$slots.filters" class="console-list-filters"><slot name="filters" /></div>
     <div class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5">
       <div class="flex items-center gap-2">
         <h2 class="font-semibold">{{ label }}</h2>
         <span
-          v-if="page"
+          v-if="page && !preview"
           class="rounded-full bg-secondary px-2 py-0.5 text-xs text-muted-foreground"
           >{{ page.total }} 条</span
         >
@@ -87,7 +93,7 @@ function endResize(event: PointerEvent) {
       <div class="flex flex-wrap items-center gap-2">
         <slot name="toolbar" />
         <label
-          v-if="pageSize !== undefined"
+          v-if="pageSize !== undefined && !preview"
           class="flex items-center gap-2 text-sm text-muted-foreground"
         >
           每页显示数量
@@ -96,6 +102,7 @@ function endResize(event: PointerEvent) {
           </select>
         </label>
         <Button
+          v-if="!preview"
           type="button"
           variant="outline"
           size="sm"
@@ -113,8 +120,8 @@ function endResize(event: PointerEvent) {
       <LoaderCircle class="size-5 animate-spin" aria-hidden="true" />正在加载{{ label }}…
     </div>
     <div v-else-if="!page?.items.length" role="status" class="panel-placeholder">
-      <Archive class="size-7" aria-hidden="true" />
-      <p class="font-medium text-foreground">暂无{{ label }}</p>
+      <Archive v-if="!preview" class="size-7" aria-hidden="true" />
+      <p v-if="!preview" class="font-medium text-foreground">暂无{{ label }}</p>
       <p>{{ empty }}</p>
     </div>
     <template v-else>
@@ -196,6 +203,7 @@ function endResize(event: PointerEvent) {
         </TableBody>
       </Table>
       <div
+        v-if="!preview"
         class="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm sm:px-5"
       >
         <p class="text-muted-foreground" aria-live="polite">

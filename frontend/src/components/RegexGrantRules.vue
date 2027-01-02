@@ -3,7 +3,6 @@ import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import ActionDialog from '@/components/ActionDialog.vue'
 import ErrorNotice from '@/components/ErrorNotice.vue'
 import FieldControl from '@/components/FieldControl.vue'
-import RecordSheet from '@/components/RecordSheet.vue'
 import RegexGrantPagination from '@/components/RegexGrantPagination.vue'
 import RegexGrantTable from '@/components/RegexGrantTable.vue'
 import { Button } from '@/components/ui/button'
@@ -17,11 +16,10 @@ import type {
   RegexGrantRequest,
   RegexGrantRule,
 } from '@/lib/contracts'
-import { displayTime, kindLabel, oaStatusLabel, subjectLabels } from '@/lib/display'
+import { displayTime, kindLabel, oaStatusLabel } from '@/lib/display'
 import { may, session } from '@/lib/session'
 
 const props = defineProps<{ subject: FeishuSubject }>()
-const open = defineModel<boolean>('open', { required: true })
 const owner = computed(() => may('manageRegexGrants'))
 const rules = shallowRef<Page<RegexGrantRule> | null>(null)
 const options = shallowRef<RegexGrantOptions | null>(null)
@@ -101,10 +99,10 @@ async function refresh(offset = rules.value?.offset ?? 0) {
 }
 
 watch(
-  [open, () => props.subject],
-  ([visible]) => {
+  () => props.subject,
+  () => {
     reset()
-    if (visible) void refresh(0)
+    void refresh(0)
   },
   { immediate: true },
 )
@@ -198,18 +196,13 @@ function acted() {
 </script>
 
 <template>
-  <RecordSheet
-    v-model:open="open"
-    wide
-    title="正则授权"
-    :description="`${subjectLabels[subject.subject_type]} · ${subject.name}。所有者保存的规则不走 OA，目录同步后自动授权。`"
-  >
+  <section class="console-panel space-y-4" aria-label="正则规则">
     <ErrorNotice :error="error" />
     <div v-if="notice" role="status" class="rounded-lg border bg-accent p-3 text-sm">
       {{ notice }}
     </div>
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h3 class="font-semibold">规则</h3>
+      <h2 class="font-semibold">正则规则</h2>
       <div class="flex gap-2">
         <Button type="button" size="sm" variant="outline" :disabled="busy" @click="refresh()"
           >刷新状态</Button
@@ -386,7 +379,7 @@ function acted() {
         />
       </template>
     </section>
-  </RecordSheet>
+  </section>
   <ActionDialog
     v-if="action"
     v-model:open="actionOpen"

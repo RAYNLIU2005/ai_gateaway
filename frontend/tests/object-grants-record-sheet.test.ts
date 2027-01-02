@@ -54,7 +54,10 @@ describe('ObjectGrants', () => {
       previous: vi.fn(),
       next: vi.fn(),
     })
-    const wrapper = mount(ObjectGrants, { props: { object } })
+    const wrapper = mount(ObjectGrants, {
+      props: { object },
+      global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    })
     const request = mocks.usePage.mock.calls[0]?.[1].objectGrants
 
     expect(request?.()).toEqual({

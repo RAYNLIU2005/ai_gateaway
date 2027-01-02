@@ -22,11 +22,11 @@ export function useSqlRequestFilter() {
   const route = useRoute()
   const router = useRouter()
   return computed<SqlRequestFilters>({
-    get: () => {
+    get: (previous) => {
       const chatType = queryValue(route.query.chat_type)
       const normalizedChatType: SqlRequestFilters['chat_type'] =
         chatType === 'group' || chatType === 'p2p' ? chatType : ''
-      return {
+      const filters: SqlRequestFilters = {
         status: queryValue(route.query.status) || undefined,
         started_at: queryValue(route.query.started_at) || undefined,
         ended_at: queryValue(route.query.ended_at) || undefined,
@@ -39,6 +39,12 @@ export function useSqlRequestFilter() {
         chat_type: normalizedChatType,
         error_code: queryValue(route.query.error_code),
       }
+      return previous &&
+        (Object.keys(filters) as (keyof SqlRequestFilters)[]).every(
+          (key) => filters[key] === previous[key],
+        )
+        ? previous
+        : filters
     },
     set: (value) => {
       void router.replace({

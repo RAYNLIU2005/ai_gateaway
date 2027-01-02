@@ -200,6 +200,7 @@ class FeishuSubjectPatch(Input):
 
 class FeishuSubject(UpdatedRecord):
     active_objects: int = 0
+    grant_sources: int | None = None
     last_request_at: datetime | None = None
     subject_type: SubjectType
     subject_id: str

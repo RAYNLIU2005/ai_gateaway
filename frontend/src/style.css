@@ -2,7 +2,9 @@
 @import 'tw-animate-css';
 
 @theme inline {
-  --font-sans: Inter, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
+  --font-sans:
+    Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
+    sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -42,7 +44,10 @@
     @apply border-border;
   }
   body {
-    @apply min-w-80 bg-background font-sans text-foreground antialiased;
+    @apply min-w-80 bg-background font-sans text-foreground;
+    font-size: 14px;
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
   }
   button:not(:disabled),
   [role='checkbox']:not([disabled]) {
@@ -359,4 +364,74 @@ dialog {
   font-size: 12px;
   font-weight: 500;
   color: #69788d;
+}
+
+.console-detail-tag {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  background: #eaf2ff;
+  color: #245bd0;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.console-detail-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.console-detail-fields {
+  display: grid;
+  grid-template-columns: minmax(90px, 135px) minmax(0, 1fr);
+  gap: 8px 12px;
+  font-size: 13px;
+}
+.console-detail-fields dt {
+  color: #54647c;
+}
+.console-detail-fields dd {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1100px) {
+  .console-detail-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.console-back {
+  display: inline-block;
+  margin-bottom: 5px;
+  color: #54647c;
+  font-size: 13px;
+}
+.console-back:hover {
+  color: var(--primary);
+}
+.console-detail-tabs a {
+  display: inline-block;
+  padding: 9px 3px;
+  border-bottom: 2px solid transparent;
+  color: #54647c;
+  font-weight: 600;
+}
+.console-detail-tabs a:hover,
+.console-detail-tabs a[aria-current='page'] {
+  color: var(--primary);
+}
+.console-detail-tabs a[aria-current='page'] {
+  border-color: var(--primary);
+}
+
+.console-table-preview {
+  padding: 12px 20px 16px;
+}
+.console-table-preview > :first-child {
+  border: 0;
+  padding-inline: 0;
+}
+.console-table-preview .panel-placeholder {
+  min-height: 96px;
+  background: #f8fafc;
+  border-radius: 9px;
 }

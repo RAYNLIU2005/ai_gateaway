@@ -193,6 +193,21 @@ watch(
   { immediate: true },
 )
 watch(
+  () => route.query.regex_approval_id,
+  (id) => {
+    if (typeof id === 'string' && id) {
+      mode.value = 'regex'
+      regexRecord.open(id)
+    } else regexRecord.close()
+  },
+  { immediate: true },
+)
+function closeRegexDetails() {
+  regexRecord.close()
+  if (route.query.regex_approval_id)
+    void router.replace({ query: { ...route.query, regex_approval_id: undefined } })
+}
+watch(
   () => route.query.apply,
   (apply) => {
     if (apply === '1' && route.name === 'approvals' && canApply.value) startApply()
@@ -383,7 +398,7 @@ function decided() {
     :fields="regexFields"
     @update:open="
       (value) => {
-        if (!value) regexRecord.close()
+        if (!value) closeRegexDetails()
       }
     "
   >

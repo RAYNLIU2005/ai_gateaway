@@ -10,7 +10,7 @@ from .. import schemas as s
 from ..errors import ApiError, found
 from ..feishu.app_secret import open_app_secret
 from ..feishu.contacts import FeishuContactClient
-from ..models import FeishuSubject, GroupParticipant, ObjectGrant, SqlRequest
+from ..models import FeishuSubject, GroupParticipant, ObjectGrant, RegexGrantSource, SqlRequest
 from .common import (
     Editor,
     Limit,
@@ -40,14 +40,15 @@ def subjects(
     search: SubjectSearch = "",
     record_id: SubjectFilter = None,
 ):
+    subject_grants = (
+        ObjectGrant.subject_type == FeishuSubject.subject_type,
+        ObjectGrant.subject_id == FeishuSubject.subject_id,
+        ObjectGrant.revoked_at.is_(None),
+    )
     grants = (
         select(func.count())
         .select_from(ObjectGrant)
-        .where(
-            ObjectGrant.subject_type == FeishuSubject.subject_type,
-            ObjectGrant.subject_id == FeishuSubject.subject_id,
-            ObjectGrant.revoked_at.is_(None),
-        )
+        .where(*subject_grants)
         .correlate(FeishuSubject)
         .scalar_subquery()
     )
@@ -75,7 +76,24 @@ def subjects(
     if subject_type is not None:
         query = query.where(FeishuSubject.subject_type == subject_type)
     if record_id is not None:
-        query = query.where(FeishuSubject.subject_id == record_id)
+        manual = (
+            select(func.count())
+            .select_from(ObjectGrant)
+            .where(*subject_grants, ObjectGrant.manual_source.is_(True))
+            .correlate(FeishuSubject)
+            .scalar_subquery()
+        )
+        regex = (
+            select(func.count())
+            .select_from(RegexGrantSource)
+            .join(ObjectGrant, ObjectGrant.id == RegexGrantSource.grant_id)
+            .where(*subject_grants)
+            .correlate(FeishuSubject)
+            .scalar_subquery()
+        )
+        query = query.add_columns((manual + regex).label("grant_sources")).where(
+            FeishuSubject.subject_id == record_id
+        )
     if term := search.strip():
         keyword = func.lower(term)
         query = query.where(

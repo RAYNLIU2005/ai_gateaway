@@ -96,6 +96,8 @@
 
 管理员详情接口只在拥有相应记录读取权限的会话下返回。SQL 原文需要 `owner` 角色，读取行为会写审计。所有管理列表默认服务端分页。
 
+对象目录可按 `schema` 和 `object_name` 精确定位。权限变更列表同时传这两个参数时，只显示能通过授权记录、审批对象清单或审计事件所含授权 ID 归属至该对象的事件。
+
 审批列表支持 `view=pending|synced|rejected|sync_error`，按网关处理状态和 OA 同步错误在分页前筛选。`GET /api/admin/regex-grant-rules` 返回跨主体的分页规则列表，使用与主体规则列表相同的管理读取权限。
 
 SQL 请求列表的 `status=execution_error` 汇总 `failed`、`timed_out`、`cancelled`。`status=exception` 还包括 `denied`。

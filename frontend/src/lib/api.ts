@@ -6,6 +6,7 @@ import type {
   PageQuery,
   CollectionPage,
   CatalogSettings,
+  ObjectRef,
   CatalogSettingsUpdate,
   Identifier,
   DetailCollection,
@@ -219,6 +220,10 @@ export function list<K extends Collection>(
   if (query.request_id) params.set('request_id', query.request_id)
   if (query.record_id) params.set('record_id', query.record_id)
   if (collection === 'audit-events') params.set('exclude_sql_execution', 'true')
+  if (collection === 'permission-changes' && query.history_object) {
+    params.set('schema', query.history_object.schema)
+    params.set('object_name', query.history_object.object_name)
+  }
   if (collection === 'object-catalog' || collection === 'subject-object-catalog') {
     if (query.catalog_search) params.set('search', query.catalog_search)
     if (query.catalog_schema) params.set('schema', query.catalog_schema)
@@ -369,6 +374,11 @@ export const adminApi = {
   login: (body: LoginInput, signal?: AbortSignal) =>
     request<SessionResponse>('/auth/login', { method: 'POST', body, signal }),
   logout: (csrf: string) => mutate('POST', '/auth/logout', csrf),
+  catalogObject: ({ schema, object_name }: ObjectRef, signal?: AbortSignal) =>
+    request<CollectionPage<'object-catalog'>>(
+      `/object-catalog?${new URLSearchParams({ schema, object_name, limit: '1' })}`,
+      { signal },
+    ),
   catalogSettings: (signal?: AbortSignal) =>
     request<CatalogSettings>('/object-catalog/settings', { signal }),
   updateCatalogSettings: (body: CatalogSettingsUpdate, csrf: string, signal?: AbortSignal) =>

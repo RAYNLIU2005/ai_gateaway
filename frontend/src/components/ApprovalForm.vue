@@ -32,7 +32,7 @@ import {
 
 const open = defineModel<boolean>('open', { required: true })
 type ApprovalMode = 'objects' | 'regex'
-const props = defineProps<{ initialMode?: ApprovalMode }>()
+const props = defineProps<{ initialMode?: ApprovalMode; initialSubject?: FeishuSubject }>()
 const emit = defineEmits<{ saved: [mode: ApprovalMode] }>()
 const mode = ref<ApprovalMode>('objects')
 const subjectKind = ref<SubjectType>('person')
@@ -67,9 +67,9 @@ const objectColumns: Column<RegistryObject>[] = [
 ]
 function reset() {
   mode.value = props.initialMode ?? 'objects'
-  subjectKind.value = 'person'
+  subjectKind.value = props.initialSubject?.subject_type ?? 'person'
   Object.assign(form, { app_id: '', schema: '', pattern: '', reason: '' })
-  subject.value = null
+  subject.value = props.initialSubject?.subject_type === 'person' ? props.initialSubject : null
   selectingSubject.value = false
   objects.value = []
   errors.value = {}
@@ -78,7 +78,8 @@ watch(open, (value) => {
   if (value) reset()
 })
 watch([mode, subjectKind], () => {
-  subject.value = null
+  const allowedType = mode.value === 'regex' ? subjectKind.value : 'person'
+  subject.value = props.initialSubject?.subject_type === allowedType ? props.initialSubject : null
   selectingSubject.value = false
   errors.value = {}
 })

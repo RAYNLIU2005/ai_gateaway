@@ -5,13 +5,16 @@ import { afterEach, expect, it, vi } from 'vitest'
 import GrantedSubjectObjects from '@/components/GrantedSubjectObjects.vue'
 import type { GrantedSubjectObject } from '@/lib/contracts'
 
-vi.mock('@/lib/session', () => ({
-  session: {
-    identity: { value: { id: 'owner', role: 'owner' } },
-    read: (operation: () => Promise<unknown>) => operation(),
-  },
-  may: () => true,
-}))
+vi.mock('@/lib/session', async () => {
+  const { ref } = await import('vue')
+  return {
+    session: {
+      identity: ref({ id: 'owner', role: 'owner' }),
+      read: (operation: () => Promise<unknown>) => operation(),
+    },
+    may: () => true,
+  }
+})
 
 const subject = {
   subject_type: 'group',
@@ -54,8 +57,14 @@ it('searches across pages, resets pagination and selection, and clears the searc
   })
   vi.stubGlobal('fetch', fetch)
   const wrapper = mount(GrantedSubjectObjects, {
-    props: { open: true, subject },
-    global: { stubs: { RecordSheet: { template: '<div><slot /></div>' }, ActionDialog: true } },
+    props: { subject },
+    global: {
+      stubs: {
+        RouterLink: { template: '<a><slot /></a>' },
+        RecordSheet: { template: '<div><slot /></div>' },
+        ActionDialog: true,
+      },
+    },
   })
   const button = (text: string) => wrapper.findAll('button').find((item) => item.text() === text)!
   const input = wrapper.get('input[type="search"]')
@@ -100,11 +109,12 @@ it('searches across pages, resets pagination and selection, and clears the searc
     await flushPromises()
     expect(fetch.mock.lastCall?.[0]).toBe(`${path}?limit=100&offset=0&search=not_found`)
 
-    await wrapper.setProps({ open: false })
-    await wrapper.setProps({ open: true })
+    await wrapper.setProps({ subject: { ...subject, subject_id: 'oc_another' } })
     await flushPromises()
     expect(input.element).toHaveProperty('value', '')
-    expect(fetch.mock.lastCall?.[0]).toBe(`${path}?limit=100&offset=0`)
+    expect(fetch.mock.lastCall?.[0]).toBe(
+      `${path.replace('oc_fixture', 'oc_another')}?limit=100&offset=0`,
+    )
   } finally {
     wrapper.unmount()
   }

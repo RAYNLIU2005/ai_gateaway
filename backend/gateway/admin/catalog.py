@@ -54,9 +54,14 @@ def objects(
     search: CatalogSearch = "",
     schema_name: CatalogSchema = "",
     kind: s.CatalogKind | None = None,
+    object_name: Annotated[
+        str | None, Query(min_length=1, max_length=63, pattern=r"^[^\x00]+$")
+    ] = None,
 ):
     require(admin, *RECORD_READ_ROLES)
-    return read_catalog(request, limit, offset, search, schema_name, kind=kind)
+    return read_catalog(
+        request, limit, offset, search, schema_name, kind=kind, object_name=object_name
+    )
 
 
 def read_catalog(
@@ -69,6 +74,7 @@ def read_catalog(
     grant_status: s.CatalogGrantStatus = "all",
     *,
     kind: s.CatalogKind | None = None,
+    object_name: str | None = None,
 ):
     source = sql.SQL("direct_grant_catalog")
     scope_params: tuple[str, ...] = ()
@@ -91,6 +97,9 @@ def read_catalog(
     elif grant_status == "ungranted":
         where += sql.SQL(" AND NOT granted")
     params = (*scope_params, schema_filter, schema_filter, term, term)
+    if object_name is not None:
+        where += sql.SQL(" AND object_name = %s")
+        params = (*params, object_name)
     if kind is not None:
         where += sql.SQL(" AND kind = %s")
         params = (*params, kind)

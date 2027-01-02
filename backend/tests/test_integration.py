@@ -1412,6 +1412,17 @@ def test_direct_object_grants(env: Environment) -> None:
         assert grants() == []
         first = pilot.post(route, payload).json()
         assert first["created"] == 2 and first["existing"] == 0 and first["audit_event_id"]
+        summary = pilot.get(f"feishu-subjects?record_id={subject}&subject_type=person")["items"][0]
+        assert summary["active_objects"] == summary["grant_sources"] == 2
+        exact = pilot.get("object-catalog?schema=pilot&object_name=orders")
+        assert exact["total"] == 1 and exact["items"][0]["object_name"] == "orders"
+        assert pilot.get("object-catalog?schema=pilot&object_name=order")["total"] == 0
+        changes = pilot.get(
+            f"permission-changes?subject_type=person&subject_id={subject}"
+            "&schema=pilot&object_name=orders"
+        )["items"]
+        assert [change["action"] for change in changes] == ["grant.direct_created"]
+        assert pilot.get("permission-changes?schema=pilot&object_name=missing")["total"] == 0
         second_grant = pilot.post(route, payload).json()
         assert second_grant["created"] == 0 and second_grant["existing"] == 2
         picker = f"feishu-subjects/person/{subject}/object-catalog"

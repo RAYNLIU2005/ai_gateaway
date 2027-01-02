@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import type { CatalogGrant, ObjectRef, SubjectType } from '@/lib/contracts'
 import {
@@ -58,7 +59,19 @@ const columns: Column<CatalogGrant>[] = [
     <template #cell="{ column, item }">
       <template v-if="column.key === 'subject'">
         <div class="whitespace-normal break-all">
-          {{ subjectLabels[item.subject_type] }} · {{ registeredSubjectDisplayName(item) }}
+          {{ subjectLabels[item.subject_type] }} ·
+          <RouterLink
+            class="console-link"
+            :to="{
+              name: 'feishu-subjects',
+              query: {
+                record_id: item.subject_id,
+                subject_type: item.subject_type,
+                tab: 'permissions',
+              },
+            }"
+            >{{ registeredSubjectDisplayName(item) }}</RouterLink
+          >
         </div>
         <div class="font-mono text-xs whitespace-normal break-all text-muted-foreground">
           {{ item.subject_id }}

@@ -144,6 +144,8 @@ def permission_changes(
     offset: Offset = 0,
     subject_id: PermissionSearch | None = None,
     subject_type: s.SubjectType | None = None,
+    schema_name: CatalogSchema = "",
+    object_name: PermissionSearch | None = None,
 ):
     require(admin, *RECORD_READ_ROLES)
     query = audit_summary_query().where(AuditEvent.action.in_(PERMISSION_ACTIONS))
@@ -170,6 +172,22 @@ def permission_changes(
         )
     elif subject_id or subject_type:
         raise ApiError(422, "incomplete_subject", "Both subject fields are required")
+    if schema_name and object_name:
+        grant_ids = select(ObjectGrant.id).where(
+            ObjectGrant.schema == schema_name, ObjectGrant.object_name == object_name
+        )
+        approval_ids = select(Approval.id).where(
+            Approval.objects.contains([{"schema": schema_name, "object_name": object_name}])
+        )
+        query = query.where(
+            or_(
+                AuditEvent.resource.in_(grant_ids),
+                AuditEvent.resource.in_(approval_ids),
+                grant_ids.where(AuditEvent.details["grant_ids"].has_key(ObjectGrant.id)).exists(),
+            )
+        )
+    elif schema_name or object_name:
+        raise ApiError(422, "incomplete_object", "Both object fields are required")
     return list_page(request, query, limit, offset)
 
 

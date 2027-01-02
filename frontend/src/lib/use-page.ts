@@ -17,6 +17,7 @@ import type {
   CollectionPage,
   Collections,
   ObjectGrantFilter,
+  ObjectRef,
   GrantSubject,
   GrantCatalogFilter,
   Page,
@@ -57,6 +58,7 @@ export function usePage<K extends Collection>(
     subjectSearch?: MaybeRefOrGetter<string>
     enabled?: MaybeRefOrGetter<boolean>
     objectGrants?: MaybeRefOrGetter<ObjectGrantFilter | undefined>
+    historyObject?: MaybeRefOrGetter<ObjectRef | undefined>
   } = {},
 ): PageSource<Collections[K], CollectionPage<K>> {
   const page: ShallowRef<CollectionPage<K> | null> = shallowRef(null)
@@ -79,6 +81,7 @@ export function usePage<K extends Collection>(
   const objectGrants = computed(() => toValue(options.objectGrants))
   const subjectType = computed(() => toValue(options.subjectType))
   const subjectSearch = computed(() => toValue(options.subjectSearch)?.trim())
+  const historyObject = computed(() => toValue(options.historyObject))
   const enabled = computed(() => toValue(options.enabled) ?? true)
   const pageSize = ref(20)
   const limit = computed(() => toValue(options.limit) ?? pageSize.value)
@@ -118,6 +121,7 @@ export function usePage<K extends Collection>(
               subject_type: subjectType.value,
               subject_search: subjectSearch.value,
               object_grants: objectGrants.value,
+              history_object: historyObject.value,
             },
             pending.signal,
           ),
@@ -155,6 +159,7 @@ export function usePage<K extends Collection>(
       permissionFilter,
       sqlRequestFilter,
       objectGrants,
+      historyObject,
       subjectType,
       subjectSearch,
       enabled,

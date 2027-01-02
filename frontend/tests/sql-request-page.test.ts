@@ -26,6 +26,7 @@ vi.mock('@/lib/use-record-detail', () => ({
     isOpen: ref(true),
     loading: ref(false),
     fault: ref(null),
+    close: vi.fn(),
   }),
 }))
 

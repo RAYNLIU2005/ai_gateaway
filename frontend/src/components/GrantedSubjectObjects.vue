@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
+import { RouterLink } from 'vue-router'
+import RecordSheet from '@/components/RecordSheet.vue'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import FieldControl from '@/components/FieldControl.vue'
-import RecordSheet from '@/components/RecordSheet.vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { adminApi } from '@/lib/api'
@@ -14,26 +15,29 @@ import { usePage } from '@/lib/use-page'
 import { objectLabel } from '@/lib/validation'
 
 const props = defineProps<{ subject: FeishuSubject }>()
-const open = defineModel<boolean>('open', { required: true })
 const keyword = ref('')
 const appliedSearch = ref('')
 const canRevoke = computed(() => may('revokeGrant'))
-type Revocation = { row: GrantedSubjectObject } | { ids: GrantedSubjectObject['id'][] }
+type Revocation =
+  { row: GrantedSubjectObject; directOnly?: boolean } | { ids: GrantedSubjectObject['id'][] }
 const revoking = shallowRef<Revocation | null>(null)
 const selection = ref(new Set<GrantedSubjectObject['id']>())
 const revokeOpen = ref(false)
+const sourceRow = shallowRef<GrantedSubjectObject | null>(null)
 const notice = ref('')
-watch([open, () => props.subject], () => {
-  clearSearch()
-  revokeOpen.value = false
-  revoking.value = null
-  notice.value = ''
-  selection.value.clear()
-})
+watch(
+  () => props.subject,
+  () => {
+    clearSearch()
+    revokeOpen.value = false
+    revoking.value = null
+    notice.value = ''
+    selection.value.clear()
+  },
+)
 const grants = usePage('subject-object-grants', {
   grantSubject: () => props.subject,
   grantSearch: appliedSearch,
-  enabled: open,
 })
 const pageItems = computed(() => grants.page.value?.items ?? [])
 const pageChecked = computed(() => {
@@ -84,6 +88,16 @@ async function revoke(signal: AbortSignal) {
   const target = revoking.value
   if (!target) return false
   const { subject_type, subject_id } = props.subject
+  if ('row' in target && target.directOnly) {
+    const version = target.row.updated_at
+    if (!version) return false
+    await session.change(
+      (csrf) => adminApi.removeDirect(target.row.id, version, csrf, signal),
+      signal,
+      'revokeGrant',
+    )
+    return
+  }
   await session.change(
     (csrf) =>
       'row' in target
@@ -96,10 +110,15 @@ async function revoke(signal: AbortSignal) {
 
 function revoked() {
   const target = revoking.value
+  sourceRow.value = null
   revoking.value = null
   selection.value.clear()
   notice.value =
-    target && 'ids' in target ? `所选 ${target.ids.length} 条授权已移除。` : '对象授权已移除。'
+    target && 'ids' in target
+      ? `所选 ${target.ids.length} 条授权已移除。`
+      : target?.directOnly
+        ? '直接来源已移除，正则来源保留。'
+        : '对象授权已移除。'
   void grants.reload()
 }
 
@@ -110,17 +129,14 @@ const revokeDescription = computed(() => {
     return `移除 ${subjectLabels[props.subject.subject_type]}「${props.subject.name}」所选的 ${target.ids.length} 条授权。所选对象的全部授权来源将撤销，扫描不会自动加回。其他授权和历史记录保留。`
   }
   const row = target.row
+  if (target.directOnly)
+    return `移除 ${objectLabel(row)} 的直接授权后，仍保留 ${row.regex_rule_ids.length} 个正则来源，对象权限继续生效。`
   return `移除 ${props.subject.name} 对 ${objectLabel(row)} 的授权。撤销该主体和对象的全部来源，扫描不会自动加回。其他对象和历史记录保留。`
 })
 </script>
 
 <template>
-  <RecordSheet
-    v-model:open="open"
-    wide
-    title="已授权对象"
-    :description="`${subjectLabels[subject.subject_type]} · ${subject.name}。列出未撤销且仍在登记清单中的共享对象授权。${subject.subject_type === 'person' ? '共享身份的实际授权来源请查看「跨应用权限」。' : ''}`"
-  >
+  <section class="console-panel space-y-4" aria-label="有效对象权限">
     <p
       v-if="notice"
       role="status"
@@ -154,7 +170,7 @@ const revokeDescription = computed(() => {
       >
     </form>
     <DataTable
-      label="有效授权"
+      label="有效对象权限"
       :empty="
         appliedSearch ? '没有匹配的已授权对象，请调整或清除搜索。' : '此主体没有已授权的对象。'
       "
@@ -173,6 +189,15 @@ const revokeDescription = computed(() => {
           >批量移除（{{ selection.size }}）</Button
         >
       </template>
+      <template #cell="{ column, item }">
+        <RouterLink
+          v-if="column.key === 'object_name'"
+          class="console-link"
+          :to="{ name: 'objects', query: { schema: item.schema, object_name: item.object_name } }"
+          >{{ item.object_name }}</RouterLink
+        >
+        <template v-else>{{ column.value?.(item) ?? '—' }}</template>
+      </template>
       <template v-if="canRevoke" #actionsHeader>
         <div class="flex items-center justify-center gap-2">
           <Checkbox
@@ -183,8 +208,9 @@ const revokeDescription = computed(() => {
           <span>操作</span>
         </div>
       </template>
-      <template v-if="canRevoke" #actions="{ item }">
+      <template #actions="{ item }">
         <Checkbox
+          v-if="canRevoke"
           class="self-center"
           :model-value="selection.has(item.id)"
           :aria-label="`选择 ${objectLabel(item)} 的授权`"
@@ -194,21 +220,81 @@ const revokeDescription = computed(() => {
           type="button"
           size="sm"
           variant="ghost"
-          class="text-destructive"
-          @click="startRevoke({ row: item })"
-          >移除授权</Button
+          class="console-link"
+          @click="sourceRow = item"
+          >查看来源</Button
         >
       </template>
     </DataTable>
+    <RecordSheet
+      :open="!!sourceRow"
+      title="授权来源"
+      :description="sourceRow ? `${subject.name} · ${objectLabel(sourceRow)}` : ''"
+      @update:open="
+        (value) => {
+          if (!value) sourceRow = null
+        }
+      "
+    >
+      <template v-if="sourceRow">
+        <ul class="space-y-2 text-sm" aria-label="当前来源">
+          <li v-if="sourceRow.manual_source && sourceRow.approval_id">
+            <RouterLink
+              class="console-link"
+              :to="{ name: 'approvals', query: { approval_id: sourceRow.approval_id } }"
+              >审批授权 →</RouterLink
+            >
+          </li>
+          <li v-else-if="sourceRow.manual_source" class="flex items-center justify-between gap-2">
+            <span>直接授权</span>
+            <Button
+              v-if="canRevoke && sourceRow.updated_at && sourceRow.regex_rule_ids.length"
+              size="sm"
+              variant="outline"
+              @click="startRevoke({ row: sourceRow, directOnly: true })"
+              >移除直接来源</Button
+            >
+          </li>
+          <li v-for="rule in sourceRow.regex_rule_ids" :key="rule">
+            <RouterLink
+              class="console-link"
+              :to="{
+                name: 'feishu-subjects',
+                query: {
+                  record_id: subject.subject_id,
+                  subject_type: subject.subject_type,
+                  tab: 'regex',
+                },
+              }"
+              >正则规则 {{ rule }}</RouterLink
+            >
+          </li>
+        </ul>
+        <p class="console-note">最后一个有效来源移除后，对象权限才会失效。</p>
+        <Button
+          v-if="canRevoke"
+          variant="outline"
+          class="text-destructive"
+          @click="startRevoke({ row: sourceRow })"
+          >移除对象全部授权</Button
+        >
+      </template>
+    </RecordSheet>
     <ActionDialog
-      v-if="open && canRevoke"
+      v-if="canRevoke"
       v-model:open="revokeOpen"
-      :title="revoking && 'ids' in revoking ? '批量移除对象授权' : '移除对象授权'"
+      :title="
+        revoking && 'ids' in revoking
+          ? '批量移除对象授权'
+          : revoking?.directOnly
+            ? '撤销影响预览'
+            : '移除对象授权'
+      "
       :description="revokeDescription"
       submit-label="确认移除"
       destructive
       :submit="revoke"
       @saved="revoked"
     />
-  </RecordSheet>
+  </section>
 </template>

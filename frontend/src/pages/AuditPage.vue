@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { ArrowUpRight } from '@lucide/vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import DetailState from '@/components/DetailState.vue'
@@ -17,6 +17,7 @@ import { useRecordDetail } from '@/lib/use-record-detail'
 import { useRequestFilter } from '@/lib/use-request-filter'
 
 const route = useRoute()
+const router = useRouter()
 const requestId = useRequestFilter()
 const permissionHistory = computed(
   () => route.name === 'permission-history' || route.query.category === 'permissions',
@@ -33,9 +34,27 @@ const records = usePage(collection, {
       ? route.query.subject_type
       : undefined,
   filter: () => (permissionHistory.value ? '' : requestId.value),
+  historyObject: () =>
+    permissionHistory.value &&
+    typeof route.query.schema === 'string' &&
+    typeof route.query.object_name === 'string'
+      ? { schema: route.query.schema, object_name: route.query.object_name }
+      : undefined,
 })
 const record = useRecordDetail(collection)
 const { item: selected, isOpen, loading, fault } = record
+watch(
+  [collection, () => route.query.event_id],
+  ([, id]) => {
+    if (typeof id === 'string' && id) record.open(id)
+    else record.close()
+  },
+  { immediate: true },
+)
+function closeDetail() {
+  record.close()
+  if (route.query.event_id) void router.replace({ query: { ...route.query, event_id: undefined } })
+}
 const actorLabel = (row: AuditEventSummary) =>
   `${actorTypeLabels[row.actor_type] ?? actorTypeLabels.unknown} · ${actorDisplayName(row)}`
 const columns: Column<AuditEventSummary>[] = [
@@ -81,9 +100,9 @@ const fields = computed(() => {
 
   <RouterLink
     class="console-link"
-    v-if="permissionHistory && route.query.subject_id"
+    v-if="permissionHistory && (route.query.subject_id || route.query.object_name)"
     :to="{ name: 'permission-history' }"
-    >当前仅显示可追溯至该主体的变更 · 查看全部</RouterLink
+    >清除关联范围 · 查看全部</RouterLink
   >
   <RequestFilter v-if="!permissionHistory" v-model="requestId" />
   <DataTable
@@ -122,7 +141,7 @@ const fields = computed(() => {
     :title="permissionHistory ? '权限变更详情' : '审计事件详情'"
     description="查看服务端记录的事件元数据与脱敏详情。"
     :fields="fields"
-    @update:open="(value) => !value && record.close()"
+    @update:open="(value) => !value && closeDetail()"
   >
     <DetailState :loading="loading" :error="fault" @retry="record.reload()" />
     <template #actions
