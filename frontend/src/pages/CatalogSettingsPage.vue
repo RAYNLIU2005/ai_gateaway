@@ -121,8 +121,8 @@ onScopeDispose(() => controller.abort())
 
 <template>
   <PageTitle
-    eyebrow="后台配置"
-    title="全局配置"
+    eyebrow="系统设置"
+    title="全局设置"
     description="排除无需在对象目录展示的 Schema。规则会应用于目录和后台扫描；成功同步后撤回仅由正则规则支撑的授权，保留对象登记和人工授权。"
   >
     <template #actions>

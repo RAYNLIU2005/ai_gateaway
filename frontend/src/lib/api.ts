@@ -150,6 +150,8 @@ const summaries: { [K in Collection]?: readonly (keyof Collections[K])[] } = {
     'app_id',
     'app_name',
     'sender_name',
+    'subject_key',
+    'subject_name',
     'chat_type',
     'status',
     'error_code',
@@ -210,6 +212,17 @@ export function list<K extends Collection>(
     if (query.catalog_schema) params.set('schema', query.catalog_schema)
   }
   if (collection === 'object-catalog' && query.catalog_kind) params.set('kind', query.catalog_kind)
+  if (collection === 'gateway-apps' && query.catalog_search)
+    params.set('search', query.catalog_search)
+  if (
+    collection === 'approvals' ||
+    collection === 'regex-approvals' ||
+    collection === 'permission-changes'
+  ) {
+    if (query.subject_search) params.set('subject_id', query.subject_search)
+    if (query.subject_type) params.set('subject_type', query.subject_type)
+    if (query.pending) params.set('pending', 'true')
+  }
   if (collection === 'feishu-subjects') {
     if (query.subject_type) params.set('subject_type', query.subject_type)
     if (query.subject_search) params.set('search', query.subject_search)
@@ -223,7 +236,22 @@ export function list<K extends Collection>(
   }
   if (collection === 'sql-requests' && query.sql_request_filter) {
     const { app_id, chat_type, error_code } = query.sql_request_filter
-    if (app_id) params.set('app_id', app_id)
+    if (app_id) {
+      params.set('app_id', app_id)
+      params.set('exact_app', 'true')
+    }
+    for (const key of [
+      'status',
+      'started_at',
+      'ended_at',
+      'object_ref',
+      'subject_key',
+      'sender_key',
+      'category',
+    ] as const) {
+      const value = query.sql_request_filter[key]
+      if (value) params.set(key, value)
+    }
     if (chat_type) params.set('chat_type', chat_type)
     if (error_code) params.set('error_code', error_code)
   }
@@ -458,6 +486,14 @@ export const adminApi = {
       `/feishu-subjects/${type}/${part(id)}/object-grants/revoke`,
       csrf,
       { grant_ids: grantIds },
+      signal,
+    ),
+  removeDirect: (id: Identifier, updated: string, csrf: string, signal?: AbortSignal) =>
+    mutate(
+      'DELETE',
+      `/object-grants/${part(id)}/direct-source?${new URLSearchParams({ expected_update: updated })}`,
+      csrf,
+      undefined,
       signal,
     ),
   revokeGrant: (id: Identifier, csrf: string, signal?: AbortSignal) =>

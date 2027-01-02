@@ -225,7 +225,8 @@ describe('dashboard and configuration pages', () => {
     })
     const wrapper = mountPage(DashboardPage)
     await flushPromises()
-    expect(wrapper.text()).toContain('首页')
+    expect(wrapper.text()).toContain('运行概览')
+    expect(wrapper.text()).toContain('策略与权限拒绝')
     expect(wrapper.text()).toContain('没有可归属')
     const vm = wrapper.vm as unknown as { refresh: number; range: string }
     vm.refresh++

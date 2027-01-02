@@ -39,7 +39,7 @@ async function logout() {
 </script>
 
 <template>
-  <SidebarProvider v-if="identity" class="min-w-0" style="--sidebar-width: 15rem">
+  <SidebarProvider v-if="identity" class="min-w-0" style="--sidebar-width: 13.75rem">
     <AppSidebar />
     <SidebarInset class="min-w-0 bg-transparent">
       <header
@@ -47,12 +47,14 @@ async function logout() {
       >
         <div class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground sm:gap-3">
           <SidebarTrigger title="切换导航" aria-label="切换导航" />
-          <span class="hidden sm:inline">{{ section?.label }}</span><span
+          <span class="hidden sm:inline">{{ section?.label || '应用接入' }}</span><span
             aria-hidden="true"
             class="hidden sm:inline"
             >/</span
           >
-          <span class="truncate font-medium text-foreground">{{ page || '管理控制台' }}</span>
+          <span class="truncate font-medium text-foreground">{{
+            page || (route.name === 'app-categories' ? '应用分类' : '管理控制台')
+          }}</span>
         </div>
         <div class="flex min-w-0 items-center gap-2 sm:gap-3">
           <div class="min-w-0 text-right text-xs leading-tight sm:text-sm">
@@ -68,13 +70,13 @@ async function logout() {
           </Button>
         </div>
       </header>
-      <main
+      <div
         id="main-content"
         class="mx-auto w-full min-w-0 max-w-[100rem] space-y-6 px-3 py-6 sm:px-6 sm:py-8 lg:px-8"
       >
         <ErrorNotice :error="error" title="无法退出登录" />
         <RouterView :key="scope" />
-      </main>
+      </div>
     </SidebarInset>
   </SidebarProvider>
 </template>

@@ -18,9 +18,20 @@ import { useRequestFilter } from '@/lib/use-request-filter'
 
 const route = useRoute()
 const requestId = useRequestFilter()
-const permissionHistory = computed(() => route.query.category === 'permissions')
+const permissionHistory = computed(
+  () => route.name === 'permission-history' || route.query.category === 'permissions',
+)
 const collection = computed(() => (permissionHistory.value ? 'permission-changes' : 'audit-events'))
 const records = usePage(collection, {
+  subjectSearch: () =>
+    permissionHistory.value && typeof route.query.subject_id === 'string'
+      ? route.query.subject_id
+      : '',
+  subjectType: () =>
+    permissionHistory.value &&
+    (route.query.subject_type === 'group' || route.query.subject_type === 'person')
+      ? route.query.subject_type
+      : undefined,
   filter: () => (permissionHistory.value ? '' : requestId.value),
 })
 const record = useRecordDetail(collection)
@@ -53,8 +64,8 @@ const fields = computed(() => {
 
 <template>
   <PageTitle
-    eyebrow="运行与审计"
-    title="审计记录"
+    eyebrow="审计中心"
+    :title="permissionHistory ? '权限变更' : '操作审计'"
     description="查看管理操作、权限变更及其他非 SQL 执行事件。SQL 执行请前往「SQL 执行记录」。"
   />
   <nav class="flex flex-wrap gap-2" aria-label="审计记录类型">
@@ -67,12 +78,18 @@ const fields = computed(() => {
     </Button>
     <Button as-child :variant="permissionHistory ? 'secondary' : 'outline'">
       <RouterLink
-        :to="{ name: 'audit-events', query: { category: 'permissions' } }"
+        :to="{ name: 'permission-history' }"
         :aria-current-value="permissionHistory ? 'page' : 'false'"
         >权限变更</RouterLink
       >
     </Button>
   </nav>
+  <RouterLink
+    class="console-link"
+    v-if="permissionHistory && route.query.subject_id"
+    :to="{ name: 'permission-history' }"
+    >当前仅显示可追溯至该主体的变更 · 查看全部</RouterLink
+  >
   <RequestFilter v-if="!permissionHistory" v-model="requestId" />
   <DataTable
     :label="permissionHistory ? '权限变更事件' : '审计事件'"

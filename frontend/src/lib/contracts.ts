@@ -28,6 +28,7 @@ export interface PageQuery {
   request_id?: string
   record_id?: string
   token_app_id?: string
+  pending?: boolean
   catalog_search?: string
   catalog_schema?: string
   catalog_kind?: CatalogObject['kind']
@@ -118,6 +119,8 @@ export interface CreateFeishuSubject {
   name: string
 }
 export interface FeishuSubject extends CreateFeishuSubject, UpdatedRecord {
+  active_objects?: number
+  last_request_at?: string | null
   created_at: string | null
 }
 export interface SharedPersonalBinding {
@@ -169,6 +172,14 @@ export interface PermissionFilter {
   source?: PermissionSource
 }
 export interface SqlRequestFilter {
+  status?: string
+  started_at?: string
+  ended_at?: string
+  object_ref?: string
+  subject_key?: string
+  sender_key?: string
+  category?: string
+
   app_id?: string
   chat_type?: 'group' | 'p2p'
   error_code?: string
@@ -235,6 +246,8 @@ export interface ApprovalDecision {
   reason: string
 }
 export interface SqlRequestSummary extends UpdatedRecord {
+  subject_name?: string | null
+  subject_key?: string | null
   sender_name?: string | null
   request_id: string
   agent_name: string | null
@@ -248,6 +261,8 @@ export interface SqlRequestSummary extends UpdatedRecord {
   created_at: string
 }
 export interface SqlRequest extends SqlRequestSummary {
+  referenced_objects?: string[]
+  identity_source?: string
   sender_union_id?: string | null
   column_count: number | null
   truncated: boolean | null
@@ -306,6 +321,17 @@ export type DetailCollection = keyof Details
 export type DashboardRange = 'today' | 'yesterday' | 'last_7_days' | 'last_30_days'
 
 export interface Dashboard {
+  start?: string
+  end?: string
+  median_ms?: number | null
+  p95_ms?: number | null
+  usage?: {
+    dimension: 'app' | 'group' | 'person' | 'sender'
+    key: string
+    label: string | null
+    total: number
+  }[]
+
   timezone: string
   granularity: 'hour' | 'day'
   counts: {

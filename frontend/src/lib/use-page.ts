@@ -42,6 +42,7 @@ export function usePage<K extends Collection>(
     filter?: MaybeRefOrGetter<string>
     recordId?: MaybeRefOrGetter<string | undefined>
     tokenAppId?: MaybeRefOrGetter<string | undefined>
+    pending?: MaybeRefOrGetter<boolean>
     catalogSearch?: MaybeRefOrGetter<string>
     catalogSchema?: MaybeRefOrGetter<string>
     catalogKind?: MaybeRefOrGetter<CatalogObject['kind'] | undefined>
@@ -70,6 +71,7 @@ export function usePage<K extends Collection>(
   const grantSearch = computed(() => toValue(options.grantSearch)?.trim())
   const permissionFilter = computed(() => toValue(options.permissionFilter))
   const sqlRequestFilter = computed(() => toValue(options.sqlRequestFilter))
+  const pendingOnly = computed(() => toValue(options.pending))
   const catalogSearch = computed(() => toValue(options.catalogSearch)?.trim())
   const objectGrants = computed(() => toValue(options.objectGrants))
   const subjectType = computed(() => toValue(options.subjectType))
@@ -100,6 +102,7 @@ export function usePage<K extends Collection>(
               request_id: requestId.value || undefined,
               record_id: recordId.value || undefined,
               token_app_id: tokenAppId.value,
+              pending: pendingOnly.value,
               catalog_search: catalogSearch.value,
               catalog_schema: catalogSchema.value,
               catalog_kind: catalogKind.value,
@@ -137,6 +140,7 @@ export function usePage<K extends Collection>(
       requestId,
       recordId,
       tokenAppId,
+      pendingOnly,
       catalogSearch,
       catalogSchema,
       catalogKind,

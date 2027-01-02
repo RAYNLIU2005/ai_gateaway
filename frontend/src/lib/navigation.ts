@@ -1,4 +1,5 @@
 import {
+  ChartColumn,
   Boxes,
   ClipboardCheck,
   Database,
@@ -13,39 +14,45 @@ import {
 
 export const navigation = [
   {
-    label: '运行与审计',
+    label: '运行监控',
     links: [
-      { name: 'dashboard', label: '首页', icon: LayoutDashboard },
-      { name: 'sql-test', label: 'SQL 运行验证', icon: ListChecks, ability: 'useSqlTestConsole' },
+      { name: 'dashboard', label: '运行概览', icon: LayoutDashboard },
       { name: 'sql-requests', label: 'SQL 执行记录', icon: Database },
-      { name: 'audit-events', label: '审计记录', icon: FileClock },
+      { name: 'sql-analytics', label: 'SQL 统计分析', icon: ChartColumn },
     ],
   },
   {
-    label: '权限与审批',
+    label: '访问管理',
     links: [
-      { name: 'permissions', label: '权限记录', icon: ListChecks },
-      { name: 'approvals', label: '审批记录', icon: ClipboardCheck },
-      { name: 'feishu-subjects', label: '飞书主体管理', icon: UsersRound },
-      { name: 'objects', label: '对象目录', icon: Boxes },
+      { name: 'feishu-subjects', label: '群与个人', icon: UsersRound },
+      { name: 'objects', label: '数据对象', icon: Boxes },
+      { name: 'permissions', label: '权限管理', icon: ListChecks },
+      { name: 'approvals', label: '审批中心', icon: ClipboardCheck },
     ],
   },
   {
-    label: '后台配置',
+    label: '应用接入',
     links: [
-      { name: 'administrators', label: '管理员管理', icon: ShieldCheck },
+      { name: 'gateway-apps', label: '应用连接', icon: KeyRound },
+      { name: 'sql-test', label: 'SQL 联调验证', icon: ListChecks, ability: 'useSqlTestConsole' },
+    ],
+  },
+  {
+    label: '审计中心',
+    links: [
+      { name: 'audit-events', label: '操作审计', icon: FileClock },
+      { name: 'permission-history', label: '权限变更', icon: ShieldCheck },
+    ],
+  },
+  {
+    label: '系统设置',
+    links: [
+      { name: 'administrators', label: '管理员', icon: ShieldCheck },
       {
         name: 'catalog-settings',
-        label: '全局配置',
+        label: '全局设置',
         icon: Settings2,
         ability: 'manageCatalogSettings',
-      },
-      { name: 'gateway-apps', label: '飞书应用连接', icon: KeyRound },
-      {
-        name: 'app-categories',
-        label: 'App 分类管理',
-        icon: Settings2,
-        ability: 'manageAppCategories',
       },
     ],
   },

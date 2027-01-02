@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { Plus } from '@lucide/vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import ActionDialog from '@/components/ActionDialog.vue'
 import ApprovalForm from '@/components/ApprovalForm.vue'
@@ -33,9 +33,30 @@ import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
 import { limits, objectLabel, requiredFields, type FieldErrors } from '@/lib/validation'
 
+const route = useRoute()
+const pendingOnly = ref(route.query.pending === '1')
+const selectedSubject = computed(() =>
+  typeof route.query.subject_id === 'string' ? route.query.subject_id : '',
+)
+const subjectScope = {
+  subjectSearch: selectedSubject,
+  subjectType: (): 'person' | 'group' | undefined =>
+    route.query.subject_type === 'person'
+      ? 'person'
+      : route.query.subject_type === 'group'
+        ? 'group'
+        : undefined,
+  pending: pendingOnly,
+}
 const mode = ref<'objects' | 'regex'>('objects')
-const records = usePage('approvals', { enabled: computed(() => mode.value === 'objects') })
-const regexRecords = usePage('regex-approvals', { enabled: computed(() => mode.value === 'regex') })
+const records = usePage('approvals', {
+  ...subjectScope,
+  enabled: computed(() => mode.value === 'objects'),
+})
+const regexRecords = usePage('regex-approvals', {
+  ...subjectScope,
+  enabled: computed(() => mode.value === 'regex'),
+})
 const regexRecord = useRecordDetail('regex-approvals')
 const regexOAStatus = (row: RegexApprovalSummary) =>
   oaStatusLabel(
@@ -88,7 +109,6 @@ const regexFields = computed(() => {
     : []
 })
 
-const route = useRoute()
 const router = useRouter()
 const canApply = computed(() => may('applyGrant'))
 const canDecide = computed(() => may('decideApproval'))
@@ -220,14 +240,20 @@ function decided() {
 
 <template>
   <PageTitle
-    eyebrow="权限与审批"
-    title="审批记录"
+    eyebrow="访问管理"
+    title="审批中心"
     description="申请和审批的是群或私聊用户的对象访问权限，而不是单条 SQL。只有服务端批准并写入授权后，权限才可用于执行。"
   >
     <template v-if="canApply" #actions
       ><Button @click="startApply"><Plus aria-hidden="true" />发起授权申请</Button></template
     >
   </PageTitle>
+  <div class="flex flex-wrap items-center gap-3">
+    <label class="text-sm"><input v-model="pendingOnly" type="checkbox" /> 只看待审批</label
+    ><RouterLink v-if="selectedSubject" class="console-link" :to="{ name: 'approvals' }"
+      >清除主体筛选 ×</RouterLink
+    >
+  </div>
   <details class="rounded-lg border bg-card px-4 py-3 text-sm">
     <summary class="cursor-pointer font-medium">Agent 接入：飞书 OA API</summary>
     <div class="mt-3 space-y-2 text-muted-foreground">
@@ -317,6 +343,22 @@ function decided() {
   >
     <DetailState :loading="loading" :error="fault" @retry="record.reload()" />
     <template #actions>
+      <section v-if="selected" class="mb-3 space-y-3 rounded-xl bg-muted p-4 text-sm">
+        <strong>审批进度</strong>
+        <ol class="space-y-2 border-l-2 border-primary pl-3">
+          <li>申请已创建 · {{ displayTime(selected.created_at) }}</li>
+          <li v-if="selected.oa_status">飞书 OA · {{ selected.oa_status }}</li>
+          <li>网关 · {{ statusLabel(selected.status) }}</li>
+        </ol>
+        <RouterLink
+          class="console-link"
+          :to="{
+            name: 'feishu-subjects',
+            query: { record_id: selected.subject_id, subject_type: selected.subject_type },
+          }"
+          >查看当前权限 →</RouterLink
+        >
+      </section>
       <p v-if="selected?.oa_status" class="text-sm text-muted-foreground">
         此申请由飞书处理，后台定期同步结果，不能在这里手工审批。
       </p>

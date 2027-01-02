@@ -37,7 +37,9 @@ import { limits, parseDays, requiredFields, type FieldErrors } from '@/lib/valid
 
 const route = useRoute()
 const router = useRouter()
-const apps = usePage('gateway-apps')
+const appSearch = ref('')
+const keyword = ref('')
+const apps = usePage('gateway-apps', { catalogSearch: appSearch })
 const tokenRecordId = computed(() =>
   typeof route.query.record_id === 'string' ? route.query.record_id.trim() || undefined : undefined,
 )
@@ -117,7 +119,7 @@ const categoryChoices = computed(() =>
 const appColumns: Column<GatewayApp>[] = [
   { key: 'display_name', title: '应用名称', value: (app) => app.display_name },
   { key: 'category', title: '分类', value: (app) => app.category },
-  { key: 'app_id', title: 'App ID', mono: true, value: (app) => app.app_id },
+
   { key: 'status', title: '查询状态', value: (app) => appStatuses[app.status] },
   {
     key: 'enabled_capabilities',
@@ -425,12 +427,14 @@ async function copy() {
 
 <template>
   <PageTitle
-    eyebrow="后台配置"
-    title="飞书应用连接"
+    eyebrow="应用接入"
+    title="应用连接"
     description="在同一条应用连接中管理飞书应用配置、查询能力和执行令牌。"
   >
     <template v-if="editable" #actions>
-      <Button @click="start()"><Plus aria-hidden="true" />创建连接</Button>
+      <Button as-child variant="outline"
+        ><RouterLink :to="{ name: 'app-categories' }">管理分类</RouterLink></Button
+      ><Button @click="start()"><Plus aria-hidden="true" />创建连接</Button>
     </template>
   </PageTitle>
   <p v-if="notice" role="status" class="rounded-lg border bg-accent p-3 text-sm">
@@ -443,7 +447,22 @@ async function copy() {
       查看新连接
     </RouterLink>
   </p>
+  <form
+    v-if="!selectedAppId"
+    class="flex flex-wrap gap-2"
+    @submit.prevent="appSearch = keyword.trim()"
+  >
+    <input
+      class="rounded-lg border bg-card px-3 text-sm"
+      v-model="keyword"
+      maxlength="128"
+      placeholder="应用名称或 App ID"
+      aria-label="检索应用"
+    /><Button variant="outline">搜索</Button
+    ><Button type="button" variant="ghost" @click="appSearch = keyword = ''">重置</Button>
+  </form>
   <DataTable
+    v-if="!selectedAppId"
     label="应用连接"
     empty="尚无已登记的应用。"
     :source="apps"
@@ -499,7 +518,25 @@ async function copy() {
             应用连接详情
           </p>
           <h2 class="mt-1 text-lg font-semibold">{{ selectedApp.display_name }}</h2>
-          <p class="mt-1 font-mono text-xs text-muted-foreground">{{ selectedApp.app_id }}</p>
+          <p class="mt-1 font-mono text-xs text-muted-foreground">
+            App ID {{ selectedApp.app_id }}
+          </p>
+          <nav class="console-tabs mt-3">
+            <RouterLink class="console-link" :to="{ name: 'gateway-apps' }"
+              >返回应用列表</RouterLink
+            >
+            <RouterLink
+              class="console-link"
+              :to="{ name: 'sql-requests', query: { app_id: selectedApp.app_id } }"
+              >执行记录</RouterLink
+            >
+            <RouterLink
+              v-if="editable"
+              class="console-link"
+              :to="{ name: 'sql-test', query: { app_id: selectedApp.app_id } }"
+              >联调验证</RouterLink
+            >
+          </nav>
         </div>
         <div class="flex flex-wrap items-center gap-2 text-sm">
           <span class="font-medium">{{ appStatuses[selectedApp.status] }}</span>

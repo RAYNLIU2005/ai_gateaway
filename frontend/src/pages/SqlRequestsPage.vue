@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { ArrowUpRight } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 import { Button } from '@/components/ui/button'
@@ -17,17 +17,38 @@ import { useSqlRequestFilter } from '@/lib/use-sql-request-filter'
 import { usePage } from '@/lib/use-page'
 import { useRecordDetail } from '@/lib/use-record-detail'
 
+const reasons: Record<string, string> = {
+  object_not_granted: '至少一个引用对象未获授权',
+  unsupported_sql: '不符合只读 SQL 策略',
+  query_timeout: '查询超时',
+}
+const diagnosis = (code: string | null) => (code ? (reasons[code] ?? code) : '请求摘要')
 const filters = useSqlRequestFilter()
 const applications = usePage('gateway-apps', { limit: 100 })
 const records = usePage('sql-requests', {
   filter: () => filters.value.request_id,
   sqlRequestFilter: () => ({
+    status: filters.value.status || undefined,
+    started_at: filters.value.started_at || undefined,
+    ended_at: filters.value.ended_at || undefined,
+    object_ref: filters.value.object_ref || undefined,
+    subject_key: filters.value.subject_key || undefined,
+    sender_key: filters.value.sender_key || undefined,
+    category: filters.value.category || undefined,
+
     app_id: filters.value.app_id || undefined,
     chat_type: filters.value.chat_type || undefined,
     error_code: filters.value.error_code || undefined,
   }),
 })
 const record = useRecordDetail('sql-requests')
+watch(
+  () => filters.value.request_id,
+  (value) => {
+    if (/^[0-9a-f]{32}$/.test(value)) record.open(value)
+  },
+  { immediate: true },
+)
 const { item: selected, isOpen, loading, fault } = record
 const {
   text: originalText,
@@ -41,8 +62,17 @@ const chatType = (value: string | null) =>
 const columns: Column<SqlRequestSummary>[] = [
   { key: 'created_at', title: '发生时间', value: (row) => displayTime(row.created_at) },
   { key: 'status', title: '状态' },
-  { key: 'request_id', title: '请求 ID', mono: true, value: (row) => row.request_id },
-  { key: 'app_name', title: '应用', value: (row) => row.app_name },
+
+  {
+    key: 'app_name',
+    title: '执行应用',
+    value: (row) => row.app_name || row.agent_name || '未登记应用',
+  },
+  {
+    key: 'subject_name',
+    title: '授权主体',
+    value: (r) => r.subject_name || (r.subject_key ? '未登记' : '未记录'),
+  },
   { key: 'sender_name', title: '触发人', value: (row) => row.sender_name ?? null },
   { key: 'chat_type', title: '会话类型', value: (row) => chatType(row.chat_type) },
   { key: 'row_count', title: '返回行数', value: (row) => row.row_count },
@@ -56,7 +86,20 @@ const fields = computed(() => {
         { label: '请求 ID', value: row.request_id },
         { label: '状态', value: statusLabel(row.status) },
         { label: '发生时间', value: displayTime(row.created_at) },
-        { label: '应用', value: row.app_name },
+        { label: '执行应用', value: row.app_name || row.agent_name },
+        { label: 'App ID', value: row.app_id },
+        { label: '主体（当前目录）', value: row.subject_name ?? null },
+        { label: '主体 ID', value: row.subject_key ?? null },
+        {
+          label: '身份依据',
+          value:
+            row.identity_source === 'audit'
+              ? '同请求审计补显'
+              : row.identity_source === 'snapshot'
+                ? '请求快照'
+                : '未记录',
+        },
+        { label: '已记录对象', value: row.referenced_objects?.join('、') || '无可归属记录' },
         { label: '会话类型', value: chatType(row.chat_type) },
         { label: '飞书会话 ID', value: row.chat_id },
         { label: '发起人 Open ID', value: row.sender_open_id },
@@ -75,7 +118,7 @@ const fields = computed(() => {
 
 <template>
   <PageTitle
-    eyebrow="运行与审计"
+    eyebrow="运行监控"
     title="SQL 执行记录"
     description="追溯应用提交的只读执行请求和结果概要。本页不保存或展示结果行。"
   />
@@ -92,9 +135,25 @@ const fields = computed(() => {
     :item-key="(row) => row.request_id"
   >
     <template #cell="{ column, item }"
-      ><StatusBadge v-if="column.key === 'status'" :value="item.status" /><template v-else>{{
-        column.value?.(item) ?? '—'
-      }}</template></template
+      ><StatusBadge v-if="column.key === 'status'" :value="item.status" /><RouterLink
+        v-else-if="column.key === 'app_name' && item.app_name && item.app_id"
+        class="console-link"
+        :to="{ name: 'gateway-apps', query: { app_id: item.app_id } }"
+        >{{ item.app_name }}</RouterLink
+      >
+      <RouterLink
+        v-else-if="column.key === 'subject_name' && item.subject_name && item.subject_key"
+        class="console-link"
+        :to="{
+          name: 'feishu-subjects',
+          query: {
+            record_id: item.subject_key,
+            subject_type: item.chat_type === 'group' ? 'group' : 'person',
+          },
+        }"
+        >{{ item.subject_name }}</RouterLink
+      >
+      <template v-else>{{ column.value?.(item) ?? '—' }}</template></template
     >
     <template #actions="{ item }"
       ><Button
@@ -115,6 +174,42 @@ const fields = computed(() => {
   >
     <DetailState :loading="loading" :error="fault" @retry="record.reload()" />
     <template #actions>
+      <div v-if="selected" class="space-y-2 rounded-lg bg-accent p-3 text-sm">
+        <strong>{{ statusLabel(selected.status) }} · {{ diagnosis(selected.error_code) }}</strong>
+        <p v-if="selected.error_code">仅展示已记录的执行结果，当前授权可能已变化。</p>
+        <div class="flex flex-wrap gap-3">
+          <RouterLink
+            v-if="selected.subject_key"
+            class="console-link"
+            :to="{
+              name: 'feishu-subjects',
+              query: {
+                record_id: selected.subject_key,
+                subject_type: selected.chat_type === 'group' ? 'group' : 'person',
+              },
+            }"
+            >核对主体权限</RouterLink
+          >
+          <RouterLink
+            v-if="selected.subject_key"
+            class="console-link"
+            :to="{
+              name: 'approvals',
+              query: {
+                subject_id: selected.subject_key,
+                subject_type: selected.chat_type === 'group' ? 'group' : 'person',
+              },
+            }"
+            >关联审批</RouterLink
+          >
+          <RouterLink
+            v-if="selected.app_id && selected.app_name"
+            class="console-link"
+            :to="{ name: 'gateway-apps', query: { app_id: selected.app_id } }"
+            >应用详情</RouterLink
+          >
+        </div>
+      </div>
       <section
         v-if="selected && may('readSqlOriginal')"
         class="grid min-w-0 gap-2 rounded-lg border p-3"

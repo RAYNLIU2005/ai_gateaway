@@ -47,6 +47,7 @@ describe('管理 API 契约', () => {
       limit: '20',
       offset: '0',
       app_id: 'app_fixture',
+      exact_app: 'true',
       chat_type: 'group',
       error_code: 'object_not_granted',
     })
@@ -253,4 +254,22 @@ describe('会话失效与角色切换', () => {
     finish({ items: ['fixture-record'] })
     await expect(old).rejects.toMatchObject({ name: 'AbortError' })
   })
+})
+
+it('keeps dashboard drilldown bounds and identity dimensions server-side', async () => {
+  const fetch = vi.fn().mockResolvedValue(reply({ items: [], total: 0, limit: 20, offset: 0 }))
+  vi.stubGlobal('fetch', fetch)
+  const filters = {
+    started_at: '2027-01-01T00:00:00+08:00',
+    ended_at: '2027-01-02T00:00:00+08:00',
+    subject_key: 'oc_a',
+    sender_key: 'on_b',
+    category: '测试',
+    object_ref: 'pilot.orders',
+    status: 'denied',
+  }
+  await list('sql-requests', { limit: 20, offset: 0, sql_request_filter: filters })
+  expect(
+    Object.fromEntries(new URL(fetch.mock.calls[0]?.[0], 'https://example.test').searchParams),
+  ).toMatchObject(filters)
 })

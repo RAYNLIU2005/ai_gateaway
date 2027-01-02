@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RouterLink } from 'vue-router'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { Search } from '@lucide/vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
@@ -73,8 +74,8 @@ const columns: Column<CatalogObject>[] = [
 
 <template>
   <PageTitle
-    eyebrow="权限与审批"
-    title="对象目录"
+    eyebrow="访问管理"
+    title="数据对象"
     description="后台定时同步业务库的表和视图。发现对象不会自动登记或授权，只有已登记对象可用于申请授权。"
   />
   <form
@@ -140,7 +141,12 @@ const columns: Column<CatalogObject>[] = [
     :columns="columns"
     :item-key="catalogObjectKey"
   >
-    <template #actions="{ item }">
+    <template #actions="{ item }"
+      ><RouterLink
+        class="console-link"
+        :to="{ name: 'sql-requests', query: { object_ref: item.schema + '.' + item.object_name } }"
+        >访问记录</RouterLink
+      >
       <Button
         type="button"
         size="sm"

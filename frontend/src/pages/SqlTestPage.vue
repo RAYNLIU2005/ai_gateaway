@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
+const requestedApp = useRoute()?.query?.app_id
+
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import DetailState from '@/components/DetailState.vue'
 import FieldControl from '@/components/FieldControl.vue'
@@ -46,7 +49,7 @@ const context = reactive<SqlExecutionDraftFields>({
   chat_type: '',
   chat_id: '',
   sender_open_id: '',
-  app_id: '',
+  app_id: typeof requestedApp === 'string' ? requestedApp : '',
   message_id: '',
 })
 type DraftMode = 'full' | 'sql'
@@ -191,8 +194,8 @@ function lookUp() {
 
 <template>
   <PageTitle
-    eyebrow="运行与审计"
-    title="SQL 运行验证"
+    eyebrow="应用接入"
+    title="SQL 联调验证"
     description="选择已登记的网关 App，使用 Agent 已核验的飞书上下文通过原有只读接口真实查询，再按请求 ID 核对运行记录。"
   />
   <Card>

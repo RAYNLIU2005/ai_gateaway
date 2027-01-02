@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { Plus, Search } from '@lucide/vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import ActionDialog from '@/components/ActionDialog.vue'
 import DataTable, { type Column } from '@/components/DataTable.vue'
 import DetailState from '@/components/DetailState.vue'
@@ -36,10 +36,14 @@ import { limits, requiredFields, scopeErrors, type FieldErrors } from '@/lib/val
 
 const columns: Column<FeishuSubject>[] = [
   { key: 'subject_type', title: '主体类型', value: (row) => subjectLabels[row.subject_type] },
-  { key: 'subject_id', title: '飞书主体 ID', mono: true, value: (row) => row.subject_id },
+
   { key: 'name', title: '用户名 / 群聊名称', value: feishuSubjectDisplayName },
-  { key: 'created_at', title: '创建时间', value: (row) => displayTime(row.created_at) },
-  { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
+  { key: 'active_objects', title: '有效授权对象', value: (r) => r.active_objects ?? '—' },
+  {
+    key: 'last_request_at',
+    title: '最近请求',
+    value: (r) => displayTime(r.last_request_at ?? null),
+  },
 ]
 const group = shallowRef<FeishuSubject>()
 const offset = ref(0)
@@ -204,8 +208,8 @@ function saved() {
 
 <template>
   <PageTitle
-    eyebrow="权限与审批"
-    title="飞书主体管理"
+    eyebrow="访问管理"
+    title="群与个人"
     description="统一登记飞书群和个人。登记主体不会授予对象访问权限。"
   >
     <template v-if="writable" #actions>
@@ -256,17 +260,16 @@ function saved() {
       >
     </div>
   </form>
-  <DataTable
-    label="已登记的飞书主体"
-    empty="没有符合条件的飞书主体。"
-    :source="records"
-    :columns="columns"
-    :item-key="(row) => `${row.subject_type}:${row.subject_id}`"
-  >
-    <template v-if="recordId" #toolbar>
-      <RecordLink :to="{ name: 'feishu-subjects', query: {} }" text="显示全部记录" />
-    </template>
-    <template #actions="{ item }">
+  <section v-if="recordId && records.page.value?.items[0]" class="console-panel">
+    <h2 class="text-lg font-semibold">
+      {{ feishuSubjectDisplayName(records.page.value.items[0]) }}
+    </h2>
+    <p class="mb-4 text-sm text-muted-foreground">主体 ID {{ recordId }}</p>
+    <div
+      class="mb-4 flex flex-wrap gap-2"
+      v-for="item in records.page.value.items"
+      :key="item.subject_id"
+    >
       <Button
         v-if="item.subject_type === 'group' && may('readParticipants')"
         size="sm"
@@ -293,7 +296,7 @@ function saved() {
       <Button
         v-if="canDirectGrant"
         size="sm"
-        variant="outline"
+        variant="default"
         :aria-label="`为 ${feishuSubjectDisplayName(item)} 授权对象`"
         @click="startDirectGrant(item)"
         >对象授权</Button
@@ -315,6 +318,53 @@ function saved() {
         :aria-label="`编辑主体 ${feishuSubjectDisplayName(item)}`"
         @click="start(item)"
         >改名</Button
+      >
+    </div>
+    <nav class="console-tabs">
+      <RouterLink class="console-link" :to="{ name: 'feishu-subjects' }">返回主体列表</RouterLink>
+      <RouterLink
+        class="console-link"
+        :to="{
+          name: 'sql-requests',
+          query: { subject_key: recordId, chat_type: linkedType === 'group' ? 'group' : 'p2p' },
+        }"
+        >执行记录</RouterLink
+      >
+      <RouterLink
+        class="console-link"
+        :to="{ name: 'approvals', query: { subject_id: recordId, subject_type: linkedType } }"
+        >关联审批</RouterLink
+      >
+      <RouterLink
+        class="console-link"
+        :to="{
+          name: 'permission-history',
+          query: { subject_id: recordId, subject_type: linkedType },
+        }"
+        >变更历史</RouterLink
+      >
+    </nav>
+  </section>
+  <DataTable
+    v-if="!recordId || !records.page.value?.items.length"
+    label="已登记的飞书主体"
+    empty="没有符合条件的飞书主体。"
+    :source="records"
+    :columns="columns"
+    :item-key="(row) => `${row.subject_type}:${row.subject_id}`"
+  >
+    <template v-if="recordId" #toolbar>
+      <RecordLink :to="{ name: 'feishu-subjects', query: {} }" text="显示全部记录" />
+    </template>
+    <template #actions="{ item }">
+      <RouterLink
+        class="console-link"
+        v-if="!recordId"
+        :to="{
+          name: 'feishu-subjects',
+          query: { record_id: item.subject_id, subject_type: item.subject_type },
+        }"
+        >查看详情 →</RouterLink
       >
     </template>
   </DataTable>

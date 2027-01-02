@@ -85,7 +85,7 @@ function deleted() {
 
 <template>
   <PageTitle
-    eyebrow="后台配置"
+    eyebrow="应用接入"
     title="App 分类管理"
     description="维护应用分类。首页会按这里的分类汇总 SQL 执行情况，应用仍在使用的分类不能删除。"
   >

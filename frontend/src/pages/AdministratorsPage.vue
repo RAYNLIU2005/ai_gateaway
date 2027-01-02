@@ -82,8 +82,8 @@ function saved() {
 
 <template>
   <PageTitle
-    eyebrow="后台配置"
-    title="管理员管理"
+    eyebrow="系统设置"
+    title="管理员"
     description="登记目录用户，并设置其网关后台角色及启停状态。这里不会创建 LDAP 账号或修改目录密码。"
   >
     <template v-if="writable" #actions

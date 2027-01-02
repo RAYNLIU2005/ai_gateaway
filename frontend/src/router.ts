@@ -13,6 +13,17 @@ export const router = createRouter({
       component: () => import('@/pages/AdminShell.vue'),
       children: [
         { path: '', name: 'dashboard', component: () => import('@/pages/DashboardPage.vue') },
+        {
+          path: 'sql-analytics',
+          name: 'sql-analytics',
+          component: () => import('@/pages/DashboardPage.vue'),
+          props: { analytics: true },
+        },
+        {
+          path: 'permission-history',
+          name: 'permission-history',
+          component: () => import('@/pages/AuditPage.vue'),
+        },
         { path: 'sql-test', name: 'sql-test', component: () => import('@/pages/SqlTestPage.vue') },
         {
           path: 'sql-requests',

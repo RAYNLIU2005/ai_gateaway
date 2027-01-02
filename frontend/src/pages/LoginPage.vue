@@ -59,11 +59,11 @@ async function login() {
 <template>
   <main class="login-background grid min-h-svh place-items-center px-4 py-10">
     <div class="grid w-full max-w-4xl gap-8 lg:grid-cols-[1fr_24rem] lg:items-center lg:gap-12">
-      <section class="space-y-4 px-1 text-teal-50 sm:px-0 text-center lg:text-left">
+      <section class="space-y-4 px-1 text-blue-50 sm:px-0 text-center lg:text-left">
         <div class="brand-icon mx-auto lg:mx-0"><Database class="size-5" aria-hidden="true" /></div>
-        <p class="text-xs font-semibold tracking-widest text-teal-200">管理控制台</p>
+        <p class="text-xs font-semibold tracking-widest text-blue-200">管理控制台</p>
         <h1 class="text-4xl font-bold tracking-tight sm:text-5xl">数据访问网关</h1>
-        <p class="text-sm leading-relaxed text-teal-100/80">
+        <p class="text-sm leading-relaxed text-blue-100/80">
           集中管理只读数据访问授权、审批及执行审计。
         </p>
       </section>

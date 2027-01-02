@@ -67,6 +67,10 @@ const columns: Column<Permission>[] = [
   { key: 'created_at', title: '授权时间', value: (row) => displayTime(row.created_at) },
   { key: 'updated_at', title: '更新时间', value: (row) => displayTime(row.updated_at) },
 ]
+function selectStatus(value: PermissionStatus | '') {
+  status.value = value
+  search()
+}
 function search() {
   filters.value = {
     subject_search: subjectKeyword.value.trim() || undefined,
@@ -108,7 +112,9 @@ function view(row: Permission) {
   selected.value = row
   open.value = true
 }
-function startRevoke(row: Permission) {
+const directOnly = ref(false)
+function startRevoke(row: Permission, only = false) {
+  directOnly.value = only
   notice.value = ''
   revoking.value = row
   revokeOpen.value = true
@@ -116,34 +122,48 @@ function startRevoke(row: Permission) {
 const revokeDescription = computed(() => {
   const row = revoking.value
   if (!row) return '撤销后不再使用此授权。'
+  if (directOnly.value)
+    return (
+      '仅移除直接来源。仍保留 ' +
+      row.regex_rule_ids.length +
+      ' 个正则来源，当前对象授权不会失效。来源变化时需重新核对。'
+    )
   const resync = row.regex_rule_ids.length
     ? '仍生效的正则规则可能在下一次成功目录同步时重新授权。'
     : ''
-  return `撤销 ${subjectName(row)} 对 ${objectLabel(row)} 的授权。${resync}后续执行会按新的权限检查；历史记录保留。`
+  return `当前来源：${grantSourceLabel(row)}。整条撤销 ${subjectName(row)} 对 ${objectLabel(row)} 的授权。${resync}后续执行会按新的权限检查；历史记录保留。`
 })
 async function revoke(signal: AbortSignal) {
   const row = revoking.value
   if (!row) return false
+  if (directOnly.value) {
+    if (!row.updated_at) return false
+    const version = row.updated_at
+    await session.change(
+      (csrf) => adminApi.removeDirect(row.id, version, csrf, signal),
+      signal,
+      'revokeGrant',
+    )
+    return
+  }
   await session.change((csrf) => adminApi.revokeGrant(row.id, csrf, signal), signal, 'revokeGrant')
 }
 function revoked() {
   revoking.value = null
-  notice.value = '对象权限已撤销。'
+  notice.value = directOnly.value ? '直接来源已移除，正则来源保留。' : '对象权限已撤销。'
   void records.reload()
 }
 </script>
 
 <template>
   <PageTitle
-    eyebrow="权限与审批"
-    title="权限记录"
+    eyebrow="访问管理"
+    title="权限管理"
     description="查看群或私聊用户的对象授权及审批、直接授权或规则来源。群聊仅使用群授权，私聊仅使用个人授权。"
   >
     <template #actions>
       <Button variant="outline" as-child
-        ><RouterLink :to="{ name: 'audit-events', query: { category: 'permissions' } }"
-          >查看权限变更</RouterLink
-        ></Button
+        ><RouterLink :to="{ name: 'permission-history' }">查看权限变更</RouterLink></Button
       >
       <Button v-if="canApply" as-child
         ><RouterLink :to="{ name: 'approvals', query: { apply: '1' } }"
@@ -159,6 +179,13 @@ function revoked() {
   >
     {{ notice }}
   </p>
+  <nav class="console-tabs">
+    <Button :variant="status === 'active' ? 'default' : 'ghost'" @click="selectStatus('active')"
+      >有效权限</Button
+    ><Button :variant="status === '' ? 'default' : 'ghost'" @click="selectStatus('')"
+      >全部来源与历史</Button
+    >
+  </nav>
   <form
     class="data-panel grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end"
     role="search"
@@ -238,6 +265,20 @@ function revoked() {
         >查看详情</Button
       >
       <Button
+        v-if="
+          canRevoke &&
+          !item.revoked_at &&
+          item.manual_source &&
+          !item.approval_id &&
+          item.regex_rule_ids?.length &&
+          item.updated_at
+        "
+        variant="outline"
+        size="sm"
+        @click="startRevoke(item, true)"
+        >移除直接来源</Button
+      >
+      <Button
         v-if="canRevoke && !item.revoked_at"
         size="sm"
         variant="ghost"
@@ -264,9 +305,9 @@ function revoked() {
   <ActionDialog
     v-if="canRevoke"
     v-model:open="revokeOpen"
-    title="撤销对象权限"
+    :title="directOnly ? '移除直接来源' : '撤销对象权限'"
     :description="revokeDescription"
-    submit-label="确认撤销"
+    :submit-label="directOnly ? '确认移除' : '确认撤销'"
     destructive
     :submit="revoke"
     @saved="revoked"
