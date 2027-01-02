@@ -4,6 +4,7 @@
 
 | 主题 | 文档 |
 | --- | --- |
+| 代码职责与调用路径 | [工程地图](architecture/modules.md) |
 | 快速开始和项目入口 | [根 README](../README.md) |
 | 架构、数据流和安全边界 | [网关架构与安全边界](gateway-design.md) |
 | HTTP 接口、认证和错误格式 | [接口契约](api.md) |

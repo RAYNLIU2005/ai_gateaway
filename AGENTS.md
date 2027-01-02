@@ -6,6 +6,8 @@
 
 ## 目录与职责
 
+变更前按[工程地图](docs/architecture/modules.md)定位业务模块。新接口模型在 `backend/gateway/contracts/` 分领域维护。执行用例不得依赖 HTTP 路由，禁止从 MCP 或 Agent 入口直接创建业务查询连接。前端按 `features/` 和 `workspaces/` 归属修改，同时检查动态导入和可视化测试宿主。
+
 - `frontend/`：shadcn-vue 管理后台。管理账号、执行令牌及查询各类记录，不做聊天界面。所有者可在 SQL 运行验证页准备测试请求，通过原执行 API 联调，并查看当次结果与运行记录。
 - `backend/`：FastAPI 管理、可信 Agent SQL 执行与 OA 申请 REST API。MCP 是可选适配层，不另建执行路径。
 - `docs/`：设计、接口、权限矩阵及运维文档。

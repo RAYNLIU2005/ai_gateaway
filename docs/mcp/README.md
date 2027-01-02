@@ -4,7 +4,7 @@
 
 | 交付 | 入口 |
 |---|---|
-| 源码 | [分支](https://github.com/RAYNLIU2005/ai_gateaway/tree/dev) · [MCP 和个人服务](../../backend/gateway/enterprise) · [管理与员工 UI](../../frontend/src/enterprise) · [测试宿主](../../frontend/visual) |
+| 源码 | [分支](https://github.com/RAYNLIU2005/ai_gateaway/tree/dev) · [MCP 和个人服务](../../backend/gateway/enterprise) · [管理与员工 UI](../../frontend/src/workspaces/enterprise) · [测试宿主](../../frontend/visual) |
 | 存储 | [增量管理库迁移](../../backend/migrations/040_enterprise.sql) · [迁移前基线](baseline.md) |
 | 部署 | [认证、目录、运维和退回](operations.md) · [环境变量](../../.env.example) · [隔离发行方模板](../../deploy/enterprise) |
 | 接口 | [37 项接口](endpoints.md) · [四工具模型](../../backend/gateway/enterprise/tools.py) |

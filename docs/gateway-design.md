@@ -112,7 +112,7 @@ flowchart LR
 ## 后台与执行模块边界
 
 - `backend/gateway/admin/` 提供管理 API、管理会话依赖、角色检查和管理库事务。
-- `backend/gateway/execution/` 负责 Agent 准入、主体解析、SQL 策略、业务查询和结果限制。
+- `backend/gateway/execution/` 保留 SQL 策略、应用范围、主体解析和历史路由导出。两条渠道的准入与共享执行位于 `modules/execution/`，只读执行适配器位于 `infrastructure/database/`。详见[工程地图](architecture/modules.md)。
 - `backend/gateway/approvals/` 提供 Agent OA 接口，负责对象与正则授权的 OA 提单、轮询和终态对账。
 - `backend/gateway/grants/` 维护管理库中的对象授权，按目录快照同步正则规则命中的对象。
 - `backend/gateway/feishu/` 封装飞书凭据和 API 调用，并同步群聊主体与跨应用个人映射。
