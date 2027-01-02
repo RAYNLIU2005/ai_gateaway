@@ -5,6 +5,7 @@ from uuid import uuid4
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
+from gateway.modules.approvals.domain import ApprovalRequest, ManualDenial
 from gateway.modules.approvals.infrastructure.orm import Approval
 from gateway.modules.identity.infrastructure.orm import FeishuSubject
 
@@ -121,23 +122,30 @@ def activate_grants(session: Session, approval: Approval) -> list[str]:
     return changes.created + changes.attached
 
 
+def approval_request(row: Approval) -> ApprovalRequest:
+    return ApprovalRequest(
+        row.tenant_key, row.requested_by, row.status, row.oa_status, row.oa_attempt
+    )
+
+
 def decide(
     session: Session, entry_id: str, payload: s.DecisionCreate, actor_id: str, tenant_key: str
 ) -> tuple[Approval, list[str]]:
     original = found(session.get(Approval, entry_id, with_for_update=True))
-    if original.tenant_key != tenant_key:
+    denial = approval_request(original).manual_denial(tenant_key, actor_id)
+    if denial is ManualDenial.TENANT:
         raise ApiError(403, "oa_scope_not_enabled", "Application is outside the configured tenant")
-    if original.oa_status is not None:
+    if denial is ManualDenial.OA:
         raise ApiError(
             409,
             "oa_decision_required",
             "Only verified Feishu OA results can decide this application",
         )
-    if original.requested_by == actor_id:
+    if denial is ManualDenial.SELF:
         raise ApiError(
             403, "self_approval_forbidden", "The requester cannot decide this application"
         )
-    if original.status != "pending":
+    if denial is ManualDenial.CLOSED:
         raise ApiError(409, "already_decided", "The application has already been decided")
     grant_ids = activate_grants(session, original) if payload.decision == "approved" else []
     row = session.scalars(

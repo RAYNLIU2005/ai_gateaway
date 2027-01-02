@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from gateway.modules.applications.infrastructure.orm import ExecutionToken, GatewayApp
 from gateway.modules.approvals.infrastructure.orm import Approval
 from gateway.modules.audit.infrastructure.orm import AuditEvent
+from gateway.modules.authorization.contracts import GrantSources
 from gateway.modules.authorization.infrastructure.orm import (
     ObjectGrant,
     RegexGrantRule,
@@ -494,9 +495,7 @@ def remove_direct(
         if (
             row.revoked_at
             or row.updated_at != expected_update
-            or not rules
-            or not row.manual_source
-            or row.approval_id
+            or not GrantSources(row.manual_source, row.approval_id, tuple(rules)).removable_direct
         ):
             raise ApiError(
                 409,

@@ -11,6 +11,9 @@ from cryptography.fernet import InvalidToken
 from psycopg.types.json import Jsonb
 from starlette.concurrency import run_in_threadpool
 
+from gateway.modules.approvals.domain import EnterpriseDecision
+from gateway.modules.catalog.contracts import ResourceKey, ResourceVersion
+
 from ..approvals.oa_approvals import poll_instance
 from ..approvals.service import build_named_form
 from ..audit import record
@@ -62,12 +65,13 @@ def submit(
         ).fetchone()
         if not item:
             raise ApiError(404, "unavailable", "Object unavailable")
+        resource = ResourceVersion(ResourceKey(source, schema, name), item["generation"])
         form = build_named_form(
             config,
             "person",
             "enterprise:" + employee,
             reason,
-            [f"{source} / {schema}.{name} / {item['generation']}"],
+            [f"{resource.key.source_id} / {resource.key.qualified_name} / {resource.generation}"],
         )
         row = conn.execute(
             """INSERT INTO enterprise_applications(employee,source,schema,object_name,generation,applicant,template,form,reason,submission_key)
@@ -77,7 +81,7 @@ def submit(
                 source,
                 schema,
                 name,
-                item["generation"],
+                resource.generation,
                 user["oa_identity"],
                 template,
                 Jsonb(form),
@@ -106,18 +110,8 @@ def advance(sv: Services, client: FeishuOAClient) -> bool:
         return False
     app = Application(row["id"].hex, row["template"], row["applicant"], row["oa_id"], row["form"])
     instance, status, problem = poll_instance(client, app)
-    state = {
-        "APPROVED": "approved_pending_grant",
-        "REJECTED": "rejected",
-        "CANCELED": "withdrawn",
-        "DELETED": "withdrawn",
-        "PENDING": "submitted",
-        None: "submitted",
-    }.get(status, "review")
-    if problem:
-        state = (
-            "review" if problem == "oa_instance_mismatch" or row["attempts"] >= 10 else row["state"]
-        )
+    decision = EnterpriseDecision.after_poll(row["state"], row["attempts"], status, problem)
+    state = decision.state
     with sv.management.connection() as conn:
         updated = conn.execute(
             """UPDATE enterprise_applications SET state=%s,oa_id=coalesce(oa_id,%s),error_code=%s,
@@ -129,7 +123,7 @@ def advance(sv: Services, client: FeishuOAClient) -> bool:
                 instance,
                 problem,
                 bool(problem),
-                status not in (None, "PENDING") and not problem,
+                decision.terminal,
                 row["id"],
                 row["attempts"],
                 row["state"],
@@ -147,7 +141,7 @@ def advance(sv: Services, client: FeishuOAClient) -> bool:
                 resource=app.id,
                 details={"code": problem},
             )
-    if state == "approved_pending_grant" and not problem and status == "APPROVED":
+    if decision.activate:
         activate(sv, app)
     return True
 

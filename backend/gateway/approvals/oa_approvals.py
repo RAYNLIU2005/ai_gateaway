@@ -15,6 +15,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from gateway.modules.approvals.domain import TERMINAL, ApprovalSnapshot
 from gateway.modules.approvals.infrastructure.orm import Approval, RegexGrantRequest
 from gateway.modules.audit.infrastructure.orm import AuditEvent
 from gateway.modules.authorization.infrastructure.orm import RegexGrantRule
@@ -30,17 +31,17 @@ from ..errors import ApiError, found
 from ..feishu.oa import INSTANCE_ID, FeishuError, FeishuOAClient
 from ..modules.applications.agent_tokens import lookup_agent_token, require_agent_scope
 from ..modules.identity.feishu_sync import sync_feishu_subject
-from .service import activate_grants, oa_object_snapshot, queue_oa, require_oa_scope
+from .service import (
+    activate_grants,
+    approval_request,
+    oa_object_snapshot,
+    queue_oa,
+    require_oa_scope,
+)
 
 router = APIRouter(prefix="/api/agent/approvals", tags=["agent approvals"])
 log = logging.getLogger("gateway.oa")
 SUBJECT_LOCK = text("SELECT pg_advisory_xact_lock(740617092)")
-TERMINAL = {
-    "APPROVED": "approved",
-    "REJECTED": "rejected",
-    "CANCELED": "canceled",
-    "DELETED": "deleted",
-}
 AGENT_SECURITY = [Depends(agent_bearer)]
 READ_ERRORS: dict[int | str, dict[str, Any]] = {
     401: {"model": s.ErrorResponse, "description": "Execution token is missing or invalid"},
@@ -315,14 +316,9 @@ def verify_instance(row: ApprovalInstance, data: dict[str, Any]) -> tuple[str, s
     if (
         not isinstance(instance, str)
         or INSTANCE_ID.fullmatch(instance) is None
-        or row.oa_instance_code is not None
-        and row.oa_instance_code.lower() != instance.lower()
-        or not isinstance(uuid, str)
-        or uuid.lower() != str(UUID(hex=row.id))
-        or not isinstance(definition, str)
-        or row.oa_definition_code is None
-        or definition.lower() != row.oa_definition_code.lower()
-        or data.get("open_id") != row.oa_applicant_open_id
+        or not ApprovalSnapshot(
+            UUID(hex=row.id), row.oa_definition_code, row.oa_applicant_open_id, row.oa_instance_code
+        ).matches(instance, uuid, definition, data.get("open_id"))
         or not isinstance(status, str)
         or (reverted is not None and not isinstance(reverted, bool))
     ):
@@ -388,11 +384,8 @@ def store_outcome(
         if status in TERMINAL:
             session.execute(SUBJECT_LOCK)
         row = session.get(Approval, job.id, with_for_update=True)
-        if (
-            row is None
-            or row.tenant_key != sv.settings.feishu_tenant_key
-            or row.oa_attempt != job.oa_attempt
-            or row.status != "pending"
+        if row is None or not approval_request(row).accepts_poll(
+            sv.settings.feishu_tenant_key, job.oa_attempt
         ):
             return
         now: datetime = session.execute(select(func.now())).scalar_one()

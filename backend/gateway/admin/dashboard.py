@@ -1,9 +1,10 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 from sqlalchemy import func, select, text
 
+from gateway.modules.analytics.usage import UsageWindow
 from gateway.modules.approvals.infrastructure.orm import Approval
 
 from .. import schemas as s
@@ -89,19 +90,15 @@ def dashboard(
     request: Request, admin: User, range: s.DashboardRange = "last_7_days"
 ) -> s.Dashboard:
     require(admin, *RECORD_READ_ROLES)
-    now = datetime.now(ZONE)
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    days_back = {"today": 0, "yesterday": 1, "last_3_days": 2, "last_7_days": 6, "last_30_days": 29}
-    start = today - timedelta(days=days_back[range])
-    end = today if range == "yesterday" else today + timedelta(days=1)
-    granularity: s.DashboardGranularity = "hour" if range in ("today", "yesterday") else "day"
-    step = timedelta(hours=1) if granularity == "hour" else timedelta(days=1)
-    bounds = {"start": start, "end": min(end, now)}
+    window = UsageWindow.for_range(datetime.now(ZONE), range)
+    bounds = {"start": window.start, "end": window.observed_until}
 
     with management_session(request) as session:
         session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         grouped = (
-            session.execute(BUCKET_COUNTS, {**bounds, "zone": TIMEZONE, "granularity": granularity})
+            session.execute(
+                BUCKET_COUNTS, {**bounds, "zone": TIMEZONE, "granularity": window.granularity}
+            )
             .mappings()
             .all()
         )
@@ -118,28 +115,18 @@ def dashboard(
             )
         )
 
-    counts: dict[str, int] = {"total": 0}
-    buckets: dict[datetime, int] = {}
-    for row in grouped:
-        key = row["bucket"].replace(tzinfo=ZONE)
-        buckets[key] = buckets.get(key, 0) + row["total"]
-        counts[row["status"]] = counts.get(row["status"], 0) + row["total"]
-        counts["total"] += row["total"]
-
-    trend = []
-    bucket = start
-    while bucket < end:
-        trend.append(s.DashboardBucket(start=bucket, total=buckets.get(bucket, 0)))
-        bucket += step
-
+    counts, points = window.summarize(
+        (row["bucket"], row["status"], row["total"]) for row in grouped
+    )
+    trend = [s.DashboardBucket(start=timestamp, total=count) for timestamp, count in points]
     return s.Dashboard(
-        start=start,
+        start=window.start,
         end=bounds["end"],
         median_ms=median,
         p95_ms=p95,
         usage=[s.UsageRank.model_validate(dict(r)) for r in usage],
         timezone=TIMEZONE,
-        granularity=granularity,
+        granularity=window.granularity,
         counts=s.DashboardCounts(**counts),
         pending_approvals=pending or 0,
         trend=trend,
