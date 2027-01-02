@@ -43,6 +43,31 @@
 
 `persistence/base.py` 只提供共用映射基础类。需要全量映射时导入 `gateway.models`，它显式加载上述模块。只导入基础类不能保证表已全部注册。清单仅涵盖已有 ORM 映射，使用 psycopg 的其他表仍以 SQL 迁移为准。现有跨表管理查询可组合多个映射，新增用例优先传递业务值，保留原有事务范围。
 
+## 业务规则与数据流
+
+以同一个人查询同一张表为例。飞书群聊按群授权，私聊按已核验的个人绑定解析主体，企业 MCP 按员工及有效授权实例查权。三条路径共享对象校验和执行生命周期。渠道身份校验、权限来源和审计表各自保留。
+
+| 变更问题 | 维护入口（相对 backend/gateway） | 需要保留的约束 |
+| --- | --- | --- |
+| 谁发起、谁有权限 | modules/authorization/decision.py 的 FeishuAccess、EmployeeAccess，execution/personal_access.py | 群不能使用个人绑定，员工授权实例不充当 Agent token。外部身份先在渠道内核验。 |
+| 资源如何定位 | modules/catalog/contracts.py 的 ResourceKey、ResourceVersion | 解析器的二元组在准入时绑定服务端 source。飞书原单源表键保持不变。企业对象重建后按新 UUID 区分。 |
+| 如何查到有效授权 | modules/authorization/infrastructure/grants.py | 仓储使用调用方连接。飞书沿用有效授权及个人映射，企业沿用 enterprise_access 对可见资源版本、有效期与撤销状态的检查。 |
+| 如何决定放行 | modules/authorization/objects.py 的 authorize 与 decision.py 的 decide | 逐项检查全部引用。最多 64 个显式对象。元数据范围为 None 时不追加参数，空集合时仍绑定空范围。企业元数据查询保留全部范围的授权依据。 |
+| 移除授权来源 | modules/authorization/contracts.py 的 GrantSources、admin/permissions.py、grants/service.py | 直接来源移除要求存在正则来源，不能替代整项撤销。保留行锁、更新时间检查及最后一个规则来源移除时的数据库条件更新。 |
+| OA 与本地审批 | modules/approvals/domain.py、approvals/service.py、approvals/oa_approvals.py、approvals/regex_oa.py、enterprise/approvals.py | ApprovalSnapshot 校验关联标识，适配器继续核对冻结表单和撤回标志。ApprovalRequest 判断人工决策资格和轮询结果时效。企业通过后先进入 approved_pending_grant，再由事务复核并激活。 |
+| 查询与审计 | modules/execution/contracts.py、run.py、enterprise.py、modules/audit/agent.py | 准入拒绝、目录发现和已执行查询分别处理。执行结束只允许 succeeded、failed、cancelled、timed_out。完成写入失败保留待对账语义。 |
+| 驾驶舱时间口径 | modules/analytics/usage.py、admin/dashboard.py | UsageWindow 按原时区生成小时或日区间。查询截止当前时刻，展示区间内缺少数据的桶补零。原 SQL 来源和接口不变。 |
+
+### 内部调用迁移
+
+1. 旧的 Admission(token_id, statement, scope, employee_id) 已替换为 Admission(decision, statement)。从渠道准入函数获得结果。Allowed 绑定请求、调用身份、授权依据和可选元数据范围，Denied 没有执行资格。对象判断成功后仍须通过其余渠道策略并完成审计。令牌校验或语法解析失败时不构造虚假业务主体。
+2. 完成回调签名改为 (services, request_id, admission, outcome)。ExecutionOutcome 只包含状态、错误码、耗时、行列数和截断标记。不要把完整 ExecutionResult 传给审计。入口 HTTP、MCP 和数据库契约保持原样。
+3. 需要回退时按整个版本回退并重启后端，避免混用新旧准入与完成回调。无需数据迁移。
+
+### 定位回归
+
+在 backend 目录运行 `uv run --locked pytest -q tests/test_access_decision.py tests/test_approval_domain.py tests/test_execution_lifecycle.py tests/architecture`。真实有效权限、并发及双库隔离继续通过仓库根目录的 `make integration` 检查。
+
 ## 回归检查
 
 1. 运行 make check。backend/tests/architecture 检查核心模块导入方向、共享执行入口、连接获取位置和旧导入。test_execution_lifecycle.py 覆盖容量已满、完结失败不重试。frontend/tests/workspaces.test.ts 覆盖个人隔离、统计去重与导航。
