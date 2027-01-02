@@ -27,6 +27,20 @@
 - 前端 src/main.ts 保留工作空间选择。workspaces/admin 负责传统管理壳和侧栏。features 下按 identity、applications、catalog、authorization、approvals、analytics、audit、execution、settings 聚合管理页面和专用逻辑。公共 Vue 组件保留在 components。shared/api/admin-http.ts 负责管理请求与错误转换，lib/api.ts 保留类型化管理接口。
 - workspaces/enterprise 对应 /enterprise/ 与 /me，contracts.ts 定义类型，api.ts 分别请求管理员与员工数据，presentation.ts 负责展示计算，use-navigation.ts 处理历史和筛选。App.ts 保留界面编排，model.ts 只集中导出。visual/host.ts 与正式入口使用同一工作空间。移动组件时一起核对路由、动态导入、测试 mock 和可视化宿主。
 
+## 公共工具与管理端协作
+
+以下路径相对 `backend/gateway/`。通用 JSON 计算在 `shared/utils/json.py`。请求入口负责将解析错误映射到对应协议。执行层的 `json_cell` 保留数据库类型转换，`infrastructure/database/warehouse.py` 负责控制结果大小。
+
+| 修改内容 | 管理端模块 | 维护边界 |
+| --- | --- | --- |
+| 请求依赖、ID、筛选和分页参数 | `admin/dependencies.py` | 保留 User 与 Editor 的认证差异及参数约束 |
+| 角色与读取权限 | `admin/access.py` | require 做准入判断，写入时还需重新核验角色 |
+| 管理会话和写事务 | `admin/sessions.py` | mutation 在事务内取锁并复核管理员状态 |
+| 管理操作审计 | `admin/audit.py` | event 使用调用方会话，保留关联请求 ID，不自行提交 |
+| 注册名称查询和分页 | `admin/queries.py` | list_page 在同一只读快照获取总数与当前页 |
+
+旧入口 `admin/common.py`、`json_input.py` 和 `modules/execution/serialization.py` 的 json_size 导出供已有调用方迁移。仅在所属模块维护实现。在 backend 目录执行 `uv run --locked pytest -q tests/architecture/test_shared_utils.py tests/architecture/test_admin_exports.py` 检查边界与旧导入。
+
 ## 回归检查
 
 1. 运行 make check。backend/tests/architecture 检查核心模块导入方向、共享执行入口、连接获取位置和旧导入。test_execution_lifecycle.py 覆盖容量已满、完结失败不重试。frontend/tests/workspaces.test.ts 覆盖个人隔离、统计去重与导航。
