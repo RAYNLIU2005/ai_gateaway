@@ -12,15 +12,13 @@ from starlette.concurrency import run_in_threadpool
 
 from gateway.db import Services
 from gateway.errors import ApiError
-from gateway.modules.execution.contracts import Admission
+from gateway.modules.execution.contracts import Admission, ExecutionOutcome, TerminalStatus
 from gateway.schemas import ExecutionResult
 
 log = logging.getLogger("gateway.execution")
 
 
-Completion = Callable[
-    [Services, str, Admission, str, str | None, ExecutionResult | None, int], None
-]
+Completion = Callable[[Services, str, Admission, ExecutionOutcome], None]
 
 
 async def run_admitted(
@@ -31,7 +29,12 @@ async def run_admitted(
     started: float,
     complete: Completion,
 ) -> ExecutionResult:
-    status = "failed"
+    if (
+        admission.decision.request.request_id != rid
+        or admission.decision.request.source != sv.settings.source_id
+    ):
+        raise ApiError(403, "admission_mismatch", "Admission does not match request")
+    status: TerminalStatus = "failed"
     error: ApiError | None = None
     result: ExecutionResult | None = None
     try:
@@ -65,27 +68,25 @@ async def run_admitted(
                     sv,
                     rid,
                     admission,
-                    "cancelled",
-                    "request_cancelled",
-                    None,
-                    int((time.monotonic() - started) * 1000),
+                    ExecutionOutcome(
+                        "cancelled", "request_cancelled", int((time.monotonic() - started) * 1000)
+                    ),
                 ),
                 timeout=6,
             )
         except (asyncio.CancelledError, TimeoutError, psycopg.Error, PoolTimeout, TooManyRequests):
             log.error("cancelled execution outcome requires reconciliation request_id=%s", rid)
         raise
+    outcome = ExecutionOutcome(
+        status,
+        error.code if error else None,
+        int((time.monotonic() - started) * 1000),
+        result.row_count if result else None,
+        len(result.columns) if result else None,
+        result.truncated if result else None,
+    )
     try:
-        await run_in_threadpool(
-            complete,
-            sv,
-            rid,
-            admission,
-            status,
-            error.code if error else None,
-            result,
-            int((time.monotonic() - started) * 1000),
-        )
+        await run_in_threadpool(complete, sv, rid, admission, outcome)
     except (psycopg.Error, PoolTimeout, TooManyRequests) as exc:
         log.error(
             "execution outcome requires reconciliation request_id=%s error_type=%s detail=%s",

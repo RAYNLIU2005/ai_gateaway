@@ -10,9 +10,8 @@ from gateway.db import Services
 from gateway.errors import ApiError
 from gateway.feishu.contacts import sender_snapshot
 from gateway.modules.authorization.contracts import GrantSubject
-from gateway.modules.execution.contracts import Admission
+from gateway.modules.execution.contracts import Admission, ExecutionOutcome
 from gateway.schemas import (
-    ExecutionResult,
     FeishuContext,
 )
 
@@ -152,19 +151,22 @@ def finish(
     sv: Services,
     rid: str,
     admission: Admission,
-    status: str,
-    code: str | None,
-    result: ExecutionResult | None,
-    elapsed: int,
+    outcome: ExecutionOutcome,
 ) -> None:
-    row_count = result.row_count if result else None
-    column_count = len(result.columns) if result else None
-    truncated = result.truncated if result else None
+    status, code, elapsed = outcome.status, outcome.code, outcome.elapsed_ms
     with sv.management.connection() as conn:
         conn.execute(
             "UPDATE sql_requests SET status=%s,error_code=%s,row_count=%s,column_count=%s,"
             "truncated=%s,elapsed_ms=%s,finished_at=now() WHERE request_id=%s AND status='executing'",
-            (status, code, row_count, column_count, truncated, elapsed, rid),
+            (
+                status,
+                code,
+                outcome.row_count,
+                outcome.column_count,
+                outcome.truncated,
+                elapsed,
+                rid,
+            ),
         )
         record(
             conn,
@@ -172,5 +174,5 @@ def finish(
             actor=admission.actor,
             action=f"sql.{status}",
             resource=rid,
-            details={"reason": code, "row_count": row_count, "elapsed_ms": elapsed},
+            details={"reason": code, "row_count": outcome.row_count, "elapsed_ms": elapsed},
         )

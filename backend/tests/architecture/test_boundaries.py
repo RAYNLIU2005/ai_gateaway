@@ -59,3 +59,21 @@ def test_modules_do_not_import_protocol_or_bootstrap() -> None:
                     path,
                     name,
                 )
+
+
+def test_pure_business_rules_have_no_storage_or_transport_dependencies() -> None:
+    for module in ("approvals/domain.py", "authorization/decision.py", "analytics/usage.py"):
+        path = ROOT / "modules" / module
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom):
+                names = [node.module or ""]
+            elif isinstance(node, ast.Import):
+                names = [item.name for item in node.names]
+            else:
+                continue
+            for name in names:
+                assert name.split(".")[0] not in {"sqlalchemy", "psycopg", "fastapi", "pydantic"}, (
+                    path
+                )
+                if name.startswith("gateway."):
+                    assert name.startswith("gateway.modules.") and name.endswith(".contracts"), path

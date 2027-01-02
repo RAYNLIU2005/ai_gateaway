@@ -24,7 +24,14 @@ async def read_business(
             async with AsyncRawServerCursor(conn, f"gw_{uuid4().hex}") as cursor:
                 parameters: list[Any] = list(payload.parameters)
                 if admission.metadata_scope is not None:
-                    parameters.append(Jsonb(admission.metadata_scope))
+                    parameters.append(
+                        Jsonb(
+                            [
+                                {"table_schema": key.schema, "table_name": key.name}
+                                for key in admission.metadata_scope
+                            ]
+                        )
+                    )
                 await cursor.execute(admission.statement, parameters or None)
                 columns = [column.name for column in cursor.description or ()]
                 base = ExecutionResult(

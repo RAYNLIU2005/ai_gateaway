@@ -10,9 +10,16 @@ from gateway.execution.app_registry import check_app
 from gateway.execution.personal_access import grant_subject
 from gateway.execution.sql_policy import SqlPolicyError, prepare_sql
 from gateway.modules.applications.agent_tokens import lookup_agent_token, require_agent_scope
-from gateway.modules.audit.agent import record_authorized_objects, write_admission
+from gateway.modules.audit.agent import POLICY_VERSION, record_authorized_objects, write_admission
 from gateway.modules.authorization.contracts import GrantSubject
-from gateway.modules.authorization.objects import effective_objects, metadata_scope, resolve_grants
+from gateway.modules.authorization.decision import (
+    MAX_REFERENCES,
+    AccessRequest,
+    Denied,
+    FeishuAccess,
+)
+from gateway.modules.authorization.objects import authorize, effective_objects
+from gateway.modules.catalog.contracts import ResourceKey
 from gateway.modules.execution.contracts import Admission
 from gateway.modules.identity.feishu_sync import sync_feishu_subject
 from gateway.schemas import (
@@ -70,7 +77,7 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
     source: str | None = None
     grants: list[str] = []
     metadata_views: frozenset[str] = frozenset()
-    scope: list[dict[str, str]] | None = None
+    decision = None
     error: ApiError | None = None
     statement: str | None = None
     mapping_error = sync_feishu_subject(sv, rid, authorization, payload.feishu_context, "query_sql")
@@ -79,7 +86,7 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
         token = lookup_agent_token(conn, authorization)
         try:
             ctx = payload.feishu_context
-            require_agent_scope(token, app_id=ctx.app_id)
+            verified = require_agent_scope(token, app_id=ctx.app_id)
             trusted_context = ctx
             source = sv.settings.source_id
             check_app(conn, sv.settings, ctx, "query_sql")
@@ -87,7 +94,7 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
                 raise mapping_error
             try:
                 prepared = prepare_sql(payload.sql, len(payload.parameters))
-                if len(prepared.references) > 64:
+                if len(prepared.references) > MAX_REFERENCES:
                     raise SqlPolicyError("Too many referenced objects")
                 shape = fingerprint(payload.sql)
                 statement = prepared.statement
@@ -99,9 +106,19 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
             if metadata_views:
                 check_app(conn, sv.settings, ctx, "metadata_read")
             subject = grant_subject(conn, ctx)
-            grants = resolve_grants(conn, subject, prepared.references)
-            if metadata_views:
-                scope = metadata_scope(conn, subject)
+            context = FeishuAccess(
+                verified["id"], tenant_key, ctx.app_id, ctx.sender_open_id, subject
+            )
+            refs = frozenset(
+                ResourceKey(source, schema, name) for schema, name in prepared.references
+            )
+            request = AccessRequest(rid, context, source, "query_sql", POLICY_VERSION, refs)
+            decision = authorize(conn, request, metadata=bool(metadata_views))
+            if isinstance(decision, Denied):
+                raise ApiError(
+                    403, decision.reason, "At least one referenced object is not authorized"
+                )
+            grants = list(decision.grant_ids)
         except ApiError as exc:
             error = exc
         write_admission(
@@ -127,4 +144,5 @@ def admit(sv: Services, rid: str, authorization: list[str], payload: ExecutionCr
     if error:
         raise error
     assert token is not None and statement is not None
-    return Admission(token["id"], statement, scope)
+    assert decision is not None and not isinstance(decision, Denied)
+    return Admission(decision, statement)

@@ -9,10 +9,12 @@ from gateway.db import Services
 from gateway.enterprise.tools import build
 from gateway.errors import ApiError
 from gateway.execution.sql_policy import SqlPolicyError, prepare_sql
-from gateway.modules.execution.contracts import Admission, Statement
+from gateway.modules.authorization.decision import AccessRequest, Denied, EmployeeAccess
+from gateway.modules.authorization.objects import authorize
+from gateway.modules.catalog.contracts import ResourceKey
+from gateway.modules.execution.contracts import Admission, ExecutionOutcome, Statement
 from gateway.modules.identity.contracts import Principal
 from gateway.modules.identity.enterprise import reject
-from gateway.schemas import ExecutionResult
 
 
 def policy(sv: Services, who: Principal) -> dict[str, Any]:
@@ -57,12 +59,6 @@ def admit_tool(
             if busy:
                 raise ApiError(429, "mcp_busy", "Enterprise tool capacity reached")
             args = MODELS[tool].model_validate(arguments)
-            grants = conn.execute(
-                """SELECT schema,object_name,array_agg(id ORDER BY id) ids
-              FROM enterprise_access WHERE employee=%s AND source=%s GROUP BY schema,object_name ORDER BY schema,object_name""",
-                (who.employee, sv.settings.source_id),
-            ).fetchall()
-            allowed = {(g["schema"], g["object_name"]): g["ids"] for g in grants}
             if isinstance(args, Discovery):
                 items = [
                     {"schema": schema, "table": table, "kind": kind}
@@ -92,20 +88,27 @@ def admit_tool(
                 refs = set(parsed.references)
                 if isinstance(args, Object):
                     refs.add((args.schema_name, args.table))
-                sites = [f"{schema}.{table}" for schema, table in sorted(refs)]
-                if len(refs) > 64 or not refs.issubset(allowed):
-                    raise ApiError(403, "object_denied", "Object unavailable")
-                if parsed.metadata_views and (
-                    tool == "read_rows" or "describe_table" not in control["tools"]
-                ):
-                    raise ApiError(403, "metadata_disabled", "Metadata unavailable")
-                scope = None
-                if parsed.metadata_views:
-                    scope = [{"table_schema": s, "table_name": t} for s, t in allowed]
-                    refs.update(allowed)
-                basis = [str(g) for ref in sorted(refs) for g in allowed[ref]]
+                source = sv.settings.source_id
+                resources = frozenset(ResourceKey(source, schema, name) for schema, name in refs)
+                sites = [key.qualified_name for key in sorted(resources)]
+                context = EmployeeAccess(who.employee, who.authorization, who.client)
+                request = AccessRequest(rid, context, source, tool, control["version"], resources)
+                decision = authorize(
+                    conn,
+                    request,
+                    metadata=bool(parsed.metadata_views),
+                    metadata_enabled="describe_table" in control["tools"],
+                )
+                if isinstance(decision, Denied):
+                    message = (
+                        "Metadata unavailable"
+                        if decision.reason == "metadata_disabled"
+                        else "Object unavailable"
+                    )
+                    raise ApiError(403, decision.reason, message)
+                basis = list(decision.grant_ids)
                 shape = fingerprint(statement.sql)
-                admission = Admission(who.authorization, parsed.statement, scope, who.employee)
+                admission = Admission(decision, parsed.statement)
         except ValidationError:
             failure = ApiError(422, "invalid_arguments", "Invalid arguments")
         except (SqlPolicyError, ValueError, RecursionError, UnicodeError):
@@ -171,11 +174,9 @@ def finish_tool(
     sv: Services,
     rid: str,
     admission: Admission,
-    status: str,
-    code: str | None,
-    result: ExecutionResult | None,
-    elapsed: int,
+    outcome: ExecutionOutcome,
 ) -> None:
+    status, code, elapsed = outcome.status, outcome.code, outcome.elapsed_ms
     with sv.management.connection() as conn:
         conn.execute(
             """UPDATE enterprise_queries SET status=%s,error_code=%s,row_count=%s,truncated=%s,elapsed_ms=%s,finished_at=now()
@@ -183,8 +184,8 @@ def finish_tool(
             (
                 status,
                 code,
-                result.row_count if result else None,
-                result.truncated if result else None,
+                outcome.row_count,
+                outcome.truncated,
                 elapsed,
                 rid,
             ),

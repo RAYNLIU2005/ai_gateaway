@@ -1,80 +1,59 @@
-from __future__ import annotations
+"""Resolve access only for the principal carried by this request, in the caller transaction."""
 
-from typing import Any
-
-from psycopg import Connection
+from dataclasses import replace
 
 from gateway.errors import ApiError
 from gateway.modules.authorization.contracts import GrantSubject
+from gateway.modules.authorization.decision import (
+    AccessRequest,
+    Allowed,
+    Denied,
+    EmployeeAccess,
+    decide,
+)
+from gateway.modules.authorization.infrastructure.grants import (
+    Conn,
+    agent_grants,
+    agent_metadata,
+    employee_grants,
+)
+from gateway.modules.authorization.infrastructure.grants import (
+    effective_objects as effective_objects,
+)
+from gateway.modules.catalog.contracts import ResourceKey
 
-Conn = Connection[dict[str, Any]]
+
+def authorize(
+    conn: Conn, request: AccessRequest, *, metadata: bool, metadata_enabled: bool = False
+) -> Allowed | Denied:
+    context = request.context
+    if isinstance(context, EmployeeAccess):
+        grants = employee_grants(conn, context.employee_id, request.source)
+        decision = decide(request, grants, include_catalog=metadata)
+        if isinstance(decision, Denied) or not metadata:
+            return decision
+        if not metadata_enabled or request.tool == "read_rows":
+            return Denied(request, "metadata_disabled")
+        return replace(decision, metadata_scope=tuple(grants))
+
+    grants = agent_grants(conn, context.subject, request.resources)
+    decision = decide(request, grants)
+    if isinstance(decision, Denied) or not metadata:
+        return decision
+    return replace(decision, metadata_scope=agent_metadata(conn, context.subject, request.source))
 
 
+# Legacy adapters for single-source callers.
 def resolve_grants(
     conn: Conn, subject: GrantSubject, refs: frozenset[tuple[str, str]]
 ) -> list[str]:
-    ids: list[str] = []
-    for schema, name in sorted(refs):
-        if subject.union_id is None:
-            row = conn.execute(
-                """
-                SELECT g.id FROM object_grants g
-                JOIN approved_objects o ON o.schema=g.schema AND o.object_name=g.object_name
-                WHERE g.subject_type=%s AND g.subject_id=%s
-                  AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
-                """,
-                (subject.kind, subject.subject_id, schema, name),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                """
-                SELECT g.id FROM object_grants g
-                JOIN feishu_user_mapping m
-                  ON m.union_id=%s AND m.disabled_at IS NULL
-                JOIN approved_objects o ON o.schema=g.schema AND o.object_name=g.object_name
-                WHERE g.subject_type='person' AND g.subject_id IN (m.union_id, m.open_id)
-                  AND g.schema=%s AND g.object_name=%s AND g.revoked_at IS NULL
-                ORDER BY g.subject_id, g.id
-                LIMIT 1
-                """,
-                (subject.union_id, schema, name),
-            ).fetchone()
-        if row is None:
-            raise ApiError(
-                403, "object_not_granted", "At least one referenced object is not authorized"
-            )
-        ids.append(row["id"])
-    return ids
-
-
-def effective_objects(conn: Conn, subject: GrantSubject) -> list[dict[str, Any]]:
-    if subject.union_id is None:
-        return conn.execute(
-            """
-            SELECT o.schema, o.object_name, o.kind FROM object_grants AS g
-            JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
-            WHERE g.subject_type=%s AND g.subject_id=%s
-              AND g.revoked_at IS NULL
-              AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'
-              AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
-            ORDER BY o.schema, o.object_name
-            """,
-            (subject.kind, subject.subject_id),
-        ).fetchall()
-    return conn.execute(
-        """
-        SELECT DISTINCT o.schema, o.object_name, o.kind FROM object_grants AS g
-        JOIN feishu_user_mapping m
-          ON m.union_id=%s AND m.disabled_at IS NULL
-        JOIN approved_objects AS o ON o.schema = g.schema AND o.object_name = g.object_name
-        WHERE g.subject_type='person' AND g.subject_id IN (m.union_id, m.open_id)
-          AND g.revoked_at IS NULL
-          AND lower(left(o.schema COLLATE pg_catalog."C", 3)) <> 'pg_'
-          AND lower(o.schema COLLATE pg_catalog."C") <> 'information_schema'
-        ORDER BY o.schema, o.object_name
-        """,
-        (subject.union_id,),
-    ).fetchall()
+    keys = frozenset(ResourceKey("", schema, name) for schema, name in refs)
+    rows = agent_grants(conn, subject, keys)
+    if len(rows) != len(keys):
+        raise ApiError(
+            403, "object_not_granted", "At least one referenced object is not authorized"
+        )
+    return [ids[0] for ids in rows.values()]
 
 
 def metadata_scope(conn: Conn, subject: GrantSubject) -> list[dict[str, str]]:
