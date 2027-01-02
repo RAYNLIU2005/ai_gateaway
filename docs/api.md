@@ -118,3 +118,5 @@
 SQL 列表支持 started_at / ended_at（带时区）、status（六种原状态、exception 表示拒绝/失败/超时/取消、admitted 表示非拒绝）、subject_key（配合 chat_type）、sender_key（union_id）、object_ref（schema.name）、category、exact_app=true（app_id 严格匹配）。列表 subject_key、subject_name 使用请求身份键和当前目录名。详情 referenced_objects 只列可从 grant_ids 还原的对象，identity_source 为 snapshot、audit 或 unknown。历史私聊仅详情可使用同请求同令牌唯一审计 union_id 补显，不计入快照筛选。
 
 应用列表 search 按显示名或 App ID 字面包含匹配。对象及正则审批列表支持 subject_type、subject_id 和 pending=true。DELETE /api/admin/object-grants/{id}/direct-source?expected_update=时间戳 仅在直接授权与正则来源重叠时移除直接来源，204 成功、409 状态不符；重试请重新读取，禁止降级为整条撤销。
+
+主体列表新增 active_objects（当前未撤销的授权对象数，不代表本次请求可放行）与 last_request_at（有令牌关联且能定位主体的最近请求时间）。permission-changes 支持同时指定 subject_type、subject_id，依据审计明细或关联资源定位，不按名称模糊拼接。

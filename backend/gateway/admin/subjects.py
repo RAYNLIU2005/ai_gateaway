@@ -10,7 +10,7 @@ from .. import schemas as s
 from ..errors import ApiError, found
 from ..feishu.app_secret import open_app_secret
 from ..feishu.contacts import FeishuContactClient
-from ..models import FeishuSubject, GroupParticipant
+from ..models import FeishuSubject, GroupParticipant, ObjectGrant, SqlRequest
 from .common import (
     Editor,
     Limit,
@@ -40,9 +40,38 @@ def subjects(
     search: SubjectSearch = "",
     record_id: SubjectFilter = None,
 ):
-    query = select(FeishuSubject.__table__).order_by(
-        FeishuSubject.name, FeishuSubject.subject_type, FeishuSubject.subject_id
+    grants = (
+        select(func.count())
+        .select_from(ObjectGrant)
+        .where(
+            ObjectGrant.subject_type == FeishuSubject.subject_type,
+            ObjectGrant.subject_id == FeishuSubject.subject_id,
+            ObjectGrant.revoked_at.is_(None),
+        )
+        .correlate(FeishuSubject)
+        .scalar_subquery()
     )
+    last = (
+        select(func.max(SqlRequest.created_at))
+        .where(
+            SqlRequest.token_id.is_not(None),
+            (
+                (FeishuSubject.subject_type == "group")
+                & (SqlRequest.chat_type == "group")
+                & (SqlRequest.chat_id == FeishuSubject.subject_id)
+            )
+            | (
+                (FeishuSubject.subject_type == "person")
+                & (SqlRequest.chat_type == "p2p")
+                & (SqlRequest.sender_union_id == FeishuSubject.subject_id)
+            ),
+        )
+        .correlate(FeishuSubject)
+        .scalar_subquery()
+    )
+    query = select(
+        FeishuSubject.__table__, grants.label("active_objects"), last.label("last_request_at")
+    ).order_by(FeishuSubject.name, FeishuSubject.subject_type, FeishuSubject.subject_id)
     if subject_type is not None:
         query = query.where(FeishuSubject.subject_type == subject_type)
     if record_id is not None:

@@ -3399,13 +3399,16 @@ def test_regex_rule_oa_activates_existing_and_future_objects(
         try:
             with pytest.raises(DBAPIError):
                 poll()
+            # Inspect the failed generation while the fault is still injected.
+            # A concurrent directory refresh may heal it immediately after DROP.
+            failed_rule = pilot.get(route)["items"][0]
+            assert failed_rule["oa_status"] == "approved"
+            assert failed_rule["last_sync_error"] == "regex_reconciliation_failed"
             pilot.execute(context=context, token=token, expected=403)
         finally:
             management.execute(
                 "ALTER TABLE gateway.audit_events DROP CONSTRAINT test_regex_audit_failure"
             )
-        assert pilot.get(route)["items"][0]["oa_status"] == "approved"
-        assert pilot.get(route)["items"][0]["last_sync_error"] == "regex_reconciliation_failed"
         regex_oa.refresh(app.state.services)
         pilot.execute(context=context, token=token)
         pilot.execute(context={**context, "chat_type": "p2p"}, token=token, expected=403)
@@ -3651,6 +3654,13 @@ def test_owner_regex_rule_does_not_require_oa(env: Environment) -> None:
             params = {"expected_update": refreshed["updated_at"]}
             assert client.delete(path, headers=headers, params=params).status_code == 204
             assert client.delete(path, headers=headers, params=params).status_code == 409
+        assert pilot.get("permission-changes?subject_type=group&subject_id=" + group)["total"] >= 1
+        assert (
+            pilot.get("feishu-subjects?subject_type=group&record_id=" + group)["items"][0][
+                "active_objects"
+            ]
+            == 1
+        )
         pilot.execute(context=context, token=token)
         pilot.delete(f"object-grants/{grant['id']}")
         for _ in range(40):
@@ -4703,3 +4713,35 @@ def test_global_settings(env: Environment) -> None:
                 ]
                 == before["options"]
             )
+
+
+@pytest.mark.integration
+def test_history_guard(env: Environment, tmp_path: Path) -> None:
+    db = conninfo_to_dict(env.migration_dsn)
+    svc = tmp_path / "pg_service.conf"
+    svc.write_text(
+        "[fixture]\n" + "".join(f"{k}={db[k]}\n" for k in ("dbname", "user", "host", "port"))
+    )
+    config = {
+        **os.environ,
+        "PGSERVICEFILE": str(svc),
+        "PGSERVICE": "fixture",
+        "PGPASSWORD": str(db["password"]),
+        "GATEWAY_MANAGEMENT_DB_NAME": str(db["dbname"]),
+        "GATEWAY_MANAGEMENT_DB_SCHEMA": "gateway",
+        "GATEWAY_FEISHU_TENANT_KEY": env.settings.feishu_tenant_key,
+    }
+    cmd = [sys.executable, str(Path(__file__).resolve().parents[2] / "scripts/history-guard.py")]
+
+    def run(*args: str) -> str:
+        return subprocess.check_output([*cmd, *args], env=config, text=True)
+
+    report = str(tmp_path / "before.json")
+    run("snapshot", "--manifest", report)
+    run("repair")
+    assert "verified: 18 tables" in run("verify", "--manifest", report)
+    run("repair", "--apply")
+    assert "participant rows changed: 0" in run("repair", "--apply")
+    config["GATEWAY_FEISHU_TENANT_KEY"] = "wrong"
+    with pytest.raises(subprocess.CalledProcessError):
+        run("repair", "--apply")

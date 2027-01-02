@@ -11,12 +11,14 @@ from .. import schemas as s
 from ..errors import ApiError, found
 from ..grants.service import grant_objects
 from ..models import (
+    Approval,
     ApprovedObject,
     AuditEvent,
     ExecutionToken,
     FeishuSubject,
     GatewayApp,
     ObjectGrant,
+    RegexGrantRule,
     RegexGrantSource,
 )
 from .catalog import CatalogSchema, CatalogSearch, read_catalog
@@ -135,9 +137,39 @@ def grants(
 
 
 @router.get("/permission-changes", response_model=s.Page[s.AuditSummary])
-def permission_changes(request: Request, admin: User, limit: Limit = 25, offset: Offset = 0):
+def permission_changes(
+    request: Request,
+    admin: User,
+    limit: Limit = 25,
+    offset: Offset = 0,
+    subject_id: PermissionSearch | None = None,
+    subject_type: s.SubjectType | None = None,
+):
     require(admin, *RECORD_READ_ROLES)
     query = audit_summary_query().where(AuditEvent.action.in_(PERMISSION_ACTIONS))
+    if subject_id and subject_type:
+        keys = (
+            select(ObjectGrant.id)
+            .where(ObjectGrant.subject_type == subject_type, ObjectGrant.subject_id == subject_id)
+            .union_all(
+                select(Approval.id).where(
+                    Approval.subject_type == subject_type, Approval.subject_id == subject_id
+                ),
+                select(RegexGrantRule.id).where(
+                    RegexGrantRule.subject_type == subject_type,
+                    RegexGrantRule.subject_id == subject_id,
+                ),
+            )
+        )
+        query = query.where(
+            or_(
+                AuditEvent.resource.in_(keys),
+                (AuditEvent.details["subject_type"].astext == subject_type)
+                & (AuditEvent.details["subject_id"].astext == subject_id),
+            )
+        )
+    elif subject_id or subject_type:
+        raise ApiError(422, "incomplete_subject", "Both subject fields are required")
     return list_page(request, query, limit, offset)
 
 
