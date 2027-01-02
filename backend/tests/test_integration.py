@@ -4769,3 +4769,149 @@ def test_history_guard(env: Environment, tmp_path: Path) -> None:
     config["GATEWAY_FEISHU_TENANT_KEY"] = "wrong"
     with pytest.raises(subprocess.CalledProcessError):
         run("repair", "--apply")
+
+
+@pytest.mark.integration
+def test_enterprise_database_boundary(env: Environment, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    from gateway.enterprise import identity
+    from gateway.enterprise.tools import MODELS
+
+    for key, value in dict(
+        ISSUER="https://issuer.test",
+        ORIGIN="https://gateway.test",
+        DIRECTORY="ldap",
+        CLIENTS="cli",
+        WEB_CLIENT="workspace",
+    ).items():
+        monkeypatch.setenv("GATEWAY_ENTERPRISE_" + key, value)
+    now = int(time.time())
+
+    def directory(endpoint: str, fields: dict[str, str]) -> dict[str, Any]:
+        token = fields["token"]
+        user = token.split(".")[0]
+        web = token.endswith(".web")
+        return dict(
+            iss="https://issuer.test",
+            directory="ldap",
+            sub=user,
+            stable_id=user,
+            preferred_username="employee",
+            name="Employee",
+            active=True,
+            directory_active=True,
+            scope="workspace" if web else "gateway.read",
+            aud="https://gateway.test/me" if web else "https://gateway.test/mcp",
+            sid=token,
+            exp=now + 600,
+            iat=now,
+            auth_time=now,
+            client_id="workspace" if web else "cli",
+        )
+
+    monkeypatch.setattr(identity, "remote", directory)
+    with TestClient(create_app(env.settings), base_url="http://127.0.0.1:8000") as client:
+        pilot = Pilot(client, env)
+        owner, pilot.owner_cookie = pilot.login(env.owner_username, env.owner_password)
+        pilot.owner_csrf = owner["csrf_token"]
+
+        def rpc(name: str, args: dict[str, Any], token: str = "one.cli") -> dict[str, Any]:
+            result = client.post(
+                "/mcp",
+                headers={
+                    "Authorization": "Bearer " + token,
+                    "Accept": "application/json, text/event-stream",
+                },
+                json={
+                    "jsonrpc": "2.0",
+                    "method": "tools/call",
+                    "id": 1,
+                    "params": {"name": name, "arguments": args},
+                },
+            )
+            assert result.status_code == 200, result.text
+            return dict(result.json()["result"])
+
+        assert rpc("list_authorized_objects", {})["isError"]
+        with pilot.as_role("owner") as headers:
+
+            def admin(path: str, method: str = "GET", body: dict[str, Any] | None = None) -> Any:
+                res = client.request(method, "/api/admin/" + path, headers=headers, json=body)
+                assert res.is_success, (path, res.text)
+                return res.json()
+
+            admin("mcp-service", "PATCH", {"version": 1, "enabled": True, "tools": list(MODELS)})
+            admin(
+                "enterprise-visibility",
+                "PUT",
+                {"schema": "pilot", "table": "orders", "discoverable": True},
+            )
+            assert rpc("list_authorized_objects", {})["structuredContent"]["total"] == 0
+            item = admin("enterprise-users")["items"][0]
+            route = "enterprise-users/" + item["id"]
+            admin(
+                route + "/grants",
+                "POST",
+                {
+                    "schema": "pilot",
+                    "table": "orders",
+                    "reason": "enterprise isolation",
+                    "version": item["version"],
+                },
+            )
+            assert rpc("list_authorized_objects", {})["structuredContent"]["total"] == 1
+            assert rpc("list_authorized_objects", {}, "two.cli")["structuredContent"]["total"] == 0
+            assert rpc("describe_table", {"schema": "pilot", "table": "orders"})["isError"] is False
+            assert (
+                rpc(
+                    "read_rows",
+                    {"schema": "pilot", "table": "orders", "columns": ["id"], "limit": 1},
+                )["isError"]
+                is False
+            )
+            sql = {"sql": "SELECT * FROM pilot.orders LIMIT 1"}
+            allowed = rpc("query_sql", sql)
+            assert not allowed["isError"], allowed
+            rid = allowed["structuredContent"]["request_id"]
+            assert admin("enterprise-queries/" + rid + "/original")["sql"] == sql["sql"]
+            assert rpc("query_sql", sql, "two.cli")["isError"]
+            for other in (
+                "SELECT * FROM pilot.order_summary",
+                "SELECT * FROM pilot.orders JOIN pilot.order_summary ON true",
+                "DELETE FROM pilot.orders",
+                "SELECT * FROM pg_catalog.pg_class",
+                "SELECT * FROM pilot.orders; SELECT * FROM pilot.orders",
+            ):
+                assert rpc("query_sql", {"sql": other})["isError"]
+            assert rpc("query_sql", {**sql, "employee": item["id"]})["isError"]
+            assert admin("enterprise/overview")["users"]
+            assert admin("enterprise/requests")["total"] >= 1
+            assert admin("mcp-calls")["total"] > 0
+            grant = admin(route + "/grants")["items"][0]
+            detail = admin(route)
+            admin(
+                route
+                + "/grants/"
+                + grant["id"]
+                + "/sources/"
+                + grant["generation"]
+                + "?version="
+                + str(detail["version"]),
+                "DELETE",
+            )
+            assert rpc("query_sql", sql)["isError"]
+            admin("mcp-service", "PATCH", {"version": 2, "enabled": False, "tools": []})
+        for account in ("one.web", "two.web"):
+            client.cookies.clear()
+            client.cookies.set(
+                identity.COOKIE, env.settings.sql_original_cipher.encrypt(account.encode()).decode()
+            )
+            assert client.get("/api/me").status_code == 200
+            assert client.get("/api/admin/enterprise-users").status_code == 401
+            assert client.get("/api/me/workspace").status_code == 200
+            assert client.get("/api/me/sql-requests/" + rid).status_code == (
+                200 if account == "one.web" else 404
+            )
+            assert client.get("/api/me/applications").status_code == 200
+            assert client.get("/api/me/authorizations").status_code == 200

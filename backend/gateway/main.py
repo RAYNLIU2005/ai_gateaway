@@ -31,8 +31,10 @@ from .db import (
     management_pool,
     verify_management_tenant,
 )
+from .enterprise import access, mcp
+from .enterprise import approvals as enterprise_oa
 from .enterprise import identity as employee_identity
-from .enterprise import mcp
+from .enterprise import records as enterprise_records
 from .errors import ApiError
 from .execution import routes as execution
 from .execution import sql_retention
@@ -237,6 +239,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         lambda: reconciliation.refresh(app.state.services),
                     )
                 )
+                start(enterprise_oa.run(app.state.services, stop_background))
                 start(sql_retention.run(management, stop_background))
                 start(oa_approvals.run(app.state.services, stop_background))
                 start(regex_oa.run(app.state.services, stop_background))
@@ -260,6 +263,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestBoundary)
     app.include_router(employee_identity.router)
     app.include_router(mcp.router)
+    app.include_router(access.router)
+    app.include_router(enterprise_records.router)
     app.include_router(auth.router)
     app.include_router(admin.router)
     app.include_router(execution.router)
