@@ -340,7 +340,7 @@ export default defineComponent({
         const g = group(index)
         if (last !== g) menu.push(h('small', groups[g]))
         last = g
-        const shape = index < 14 ? index : [3, 7, 9, 9, 0, 7, 5, 6, 1, 12][index - 14]
+        const shape = index < 14 ? index : [3, 7, 9, 6, 0, 7, 5, 6, 1, 12][index - 14]
         menu.push(
           button(
             [icon(shape ?? 0), names[index]],
@@ -1463,6 +1463,8 @@ export default defineComponent({
           link(n.subjects.find((x) => x.id === id)?.name || id, () => go(3, id))
         const active = n.permissions.filter((x) => !x.revoked_at)
         if (pg === 9 || pg === 10) {
+          const renderEvents = (items: typeof events, render: (rows: typeof events) => Cell) =>
+            items.length > 12 ? paginate(items, render) : render(items)
           const events = n.audit.filter(
             (a) => (pg === 9 || a.permission) && find(a.actor, a.action, a.resource),
           )
@@ -1474,7 +1476,7 @@ export default defineComponent({
             ),
             card('', [
               finder('操作者、行为或资源'),
-              paginate(events, (rows) =>
+              renderEvents(events, (rows) =>
                 table(
                   '时间 操作者 动作 资源 操作',
                   rows.map((a) => [

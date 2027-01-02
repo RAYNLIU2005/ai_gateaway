@@ -391,7 +391,7 @@ def prepare(page, url, row, fixture):
     if key == "D14":
         page.locator("#query").fill("ZZZ")
         page.locator("#query").press("Enter")
-        page.keyboard.press("Tab")
+        page.locator("#page h1").click()
         expect(page.locator("#page .empty")).to_be_visible()
     if key in {
         "A08",
