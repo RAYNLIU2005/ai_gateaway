@@ -164,10 +164,7 @@ function clear() {
         <Button type="submit"><Search aria-hidden="true" />查询</Button>
         <Button type="button" variant="outline" @click="clear"><X aria-hidden="true" />清空</Button>
       </div>
-      <details
-        class="w-full"
-        :open="Object.keys(advanced).some((k) => model[k as keyof typeof advanced])"
-      >
+      <details class="w-full">
         <summary class="cursor-pointer text-sm text-primary">更多筛选</summary>
         <div class="mt-3 grid gap-3 md:grid-cols-3">
           <label v-for="(label, key) in advanced" :key="key" class="grid gap-2 text-sm"

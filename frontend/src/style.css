@@ -266,6 +266,14 @@ dialog {
   color: #2966ec;
   border-radius: 9px;
 }
+.console-metric-icon[data-tone='green'] {
+  color: #247d65;
+  background: #e0f5ec;
+}
+.console-metric-icon[data-tone='amber'] {
+  color: #a45b05;
+  background: #fff2df;
+}
 .console-split {
   display: grid;
   grid-template-columns: minmax(0, 1.85fr) minmax(285px, 1fr);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onScopeDispose, reactive, ref, shallowRef } from 'vue'
-import { Database, LoaderCircle } from '@lucide/vue'
+import { Layers, LoaderCircle } from '@lucide/vue'
 import { useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -60,7 +60,7 @@ async function login() {
   <main class="login-background grid min-h-svh place-items-center px-4 py-10">
     <Card class="console-login-card">
       <div class="mb-6 flex items-center gap-[11px] text-[21px] font-bold tracking-[-.6px]">
-        <span class="brand-icon"><Database class="size-5" aria-hidden="true" /></span>Gateway
+        <span class="brand-icon"><Layers class="size-5" aria-hidden="true" /></span>Gateway
       </div>
       <h1 class="text-[25px] font-bold tracking-[-.5px]">管理员登录</h1>
       <p class="mt-1 text-[13px] text-muted-foreground">使用已开通后台权限的企业目录账号。</p>

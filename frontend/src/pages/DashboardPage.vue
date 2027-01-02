@@ -157,10 +157,12 @@ const cards = computed(() => {
           value: rate.value === null ? '—' : percent.format(rate.value),
           hint: `${number.format(d.counts.succeeded)} 次成功`,
           icon: ShieldCheck,
+          tone: 'green',
           to: drill({ status: 'succeeded' }),
         },
         {
           label: '策略与权限拒绝',
+          tone: 'amber',
           value: number.format(d.counts.denied),
           hint: `占比 ${d.counts.total ? percent.format(d.counts.denied / d.counts.total) : '—'}`,
           icon: AlertTriangle,
@@ -247,7 +249,7 @@ const rankings = computed(() => {
         class="console-panel console-metric"
       >
         <div class="flex items-center justify-between gap-2 text-muted-foreground">
-          <span>{{ card.label }}</span><span class="console-metric-icon"
+          <span>{{ card.label }}</span><span class="console-metric-icon" :data-tone="card.tone"
             ><component :is="card.icon" class="size-4" aria-hidden="true"
           /></span>
         </div>
@@ -260,9 +262,7 @@ const rankings = computed(() => {
       <section class="console-panel" aria-label="请求量趋势">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-base font-semibold">请求量趋势</h2>
-          <Button variant="outline" size="sm" as-child
-            ><RouterLink :to="{ name: 'sql-analytics' }">统计分析 ↗</RouterLink></Button
-          >
+          <RouterLink class="console-link" :to="{ name: 'sql-analytics' }">统计分析 ↗</RouterLink>
         </div>
         <div class="overflow-x-auto">
           <svg

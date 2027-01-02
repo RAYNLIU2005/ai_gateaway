@@ -10,6 +10,7 @@ import RecordSheet from '@/components/RecordSheet.vue'
 import SqlRequestFilter from '@/components/SqlRequestFilter.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { SqlRequestSummary } from '@/lib/contracts'
+import { beijingDateRange, dashboardRanges } from '@/lib/dashboard'
 import { displayTime, statusLabel } from '@/lib/display'
 import { may } from '@/lib/session'
 import { useSqlOriginal } from '@/lib/use-sql-original'
@@ -24,6 +25,19 @@ const reasons: Record<string, string> = {
 }
 const diagnosis = (code: string | null) => (code ? (reasons[code] ?? code) : '请求摘要')
 const filters = useSqlRequestFilter()
+function periodIsSelected(days: number) {
+  const range = beijingDateRange(days)
+  return (
+    Date.parse(filters.value.started_at ?? '') === Date.parse(range.started_at) &&
+    Date.parse(filters.value.ended_at ?? '') === Date.parse(range.ended_at)
+  )
+}
+function selectPeriod(days: number) {
+  const bounds = periodIsSelected(days)
+    ? { started_at: undefined, ended_at: undefined }
+    : beijingDateRange(days)
+  filters.value = { ...filters.value, ...bounds }
+}
 const applications = usePage('gateway-apps', { limit: 100 })
 const records = usePage('sql-requests', {
   filter: () => filters.value.request_id,
@@ -127,7 +141,21 @@ const fields = computed(() => {
     eyebrow="运行监控"
     title="SQL 执行记录"
     description="应用发起请求，群聊按群授权，私聊按个人授权。"
-  />
+  >
+    <template #actions>
+      <div class="console-pill" role="group" aria-label="执行记录时间范围（北京时间）">
+        <button
+          v-for="option in dashboardRanges"
+          :key="option.value"
+          type="button"
+          :aria-pressed="periodIsSelected(option.days)"
+          @click="selectPeriod(option.days)"
+        >
+          {{ option.label }}
+        </button>
+      </div>
+    </template>
+  </PageTitle>
   <DataTable
     label="执行请求"
     :empty="

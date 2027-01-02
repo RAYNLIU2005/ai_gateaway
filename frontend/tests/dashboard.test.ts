@@ -3,7 +3,7 @@ import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import DashboardPage from '@/pages/DashboardPage.vue'
 import { adminApi } from '@/lib/api'
-import { dashboardRanges, successRate } from '@/lib/dashboard'
+import { beijingDateRange, dashboardRanges, successRate } from '@/lib/dashboard'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -40,4 +40,15 @@ it('成功率只按已结束的请求计算，无已结束请求时不显示零�
   expect(successRate({ total: 10, succeeded: 3, executing: 6 })).toBe(0.75)
   expect(successRate({ total: 1, succeeded: 0, executing: 1 })).toBeNull()
   expect(successRate({ total: 1, succeeded: 0, executing: 0 })).toBe(0)
+})
+
+it('执行记录时间范围跨越北京时间午夜时切换自然日', () => {
+  expect(beijingDateRange(1, new Date('2027-01-02T15:59:00Z'))).toEqual({
+    started_at: '2027-01-01T16:00:00.000Z',
+    ended_at: '2027-01-02T16:00:00.000Z',
+  })
+  expect(beijingDateRange(3, new Date('2027-01-02T16:00:00Z'))).toEqual({
+    started_at: '2026-12-31T16:00:00.000Z',
+    ended_at: '2027-01-03T16:00:00.000Z',
+  })
 })

@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { Database, ShieldCheck } from '@lucide/vue'
+import { Layers } from '@lucide/vue'
 import { useRoute, RouterLink } from 'vue-router'
 import { computed } from 'vue'
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarGroupLabel,
   SidebarHeader,
@@ -29,13 +28,13 @@ const visibleNavigation = computed(() =>
 
 <template>
   <Sidebar collapsible="offcanvas">
-    <SidebarHeader class="px-[14px] pt-[21px] pb-0">
+    <SidebarHeader class="px-[14px] pt-[21px] pb-3">
       <RouterLink
         :to="{ name: 'dashboard' }"
         class="flex items-center gap-[11px] rounded-lg px-[9px] text-[21px] font-bold tracking-[-.6px] text-white"
         @click="setOpenMobile(false)"
       >
-        <span class="brand-icon"><Database class="size-5" aria-hidden="true" /></span>
+        <span class="brand-icon"><Layers class="size-5" aria-hidden="true" /></span>
         <span class="min-w-0"> Gateway </span>
       </RouterLink>
     </SidebarHeader>
@@ -69,15 +68,5 @@ const visibleNavigation = computed(() =>
         </SidebarGroup>
       </nav>
     </SidebarContent>
-    <SidebarFooter class="p-4">
-      <div class="rounded-xl border border-blue-100/15 bg-white/5 p-3 text-blue-50">
-        <p class="flex items-center gap-2 text-xs font-semibold">
-          <ShieldCheck class="size-4 text-blue-200" aria-hidden="true" />只读执行网关
-        </p>
-        <p class="mt-1 text-xs leading-relaxed text-blue-100/70">
-          SQL 由可信 Agent 提交，后台可核对运行记录。
-        </p>
-      </div>
-    </SidebarFooter>
   </Sidebar>
 </template>
