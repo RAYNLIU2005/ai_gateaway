@@ -7,7 +7,6 @@ import json
 import os
 import secrets
 import time
-from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -15,6 +14,9 @@ import httpx
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
+
+from gateway.modules.identity.enterprise import Principal as Principal
+from gateway.modules.identity.enterprise import reject as reject
 
 from ..audit import record
 from ..db import Services
@@ -55,10 +57,6 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def reject() -> ApiError:
-    return ApiError(401, "enterprise_auth_required", "Enterprise authentication required")
-
-
 def remote(endpoint: str, fields: dict[str, str]) -> dict[str, Any]:
     try:
         with httpx.Client(
@@ -74,17 +72,6 @@ def remote(endpoint: str, fields: dict[str, str]) -> dict[str, Any]:
     except (httpx.HTTPError, ValueError, OSError):
         pass
     raise ApiError(503, "directory_unavailable", "Identity service unavailable")
-
-
-@dataclass(frozen=True)
-class Principal:
-    employee: str
-    authorization: str
-    client: str
-    account: str
-    name: str
-    department: str
-    version: int
 
 
 def validate(claims: dict[str, Any], web: bool) -> None:

@@ -20,15 +20,12 @@ from ..admin import regex_rules
 from ..admin.common import ID, management_session, services
 from ..config import FeishuOASettings
 from ..db import Services
+from ..entrypoints.http.agent import agent_bearer
 from ..errors import ApiError, found
-from ..execution.routes import (
-    agent_bearer,
-    lookup_agent_token,
-    require_agent_scope,
-    sync_feishu_subject,
-)
 from ..feishu.oa import INSTANCE_ID, FeishuError, FeishuOAClient
 from ..models import Approval, AuditEvent, FeishuSubject, RegexGrantRequest, RegexGrantRule
+from ..modules.applications.agent_tokens import lookup_agent_token, require_agent_scope
+from ..modules.identity.feishu_sync import sync_feishu_subject
 from .service import activate_grants, oa_object_snapshot, queue_oa, require_oa_scope
 
 router = APIRouter(prefix="/api/agent/approvals", tags=["agent approvals"])
